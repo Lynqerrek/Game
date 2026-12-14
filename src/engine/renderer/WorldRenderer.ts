@@ -59,6 +59,8 @@ export function createWorldEngine(
     built.vaultWalls,
     built.lockers,
     built.beds,
+    built.ladders,
+    built.doors,
   );
 
   if (!isSoftwareGl) {
@@ -84,14 +86,21 @@ export function createWorldEngine(
   let disposed = false;
   const prevState: ControllerState = {
     isCrouched: false,
+    isFalling: false,
+    isHardLanding: false,
     isCrouchBlocked: false,
     isPointerLocked: false,
     canVault: false,
     isVaulting: false,
+    canClimb: false,
+    isClimbing: false,
     canHide: false,
     isHiding: false,
     isLockerAnimating: false,
     isBedAnimating: false,
+    canDoorOpen: false,
+    canDoorClose: false,
+    isDoorAnimating: false,
   };
 
   const tick = () => {
@@ -101,7 +110,13 @@ export function createWorldEngine(
     lastTime = now;
 
     const state = controller.update(dt);
-    if (!isSoftwareGl && (state.isLockerAnimating || prevState.isLockerAnimating)) {
+    if (
+      !isSoftwareGl &&
+      (state.isLockerAnimating ||
+        prevState.isLockerAnimating ||
+        state.isDoorAnimating ||
+        prevState.isDoorAnimating)
+    ) {
       renderer.shadowMap.needsUpdate = true;
     }
     renderer.render(scene, camera);
@@ -109,13 +124,20 @@ export function createWorldEngine(
     if (
       state.isPointerLocked !== prevState.isPointerLocked ||
       state.isCrouched !== prevState.isCrouched ||
+      state.isFalling !== prevState.isFalling ||
+      state.isHardLanding !== prevState.isHardLanding ||
       state.isCrouchBlocked !== prevState.isCrouchBlocked ||
       state.canVault !== prevState.canVault ||
       state.isVaulting !== prevState.isVaulting ||
+      state.canClimb !== prevState.canClimb ||
+      state.isClimbing !== prevState.isClimbing ||
       state.canHide !== prevState.canHide ||
       state.isHiding !== prevState.isHiding ||
       state.isLockerAnimating !== prevState.isLockerAnimating ||
-      state.isBedAnimating !== prevState.isBedAnimating
+      state.isBedAnimating !== prevState.isBedAnimating ||
+      state.canDoorOpen !== prevState.canDoorOpen ||
+      state.canDoorClose !== prevState.canDoorClose ||
+      state.isDoorAnimating !== prevState.isDoorAnimating
     ) {
       Object.assign(prevState, state);
       onStateChange({ ...state });

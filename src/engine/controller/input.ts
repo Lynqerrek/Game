@@ -2,7 +2,7 @@ export interface InputCallbacks {
   canToggleCrouch: () => boolean;
   onToggleCrouch: () => void;
   canInteract: () => boolean;
-  onInteract: () => void;
+  onInteract: (isEKey: boolean) => void;
   canLook: () => boolean;
   onLookDelta: (dx: number, dy: number) => void;
 }
@@ -98,7 +98,7 @@ export class ControllerInputHandler {
     }
     if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat && this.callbacks.canInteract()) {
       if (e.code === 'Space') e.preventDefault();
-      this.callbacks.onInteract();
+      this.callbacks.onInteract(e.code === 'KeyE');
     }
   }
 

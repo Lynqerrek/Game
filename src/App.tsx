@@ -8,14 +8,21 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
+    isFalling: false,
+    isHardLanding: false,
     isCrouchBlocked: false,
     isPointerLocked: false,
     canVault: false,
     isVaulting: false,
+    canClimb: false,
+    isClimbing: false,
     canHide: false,
     isHiding: false,
     isLockerAnimating: false,
     isBedAnimating: false,
+    canDoorOpen: false,
+    canDoorClose: false,
+    isDoorAnimating: false,
   });
 
   useEffect(() => {
@@ -30,7 +37,12 @@ export default function App() {
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
       <div ref={mountRef} className="h-full w-full" />
       <ReticleOverlay state={state} />
-      <PostureHud isCrouched={state.isCrouched} />
+      <PostureHud
+        isCrouched={state.isCrouched}
+        isFalling={state.isFalling}
+        isHardLanding={state.isHardLanding}
+        isHidden={state.isHiding || state.isLockerAnimating || state.isBedAnimating}
+      />
     </main>
   );
 }

@@ -24,7 +24,25 @@ export function ReticleOverlay({ state }: ReticleOverlayProps) {
             Space / E · Vault
           </div>
         )}
-        {state.canHide && !state.isHiding && !state.isLockerAnimating && !state.isBedAnimating && !state.isVaulting && (
+        {(state.canDoorOpen || state.canDoorClose) &&
+          !state.isVaulting &&
+          !state.isClimbing &&
+          !state.isHiding && (
+          <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
+            {state.canDoorOpen ? 'E · Open' : 'E · Close'}
+          </div>
+        )}
+        {state.canClimb && !state.isClimbing && !state.isVaulting && (
+          <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
+            Space / E · Climb
+          </div>
+        )}
+        {state.canHide &&
+          !state.isHiding &&
+          !state.isLockerAnimating &&
+          !state.isBedAnimating &&
+          !state.isVaulting &&
+          !state.isClimbing && (
           <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
             Space / E · Hide
           </div>

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ColliderBox, ControllerState, HidingBed, HidingLocker, VaultWall } from '../types';
+import { ClimbLadder, ColliderBox, ControllerState, HidingBed, HidingLocker, SceneDoor, VaultWall } from '../types';
 import { BedHandler } from './bed';
 import {
   checkOverheadBlocked,
@@ -9,7 +9,9 @@ import {
   tryStepUp,
 } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
+import { DoorHandler } from './door';
 import { ControllerInputHandler } from './input';
+import { LadderHandler } from './ladder';
 import { LockerHandler } from './locker';
 import {
   applyCameraFov,
@@ -66,24 +68,35 @@ export class IceScreamController {
   private readonly vaultWalls: VaultWall[];
   private readonly lockers: HidingLocker[];
   private readonly beds: HidingBed[];
+  private readonly ladders: ClimbLadder[];
+  private readonly doors: SceneDoor[];
   private readonly raycaster = new THREE.Raycaster();
 
   private readonly state: PlayerMotionState = createInitialMotionState();
   private readonly publicState: ControllerState = {
     isCrouched: false,
+    isFalling: false,
+    isHardLanding: false,
     isCrouchBlocked: false,
     isPointerLocked: false,
     canVault: false,
     isVaulting: false,
+    canClimb: false,
+    isClimbing: false,
     canHide: false,
     isHiding: false,
     isLockerAnimating: false,
     isBedAnimating: false,
+    canDoorOpen: false,
+    canDoorClose: false,
+    isDoorAnimating: false,
   };
   private readonly vault = new VaultHandler();
   private readonly stun = new StunHandler();
   private readonly locker = new LockerHandler();
   private readonly bed = new BedHandler();
+  private readonly ladder = new LadderHandler();
+  private readonly door = new DoorHandler();
   private readonly input: ControllerInputHandler;
 
   constructor(
@@ -93,12 +106,16 @@ export class IceScreamController {
     vaultWalls: VaultWall[],
     lockers: HidingLocker[],
     beds: HidingBed[],
+    ladders: ClimbLadder[],
+    doors: SceneDoor[],
   ) {
     this.camera = camera;
     this.colliders = colliders;
     this.vaultWalls = vaultWalls;
     this.lockers = lockers;
     this.beds = beds;
+    this.ladders = ladders;
+    this.doors = doors;
 
     this.camera.fov = CONTROLLER_CONSTANTS.FOV;
     this.camera.rotation.order = 'YXZ';
@@ -106,6 +123,7 @@ export class IceScreamController {
 
     const canActFree = () =>
       !this.vault.isVaulting &&
+      !this.ladder.isClimbing &&
       !this.stun.isStunned &&
       !this.isLockerAnimating() &&
       !this.bed.isAnimating();
@@ -113,6 +131,7 @@ export class IceScreamController {
     this.input = new ControllerInputHandler(domElement, {
       canToggleCrouch: () =>
         !this.vault.isVaulting &&
+        !this.ladder.isClimbing &&
         !this.stun.isStunned &&
         this.bed.phase === 'none' &&
         (this.locker.phase === 'none' || this.locker.phase === 'hidden'),
@@ -120,13 +139,15 @@ export class IceScreamController {
         this.state.wantCrouch = !this.state.wantCrouch;
       },
       canInteract: canActFree,
-      onInteract: () => {
+      onInteract: (isEKey) => {
         if (this.locker.phase === 'hidden') {
           this.locker.tryExit(this.state);
         } else if (this.bed.phase === 'hidden') {
           this.bed.tryExit(this.state);
         } else if (
+          (!isEKey || !this.door.tryToggle(this.camera, this.raycaster, this.doors)) &&
           !this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls) &&
+          !this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders) &&
           !this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers)
         ) {
           this.bed.tryEnter(this.camera, this.raycaster, this.state, this.beds);
@@ -152,17 +173,30 @@ export class IceScreamController {
     isHiding: boolean,
     isLockerAnimating: boolean,
     isBedAnimating = false,
+    isFalling = false,
+    canClimb = false,
+    isClimbing = false,
+    canDoorOpen = false,
+    canDoorClose = false,
+    isHardLanding = false,
   ): ControllerState {
     const ps = this.publicState;
     ps.isCrouched = isCrouched;
+    ps.isFalling = isFalling;
+    ps.isHardLanding = isHardLanding;
     ps.isCrouchBlocked = isCrouchBlocked;
     ps.isPointerLocked = this.input.isPointerLocked;
     ps.canVault = canVault;
     ps.isVaulting = isVaulting;
+    ps.canClimb = canClimb;
+    ps.isClimbing = isClimbing;
     ps.canHide = canHide;
     ps.isHiding = isHiding;
     ps.isLockerAnimating = isLockerAnimating;
     ps.isBedAnimating = isBedAnimating;
+    ps.canDoorOpen = canDoorOpen;
+    ps.canDoorClose = canDoorClose;
+    ps.isDoorAnimating = this.door.isAnyAnimating;
     return ps;
   }
 
@@ -206,6 +240,10 @@ export class IceScreamController {
       this.vault.syncCamera(this.camera, this.state);
       return;
     }
+    if (this.ladder.isClimbing) {
+      this.ladder.syncCamera(this.camera, this.state);
+      return;
+    }
     if (this.stun.isStunned) {
       this.stun.syncCamera(this.camera, this.state);
       return;
@@ -227,6 +265,8 @@ export class IceScreamController {
   public update(rawDelta: number): ControllerState {
     const dt = Math.min(rawDelta, 0.05);
     const s = this.state;
+
+    this.door.update(dt, this.doors, s);
 
     if (this.isLockerAnimating()) {
       const entering = this.locker.phase === 'entering';
@@ -262,6 +302,12 @@ export class IceScreamController {
       return this.setPublicState(false, false, false, true, false, false, false);
     }
 
+    if (this.ladder.isClimbing) {
+      this.ladder.update(dt, this.camera, s);
+      this.syncCamera();
+      return this.setPublicState(false, false, false, false, false, false, false, false, false, false, true);
+    }
+
     if (this.stun.isStunned) {
       this.stun.update(dt, this.camera, s);
       this.syncCamera();
@@ -273,6 +319,13 @@ export class IceScreamController {
         false,
         false,
         false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
       );
     }
 
@@ -377,6 +430,8 @@ export class IceScreamController {
       s.posX += moveDx;
       s.posZ += moveDz;
     }
+
+    this.door.resolveSoftPush(dt, this.doors, s, activeColliders);
 
     const actualMoveSpeed = dt > 1e-4 ? Math.hypot(s.posX - prevPosX, s.posZ - prevPosZ) / dt : 0;
     const horizSpeed = Math.min(Math.hypot(s.velX, s.velZ), actualMoveSpeed);
@@ -507,13 +562,27 @@ export class IceScreamController {
       s,
       this.vaultWalls,
     );
-    this.locker.activeCandidate = this.vault.activeCandidate
+    this.door.activeCandidate = this.vault.activeCandidate
       ? null
-      : this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers);
+      : this.door.findCandidate(this.camera, this.raycaster, this.doors);
+    this.ladder.activeCandidate =
+      this.vault.activeCandidate || this.door.activeCandidate
+        ? null
+        : this.ladder.findCandidate(this.camera, this.raycaster, s, this.ladders);
+    this.locker.activeCandidate =
+      this.vault.activeCandidate || this.door.activeCandidate || this.ladder.activeCandidate
+        ? null
+        : this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers);
     this.bed.activeCandidate =
-      this.vault.activeCandidate || this.locker.activeCandidate
+      this.vault.activeCandidate ||
+      this.door.activeCandidate ||
+      this.ladder.activeCandidate ||
+      this.locker.activeCandidate
         ? null
         : this.bed.findCandidate(this.camera, this.raycaster, s, this.beds);
+
+    const isFalling = !s.isGrounded && (s.velY < -1.8 || s.fallPeakY - s.feetY > 0.25);
+    const doorCandidate = this.door.activeCandidate;
 
     return this.setPublicState(
       effectiveCrouch,
@@ -523,6 +592,12 @@ export class IceScreamController {
       this.locker.activeCandidate !== null || this.bed.activeCandidate !== null,
       false,
       false,
+      false,
+      isFalling,
+      this.ladder.activeCandidate !== null,
+      false,
+      doorCandidate !== null && !doorCandidate.isOpen,
+      doorCandidate !== null && doorCandidate.isOpen,
     );
   }
 }

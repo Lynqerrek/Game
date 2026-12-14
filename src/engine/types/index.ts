@@ -50,14 +50,52 @@ export interface HidingBed {
   interactMeshes: THREE.Object3D[];
 }
 
+export interface ClimbLadder {
+  bottomX: number;
+  bottomZ: number;
+  bottomY: number;
+  climbX: number;
+  climbZ: number;
+  topX: number;
+  topZ: number;
+  topY: number;
+  outX: number;
+  outZ: number;
+  intoYaw: number;
+  interactMeshes: THREE.Object3D[];
+}
+
+export interface SceneDoor {
+  centerX: number;
+  centerZ: number;
+  doorPivot: THREE.Object3D;
+  openAngle: number;
+  isOpen: boolean;
+  isAnimating: boolean;
+  animTime: number;
+  fromAngle: number;
+  toAngle: number;
+  closedCollider: ColliderBox;
+  openCollider: ColliderBox;
+  pendingCollider: ColliderBox | null;
+  interactMeshes: THREE.Object3D[];
+}
+
 export interface ControllerState {
   isCrouched: boolean;
+  isFalling: boolean;
+  isHardLanding: boolean;
   isCrouchBlocked: boolean;
   isPointerLocked: boolean;
   canVault: boolean;
   isVaulting: boolean;
+  canClimb: boolean;
+  isClimbing: boolean;
   canHide: boolean;
   isHiding: boolean;
   isLockerAnimating: boolean;
   isBedAnimating: boolean;
+  canDoorOpen: boolean;
+  canDoorClose: boolean;
+  isDoorAnimating: boolean;
 }

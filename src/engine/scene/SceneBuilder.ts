@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { ColliderBox, HidingBed, HidingLocker, VaultWall } from '../types';
+import { ClimbLadder, ColliderBox, HidingBed, HidingLocker, SceneDoor, VaultWall } from '../types';
 import { buildArenaGeometry } from './arena';
 import { buildHidingBed } from './bedMesh';
+import { buildDoorWithWalls } from './doorMesh';
+import { buildClimbLadder } from './ladderMesh';
 import { buildHidingLocker } from './lockerMesh';
 
 export interface BuiltScene {
@@ -9,6 +11,8 @@ export interface BuiltScene {
   vaultWalls: VaultWall[];
   lockers: HidingLocker[];
   beds: HidingBed[];
+  ladders: ClimbLadder[];
+  doors: SceneDoor[];
   dispose: () => void;
 }
 
@@ -22,6 +26,8 @@ export function buildMovementTestScene(
   const vaultWalls: VaultWall[] = [];
   const lockers: HidingLocker[] = [];
   const beds: HidingBed[] = [];
+  const ladders: ClimbLadder[] = [];
+  const doors: SceneDoor[] = [];
 
   const track = <T extends { dispose: () => void }>(res: T): T => {
     disposables.push(res);
@@ -56,11 +62,34 @@ export function buildMovementTestScene(
     rotY: 0,
   });
 
+  buildClimbLadder({
+    scene,
+    track,
+    colliders,
+    ladders,
+    edgeX: 10.3,
+    edgeZ: -1.6,
+    topY: 3.36,
+    rotY: -Math.PI * 0.5,
+  });
+
+  buildDoorWithWalls({
+    scene,
+    track,
+    colliders,
+    doors,
+    cx: 0,
+    cz: -4.0,
+    rotY: 0,
+  });
+
   return {
     colliders,
     vaultWalls,
     lockers,
     beds,
+    ladders,
+    doors,
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

@@ -2,6 +2,7 @@ export interface SvgMetrics {
   viewW: number;
   viewH: number;
   centerX: number;
+  centerY: number;
   bottomY: number;
 }
 
@@ -12,6 +13,10 @@ export interface Alignment {
   crouchOriginY: number;
   crouchOffsetX: number;
   crouchOffsetY: number;
+  fallOriginX: number;
+  fallOriginY: number;
+  fallOffsetX: number;
+  fallOffsetY: number;
 }
 
 export const DEFAULT_ALIGNMENT: Alignment = {
@@ -21,6 +26,10 @@ export const DEFAULT_ALIGNMENT: Alignment = {
   crouchOriginY: 90.4,
   crouchOffsetX: 0,
   crouchOffsetY: 9.4,
+  fallOriginX: 51.3,
+  fallOriginY: 84.2,
+  fallOffsetX: 6.6,
+  fallOffsetY: 15.6,
 };
 
 const svgMetricsCache = new Map<string, Promise<SvgMetrics | null>>();
@@ -58,6 +67,7 @@ export function measureSvgFromFile(url: string): Promise<SvgMetrics | null> {
         viewW,
         viewH,
         centerX: bbox.x + bbox.width * 0.5,
+        centerY: bbox.y + bbox.height * 0.5,
         bottomY: bbox.y + bbox.height,
       };
     } catch {

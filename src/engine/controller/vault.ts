@@ -30,6 +30,14 @@ export class VaultHandler {
   private vaultYawOffset = 0;
   private vaultRollOffset = 0;
 
+  // Subtle per-vault procedural variation
+  private varRollSign = 1;
+  private varSwayScale = 1;
+  private varDurationScale = 1;
+  private varCrestOffset = 0;
+  private varPitchBias = 0;
+  private varMicroPhase = 0;
+
   public findCandidate(
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
@@ -105,6 +113,13 @@ export class VaultHandler {
     this.vaultYawOffset = 0;
     this.vaultRollOffset = 0;
 
+    this.varRollSign = Math.random() < 0.5 ? 1 : -1;
+    this.varSwayScale = 0.86 + Math.random() * 0.28;
+    this.varDurationScale = 0.95 + Math.random() * 0.10;
+    this.varCrestOffset = (Math.random() - 0.5) * 0.05;
+    this.varPitchBias = (Math.random() - 0.5) * THREE.MathUtils.degToRad(2.6);
+    this.varMicroPhase = Math.random() * Math.PI * 2;
+
     this.vaultBodyRelocated = false;
     this.isVaulting = true;
     this.vaultTimer = 0;
@@ -113,7 +128,8 @@ export class VaultHandler {
 
   public update(dt: number, camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
     this.vaultTimer += dt;
-    const t = Math.min(1, this.vaultTimer / CONTROLLER_CONSTANTS.VAULT_DURATION);
+    const dur = CONTROLLER_CONSTANTS.VAULT_DURATION * this.varDurationScale;
+    const t = Math.min(1, this.vaultTimer / dur);
 
     const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
     const deg = THREE.MathUtils.degToRad;
@@ -182,12 +198,19 @@ export class VaultHandler {
     const span = Math.max(0.0001, f2[0] - f1[0]);
     const u = THREE.MathUtils.clamp((ct - f1[0]) / span, 0, 1);
 
+    const env = Math.sin(ct * Math.PI);
+    const microWave = Math.sin(ct * 19 + this.varMicroPhase) * env;
+    const swayMult = this.varRollSign * this.varSwayScale;
+
     const zProgress = THREE.MathUtils.clamp(catmullRom(f0[1], f1[1], f2[1], f3[1], u), 0, 1.01);
-    const camY = catmullRom(f0[2], f1[2], f2[2], f3[2], u);
-    const pitchOff = catmullRom(f0[3], f1[3], f2[3], f3[3], u);
-    const rollOff = catmullRom(f0[4], f1[4], f2[4], f3[4], u);
-    const yawOff = catmullRom(f0[5], f1[5], f2[5], f3[5], u);
-    const xOff = catmullRom(f0[6], f1[6], f2[6], f3[6], u);
+    const camY =
+      catmullRom(f0[2], f1[2], f2[2], f3[2], u) + this.varCrestOffset * env + microWave * 0.004;
+    const pitchOff =
+      catmullRom(f0[3], f1[3], f2[3], f3[3], u) + this.varPitchBias * env;
+    const rollOff =
+      catmullRom(f0[4], f1[4], f2[4], f3[4], u) * swayMult + microWave * deg(0.35);
+    const yawOff = catmullRom(f0[5], f1[5], f2[5], f3[5], u) * swayMult;
+    const xOff = catmullRom(f0[6], f1[6], f2[6], f3[6], u) * swayMult;
 
     this.vaultCamX = this.vaultAnchorX + xOff * xSign;
     this.vaultCamZ = THREE.MathUtils.lerp(this.vaultStartZ, this.vaultEndZ, zProgress);
@@ -196,7 +219,7 @@ export class VaultHandler {
     this.vaultRollOffset = rollOff;
     this.vaultYawOffset = yawOff;
 
-    const vaultFovTarget = CONTROLLER_CONSTANTS.FOV - 2.4 * Math.sin(ct * Math.PI);
+    const vaultFovTarget = CONTROLLER_CONSTANTS.FOV - 2.4 * env;
     state.currentFov = THREE.MathUtils.damp(state.currentFov, vaultFovTarget, 14, dt);
     if (Math.abs(camera.fov - state.currentFov) > 0.005) {
       camera.fov = state.currentFov;

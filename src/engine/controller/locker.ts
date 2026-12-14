@@ -33,6 +33,14 @@ export class LockerHandler {
   private lockerYawOffset = 0;
   private lockerRollOffset = 0;
 
+  // Subtle per-transition procedural variation
+  private varTurnSign = 1;
+  private varSwayScale = 1;
+  private varDurationScale = 1;
+  private varDipBias = 0;
+  private varPitchBias = 0;
+  private varMicroPhase = 0;
+
   public findCandidate(
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
@@ -96,10 +104,17 @@ export class LockerHandler {
       state.feetY + state.currentEyeHeight + state.stepSmoothOffset + state.bobOffset + state.landingDip;
     this.lockerOriginZ = state.posZ - Math.sin(state.yaw) * state.bobOffsetX;
 
+    this.varTurnSign = Math.random() < 0.5 ? 1 : -1;
+    this.varSwayScale = 0.85 + Math.random() * 0.30;
+    this.varDurationScale = 0.94 + Math.random() * 0.12;
+    this.varDipBias = (Math.random() - 0.5) * 0.032;
+    this.varPitchBias = (Math.random() - 0.5) * THREE.MathUtils.degToRad(2.6);
+    this.varMicroPhase = Math.random() * Math.PI * 2;
+
     const intoDiff = Math.atan2(Math.sin(l.intoYaw - state.yaw), Math.cos(l.intoYaw - state.yaw));
     this.lockerStartYaw = state.yaw;
     this.lockerIntoYaw = state.yaw + intoDiff;
-    this.lockerOutYaw = this.lockerIntoYaw + Math.PI;
+    this.lockerOutYaw = this.lockerIntoYaw + this.varTurnSign * Math.PI;
     this.lockerStartPitch = state.pitch;
 
     state.velX = 0;
@@ -133,6 +148,13 @@ export class LockerHandler {
   public tryExit(state: PlayerMotionState): boolean {
     if (this.phase !== 'hidden' || !this.activeLocker) return false;
     const l = this.activeLocker;
+
+    this.varTurnSign = Math.random() < 0.5 ? 1 : -1;
+    this.varSwayScale = 0.88 + Math.random() * 0.24;
+    this.varDurationScale = 0.95 + Math.random() * 0.10;
+    this.varDipBias = (Math.random() - 0.5) * 0.024;
+    this.varPitchBias = (Math.random() - 0.5) * THREE.MathUtils.degToRad(2.0);
+    this.varMicroPhase = Math.random() * Math.PI * 2;
 
     const outDiff = Math.atan2(Math.sin(l.outYaw - state.yaw), Math.cos(l.outYaw - state.yaw));
     this.lockerStartYaw = state.yaw;
@@ -170,8 +192,10 @@ export class LockerHandler {
 
     this.lockerTimer += dt;
     const deg = THREE.MathUtils.degToRad;
-    const dur = CONTROLLER_CONSTANTS.LOCKER_ENTER_DURATION;
-    const t = Math.min(dur, this.lockerTimer);
+    const baseDur = CONTROLLER_CONSTANTS.LOCKER_ENTER_DURATION;
+    const dur = baseDur * this.varDurationScale;
+    const evalT = Math.min(baseDur, this.lockerTimer / this.varDurationScale);
+    const uNorm = evalT / baseDur;
 
     const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
     const insideEye = l.floorY + standEye;
@@ -188,19 +212,27 @@ export class LockerHandler {
     ];
 
     let idx = 0;
-    while (idx < frames.length - 2 && t > frames[idx + 1][0]) {
+    while (idx < frames.length - 2 && evalT > frames[idx + 1][0]) {
       idx++;
     }
 
-    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, t), 0, 1);
-    const yawAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, t), 0, 1);
-    const camY = evalTimeHermite(frames, idx, 3, t);
-    const pitchOff = evalTimeHermite(frames, idx, 4, t);
-    const rollOff = evalTimeHermite(frames, idx, 5, t);
-    const yawOff = evalTimeHermite(frames, idx, 6, t);
-    const sideOff = evalTimeHermite(frames, idx, 7, t);
-    const doorDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, t), 0, 108);
-    const fovDelta = evalTimeHermite(frames, idx, 9, t);
+    const env = Math.sin(uNorm * Math.PI);
+    const microWave = Math.sin(uNorm * 16 + this.varMicroPhase) * env;
+    const turnPhase = THREE.MathUtils.clamp((uNorm - 0.32) / 0.68, 0, 1);
+    const turnBias = Math.sin(turnPhase * Math.PI);
+
+    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, evalT), 0, 1);
+    const yawAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, evalT), 0, 1);
+    const camY = evalTimeHermite(frames, idx, 3, evalT) + this.varDipBias * env + microWave * 0.004;
+    const pitchOff = evalTimeHermite(frames, idx, 4, evalT) + this.varPitchBias * env;
+    const rollOff =
+      evalTimeHermite(frames, idx, 5, evalT) * this.varSwayScale +
+      this.varTurnSign * deg(1.8) * turnBias +
+      microWave * deg(0.35);
+    const yawOff = evalTimeHermite(frames, idx, 6, evalT) * this.varSwayScale;
+    const sideOff = evalTimeHermite(frames, idx, 7, evalT) * this.varSwayScale;
+    const doorDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108);
+    const fovDelta = evalTimeHermite(frames, idx, 9, evalT);
 
     let baseX: number;
     let baseZ: number;
@@ -268,8 +300,10 @@ export class LockerHandler {
 
     this.lockerTimer += dt;
     const deg = THREE.MathUtils.degToRad;
-    const dur = CONTROLLER_CONSTANTS.LOCKER_EXIT_DURATION;
-    const t = Math.min(dur, this.lockerTimer);
+    const baseDur = CONTROLLER_CONSTANTS.LOCKER_EXIT_DURATION;
+    const dur = baseDur * this.varDurationScale;
+    const evalT = Math.min(baseDur, this.lockerTimer / this.varDurationScale);
+    const uNorm = evalT / baseDur;
 
     const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
     const insideEye = l.floorY + standEye;
@@ -287,19 +321,25 @@ export class LockerHandler {
     ];
 
     let idx = 0;
-    while (idx < frames.length - 2 && t > frames[idx + 1][0]) {
+    while (idx < frames.length - 2 && evalT > frames[idx + 1][0]) {
       idx++;
     }
 
-    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, t), 0, 1);
-    const lookAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, t), 0, 1);
-    const camY = evalTimeHermite(frames, idx, 3, t);
-    const pitchOff = evalTimeHermite(frames, idx, 4, t);
-    const rollOff = evalTimeHermite(frames, idx, 5, t);
-    const yawOff = evalTimeHermite(frames, idx, 6, t);
-    const sideOff = evalTimeHermite(frames, idx, 7, t);
-    const doorDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, t), 0, 108);
-    const fovDelta = evalTimeHermite(frames, idx, 9, t);
+    const env = Math.sin(uNorm * Math.PI);
+    const microWave = Math.sin(uNorm * 14 + this.varMicroPhase) * env;
+
+    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, evalT), 0, 1);
+    const lookAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, evalT), 0, 1);
+    const camY = evalTimeHermite(frames, idx, 3, evalT) + this.varDipBias * env + microWave * 0.003;
+    const pitchOff = evalTimeHermite(frames, idx, 4, evalT) + this.varPitchBias * env;
+    const rollOff =
+      evalTimeHermite(frames, idx, 5, evalT) * this.varSwayScale +
+      this.varTurnSign * deg(1.1) * env +
+      microWave * deg(0.3);
+    const yawOff = evalTimeHermite(frames, idx, 6, evalT) * this.varSwayScale;
+    const sideOff = evalTimeHermite(frames, idx, 7, evalT) * this.varSwayScale;
+    const doorDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108);
+    const fovDelta = evalTimeHermite(frames, idx, 9, evalT);
 
     state.yaw = THREE.MathUtils.lerp(this.lockerStartYaw, this.lockerOutYaw, lookAlpha);
     state.pitch = THREE.MathUtils.lerp(this.lockerStartPitch, 0, lookAlpha);

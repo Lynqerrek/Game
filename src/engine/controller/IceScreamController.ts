@@ -301,6 +301,8 @@ export class IceScreamController {
     }
 
     // 3. Substepped movement + step-up + smooth wall slide
+    const prevPosX = s.posX;
+    const prevPosZ = s.posZ;
     const moveDx = s.velX * dt;
     const moveDz = s.velZ * dt;
     const steps = Math.max(1, Math.min(4, Math.ceil(Math.hypot(moveDx, moveDz) / 0.08)));
@@ -311,6 +313,9 @@ export class IceScreamController {
       tryStepUp(s, this.colliders);
       resolveHorizontalCollisions(s, this.colliders);
     }
+
+    const actualMoveSpeed = dt > 1e-4 ? Math.hypot(s.posX - prevPosX, s.posZ - prevPosZ) / dt : 0;
+    const horizSpeed = Math.min(Math.hypot(s.velX, s.velZ), actualMoveSpeed);
 
     // 4. Grounding, step-down snap, falling & impact landing thud
     const wasGrounded = s.isGrounded;
@@ -388,21 +393,20 @@ export class IceScreamController {
       : 0;
     s.airPitch = THREE.MathUtils.damp(s.airPitch, airPitchTarget, 15, dt);
 
-    const strafeTarget = s.isGrounded ? -inX * 0.015 : 0;
+    const speedRatio = Math.min(1, horizSpeed / Math.max(0.01, maxSpeed));
+    const strafeTarget = s.isGrounded ? -inX * 0.015 * speedRatio : 0;
     s.strafeRoll = THREE.MathUtils.damp(s.strafeRoll, strafeTarget, 16, dt);
     s.turnRoll = THREE.MathUtils.damp(s.turnRoll, s.turnRollTarget, 24, dt);
     s.turnRollTarget = THREE.MathUtils.damp(s.turnRollTarget, 0, 16, dt);
 
-    // 5. Multi-axis figure-8 headbobbing & idle breathing
-    const horizSpeed = Math.hypot(s.velX, s.velZ);
-    const speedRatio = Math.min(1, horizSpeed / Math.max(0.01, maxSpeed));
+    // 5. Multi-axis figure-8 headbobbing & idle breathing (driven by actual post-collision speed)
     const isMoving = horizSpeed > 0.12 && s.isGrounded;
 
     s.idleBreathPhase += dt * 1.65;
 
     if (isMoving) {
       const strideFreq = effectiveCrouch ? 3.7 : 5.3;
-      s.bobPhase += dt * strideFreq * (0.45 + 0.55 * speedRatio);
+      s.bobPhase += dt * strideFreq * (0.35 + 0.65 * speedRatio);
 
       const ampScale = (effectiveCrouch ? 0.52 : 1.0) * speedRatio;
       const vertTarget =

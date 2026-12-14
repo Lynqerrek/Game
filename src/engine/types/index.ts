@@ -7,6 +7,7 @@ export interface ColliderBox {
   maxY: number;
   minZ: number;
   maxZ: number;
+  disabled?: boolean;
 }
 
 export interface VaultWall {
@@ -19,10 +20,28 @@ export interface VaultWall {
   meshes: THREE.Object3D[];
 }
 
+export interface HidingLocker {
+  centerX: number;
+  centerZ: number;
+  outX: number;
+  outZ: number;
+  intoYaw: number;
+  outYaw: number;
+  floorY: number;
+  frontAnchorDist: number;
+  insideDist: number;
+  doorPivot: THREE.Object3D;
+  interactMeshes: THREE.Object3D[];
+  doorCollider: ColliderBox;
+}
+
 export interface ControllerState {
   isCrouched: boolean;
   isCrouchBlocked: boolean;
   isPointerLocked: boolean;
   canVault: boolean;
   isVaulting: boolean;
+  canHide: boolean;
+  isHiding: boolean;
+  isLockerAnimating: boolean;
 }

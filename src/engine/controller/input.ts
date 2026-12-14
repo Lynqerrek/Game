@@ -1,0 +1,151 @@
+export interface InputCallbacks {
+  canToggleCrouch: () => boolean;
+  onToggleCrouch: () => void;
+  canInteract: () => boolean;
+  onInteract: () => void;
+  canLook: () => boolean;
+  onLookDelta: (dx: number, dy: number) => void;
+}
+
+export class ControllerInputHandler {
+  public readonly keys = new Set<string>();
+  public isPointerLocked = false;
+
+  private readonly domElement: HTMLElement;
+  private readonly callbacks: InputCallbacks;
+  private isDragging = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
+  private dragMoved = false;
+  private activePointerId: number | null = null;
+
+  private readonly boundKeyDown: (e: KeyboardEvent) => void;
+  private readonly boundKeyUp: (e: KeyboardEvent) => void;
+  private readonly boundBlur: () => void;
+  private readonly boundMouseMove: (e: MouseEvent) => void;
+  private readonly boundPointerDown: (e: PointerEvent) => void;
+  private readonly boundPointerMove: (e: PointerEvent) => void;
+  private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundPointerLockChange: () => void;
+
+  constructor(domElement: HTMLElement, callbacks: InputCallbacks) {
+    this.domElement = domElement;
+    this.callbacks = callbacks;
+
+    this.boundKeyDown = this.onKeyDown.bind(this);
+    this.boundKeyUp = this.onKeyUp.bind(this);
+    this.boundBlur = this.onBlur.bind(this);
+    this.boundMouseMove = this.onMouseMove.bind(this);
+    this.boundPointerDown = this.onPointerDown.bind(this);
+    this.boundPointerMove = this.onPointerMove.bind(this);
+    this.boundPointerUp = this.onPointerUp.bind(this);
+    this.boundPointerLockChange = this.onPointerLockChange.bind(this);
+
+    window.addEventListener('keydown', this.boundKeyDown);
+    window.addEventListener('keyup', this.boundKeyUp);
+    window.addEventListener('blur', this.boundBlur);
+    document.addEventListener('mousemove', this.boundMouseMove);
+    document.addEventListener('pointerlockchange', this.boundPointerLockChange);
+    this.domElement.addEventListener('pointerdown', this.boundPointerDown);
+    window.addEventListener('pointermove', this.boundPointerMove);
+    window.addEventListener('pointerup', this.boundPointerUp);
+  }
+
+  public requestPointerLock(): void {
+    try {
+      const p = this.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      // Drag fallback stays active
+    }
+  }
+
+  public dispose(): void {
+    if (document.pointerLockElement === this.domElement) {
+      document.exitPointerLock();
+    }
+    window.removeEventListener('keydown', this.boundKeyDown);
+    window.removeEventListener('keyup', this.boundKeyUp);
+    window.removeEventListener('blur', this.boundBlur);
+    document.removeEventListener('mousemove', this.boundMouseMove);
+    document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
+    this.domElement.removeEventListener('pointerdown', this.boundPointerDown);
+    window.removeEventListener('pointermove', this.boundPointerMove);
+    window.removeEventListener('pointerup', this.boundPointerUp);
+  }
+
+  private onBlur(): void {
+    this.keys.clear();
+    this.isDragging = false;
+    this.activePointerId = null;
+  }
+
+  private onPointerLockChange(): void {
+    this.isPointerLocked = document.pointerLockElement === this.domElement;
+    if (this.isPointerLocked) {
+      this.isDragging = false;
+    }
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    this.keys.add(e.code);
+    if (
+      (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') &&
+      !e.repeat &&
+      this.callbacks.canToggleCrouch()
+    ) {
+      this.callbacks.onToggleCrouch();
+    }
+    if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat && this.callbacks.canInteract()) {
+      if (e.code === 'Space') e.preventDefault();
+      this.callbacks.onInteract();
+    }
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    this.keys.delete(e.code);
+  }
+
+  private onMouseMove(e: MouseEvent): void {
+    if (!this.isPointerLocked || !this.callbacks.canLook()) return;
+    this.callbacks.onLookDelta(e.movementX, e.movementY);
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    if (e.button !== 0 || this.isPointerLocked) return;
+    this.isDragging = true;
+    this.activePointerId = e.pointerId;
+    this.lastDragX = e.clientX;
+    this.lastDragY = e.clientY;
+    this.dragMoved = false;
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    if (
+      this.isPointerLocked ||
+      !this.isDragging ||
+      e.pointerId !== this.activePointerId ||
+      !this.callbacks.canLook()
+    ) {
+      return;
+    }
+    const dx = e.clientX - this.lastDragX;
+    const dy = e.clientY - this.lastDragY;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) this.dragMoved = true;
+
+    this.callbacks.onLookDelta(dx, dy);
+
+    this.lastDragX = e.clientX;
+    this.lastDragY = e.clientY;
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    if (e.pointerId !== this.activePointerId) return;
+    const wasClick = !this.dragMoved;
+    this.isDragging = false;
+    this.activePointerId = null;
+    if (wasClick && !this.isPointerLocked) {
+      this.requestPointerLock();
+    }
+  }
+}

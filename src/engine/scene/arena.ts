@@ -1,60 +1,22 @@
 import * as THREE from 'three';
-import { ColliderBox, VaultWall } from './types';
+import { ColliderBox, VaultWall } from '../types';
+import { makeGridTexture } from './textures';
 
-export interface BuiltScene {
+export interface ArenaBuildContext {
+  scene: THREE.Scene;
+  maxAnisotropy: number;
+  track: <T extends { dispose: () => void }>(res: T) => T;
   colliders: ColliderBox[];
   vaultWalls: VaultWall[];
-  dispose: () => void;
 }
 
-function makeGridTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#242934';
-  ctx.fillRect(0, 0, 512, 512);
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
-    ctx.stroke();
-  }
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(0, 0, 512, 512);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(14, 14);
-  tex.anisotropy = maxAnisotropy;
-  return tex;
-}
-
-export function buildMovementTestScene(
-  scene: THREE.Scene,
-  renderer: THREE.WebGLRenderer,
-): BuiltScene {
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const disposables: Array<{ dispose: () => void }> = [];
-  const colliders: ColliderBox[] = [];
-  const vaultWalls: VaultWall[] = [];
-
-  const track = <T extends { dispose: () => void }>(res: T): T => {
-    disposables.push(res);
-    return res;
-  };
-
+export function buildArenaGeometry({
+  scene,
+  maxAnisotropy,
+  track,
+  colliders,
+  vaultWalls,
+}: ArenaBuildContext): void {
   const addBlock = (
     cx: number,
     cy: number,
@@ -79,7 +41,7 @@ export function buildMovementTestScene(
     });
   };
 
-  const floorTex = track(makeGridTexture(maxAniso));
+  const floorTex = track(makeGridTexture(maxAnisotropy));
   const matFloor = track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }));
   const matWall = track(new THREE.MeshStandardMaterial({ color: 0x384152, roughness: 0.78 }));
   const matStep = track(new THREE.MeshStandardMaterial({ color: 0x525e73, roughness: 0.72 }));
@@ -157,9 +119,7 @@ export function buildMovementTestScene(
     const cz = stairStartZ - i * stepRun;
     addBlock(12.4, topY * 0.5, cz, 2.6, topY, stepRun, matStep);
   }
-  // High upper balcony deck (y: 3.00..3.36, open edges for dropping to ground)
   addBlock(12.0, 3.18, -1.6, 3.4, 0.36, 8.2, matVaultLedge);
-  // Support pillars underneath balcony (walkable underneath)
   addBlock(10.55, 1.5, -5.4, 0.45, 3.0, 0.45, matWall);
   addBlock(10.55, 1.5, 2.1, 0.45, 3.0, 0.45, matWall);
   addBlock(13.45, 1.5, -5.4, 0.45, 3.0, 0.45, matWall);
@@ -168,12 +128,4 @@ export function buildMovementTestScene(
   addBlock(-5.5, 1.38, -7.5, 3.4, 0.6, 2.2, matCrouch);
   addBlock(-7.0, 0.54, -7.5, 0.4, 1.08, 2.2, matCrouch);
   addBlock(-4.0, 0.54, -7.5, 0.4, 1.08, 2.2, matCrouch);
-
-  return {
-    colliders,
-    vaultWalls,
-    dispose: () => {
-      for (const d of disposables) d.dispose();
-    },
-  };
 }

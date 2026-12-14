@@ -1,0 +1,94 @@
+import { CONTROLLER_CONSTANTS } from './constants';
+
+export interface PlayerMotionState {
+  posX: number;
+  feetY: number;
+  posZ: number;
+  velX: number;
+  velY: number;
+  velZ: number;
+  isGrounded: boolean;
+  yaw: number;
+  pitch: number;
+  wantCrouch: boolean;
+  isCrouchBlocked: boolean;
+  currentHeight: number;
+  currentEyeHeight: number;
+  stepSmoothOffset: number;
+  currentFov: number;
+  bobPhase: number;
+  idleBreathPhase: number;
+  bobOffset: number;
+  bobOffsetX: number;
+  bobRoll: number;
+  bobPitch: number;
+  landingDip: number;
+  landingDipTarget: number;
+  landingPitch: number;
+  landingPitchTarget: number;
+  landingRoll: number;
+  landingRollTarget: number;
+  airPitch: number;
+  strafeRoll: number;
+  turnRoll: number;
+  turnRollTarget: number;
+  landingRecoveryTimer: number;
+  fallPeakY: number;
+}
+
+export function createInitialMotionState(): PlayerMotionState {
+  return {
+    posX: 0,
+    feetY: 0,
+    posZ: 8,
+    velX: 0,
+    velY: 0,
+    velZ: 0,
+    isGrounded: true,
+    yaw: 0,
+    pitch: 0,
+    wantCrouch: false,
+    isCrouchBlocked: false,
+    currentHeight: CONTROLLER_CONSTANTS.STAND_HEIGHT,
+    currentEyeHeight: CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT,
+    stepSmoothOffset: 0,
+    currentFov: CONTROLLER_CONSTANTS.FOV,
+    bobPhase: 0,
+    idleBreathPhase: 0,
+    bobOffset: 0,
+    bobOffsetX: 0,
+    bobRoll: 0,
+    bobPitch: 0,
+    landingDip: 0,
+    landingDipTarget: 0,
+    landingPitch: 0,
+    landingPitchTarget: 0,
+    landingRoll: 0,
+    landingRollTarget: 0,
+    airPitch: 0,
+    strafeRoll: 0,
+    turnRoll: 0,
+    turnRollTarget: 0,
+    landingRecoveryTimer: 0,
+    fallPeakY: 0,
+  };
+}
+
+export function resetMotionCameraOffsets(state: PlayerMotionState): void {
+  state.bobPhase = 0;
+  state.bobOffset = 0;
+  state.bobOffsetX = 0;
+  state.bobRoll = 0;
+  state.bobPitch = 0;
+  state.landingDip = 0;
+  state.landingDipTarget = 0;
+  state.landingPitch = 0;
+  state.landingPitchTarget = 0;
+  state.landingRoll = 0;
+  state.landingRollTarget = 0;
+  state.airPitch = 0;
+  state.strafeRoll = 0;
+  state.turnRoll = 0;
+  state.turnRollTarget = 0;
+  state.landingRecoveryTimer = 0;
+}

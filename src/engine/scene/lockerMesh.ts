@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox, HidingLocker } from '../types';
 
 export interface LockerBuildContext {
@@ -39,6 +40,8 @@ export function buildHidingLocker({
   const group = new THREE.Group();
   group.position.set(cx, 0, cz);
   group.rotation.y = rotY;
+  group.matrixAutoUpdate = false;
+  group.updateMatrix();
   scene.add(group);
 
   const cosR = Math.cos(rotY);
@@ -70,38 +73,61 @@ export function buildHidingLocker({
     return box;
   };
 
-  const addPart = (
-    parent: THREE.Object3D,
+  const makeBoxPart = (
     lx: number,
     ly: number,
     lz: number,
     sx: number,
     sy: number,
     sz: number,
+  ): THREE.BufferGeometry => {
+    const geom = new THREE.BoxGeometry(sx, sy, sz);
+    geom.translate(lx, ly, lz);
+    return geom;
+  };
+
+  const mergeParts = (
+    parent: THREE.Object3D,
+    parts: THREE.BufferGeometry[],
     mat: THREE.Material,
-  ) => {
-    const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(sx, sy, sz)), mat);
-    mesh.position.set(lx, ly, lz);
+  ): THREE.Mesh => {
+    const merged = track(mergeGeometries(parts, false));
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    const mesh = new THREE.Mesh(merged, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     parent.add(mesh);
     return mesh;
   };
 
-  addPart(group, 0, floorT * 0.5, 0, W, floorT, D, matInside);
-  pushLocalCollider(0, floorT * 0.5, 0, W, floorT, D);
-
-  addPart(group, 0, H - wallT * 0.5, 0, W, wallT, D, matBody);
-  pushLocalCollider(0, H - wallT * 0.5, 0, W, wallT, D);
-
   const wallCenterY = floorT + innerH * 0.5;
-  const backWall = addPart(group, 0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT, matInside);
+
+  // Interior parts merged into 1 mesh
+  const insideMesh = mergeParts(
+    group,
+    [
+      makeBoxPart(0, floorT * 0.5, 0, W, floorT, D),
+      makeBoxPart(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT),
+    ],
+    matInside,
+  );
+  pushLocalCollider(0, floorT * 0.5, 0, W, floorT, D);
   pushLocalCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
 
-  const leftWall = addPart(group, -halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D, matBody);
+  // Exterior body parts merged into 1 mesh
+  const bodyMesh = mergeParts(
+    group,
+    [
+      makeBoxPart(0, H - wallT * 0.5, 0, W, wallT, D),
+      makeBoxPart(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D),
+      makeBoxPart(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D),
+    ],
+    matBody,
+  );
+  pushLocalCollider(0, H - wallT * 0.5, 0, W, wallT, D);
   pushLocalCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
-
-  const rightWall = addPart(group, halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D, matBody);
   pushLocalCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
 
   const doorPivot = new THREE.Group();
@@ -115,56 +141,25 @@ export function buildHidingLocker({
   const holeH = holeMaxY - holeMinY;
   const holeMidY = (holeMinY + holeMaxY) * 0.5;
 
-  const doorBottom = addPart(
+  // Door stiles merged into 1 mesh
+  const doorMesh = mergeParts(
     doorPivot,
-    innerW * 0.5,
-    (floorT + holeMinY) * 0.5,
-    0,
-    innerW,
-    holeMinY - floorT,
-    doorT,
+    [
+      makeBoxPart(innerW * 0.5, (floorT + holeMinY) * 0.5, 0, innerW, holeMinY - floorT, doorT),
+      makeBoxPart(innerW * 0.5, (holeMaxY + (H - wallT)) * 0.5, 0, innerW, H - wallT - holeMaxY, doorT),
+      makeBoxPart(sideStileW * 0.5, holeMidY, 0, sideStileW, holeH, doorT),
+      makeBoxPart(innerW - sideStileW * 0.5, holeMidY, 0, sideStileW, holeH, doorT),
+    ],
     matDoor,
   );
-  const doorTop = addPart(
-    doorPivot,
-    innerW * 0.5,
-    (holeMaxY + (H - wallT)) * 0.5,
-    0,
-    innerW,
-    H - wallT - holeMaxY,
-    doorT,
-    matDoor,
-  );
-  const doorLeft = addPart(
-    doorPivot,
-    sideStileW * 0.5,
-    holeMidY,
-    0,
-    sideStileW,
-    holeH,
-    doorT,
-    matDoor,
-  );
-  const doorRight = addPart(
-    doorPivot,
-    innerW - sideStileW * 0.5,
-    holeMidY,
-    0,
-    sideStileW,
-    holeH,
-    doorT,
-    matDoor,
-  );
-  const doorHandle = addPart(
-    doorPivot,
-    innerW - 0.10,
-    1.04,
-    doorT * 0.5 + 0.02,
-    0.035,
-    0.16,
-    0.04,
-    matHandle,
-  );
+
+  const doorHandle = new THREE.Mesh(track(new THREE.BoxGeometry(0.035, 0.16, 0.04)), matHandle);
+  doorHandle.position.set(innerW - 0.10, 1.04, doorT * 0.5 + 0.02);
+  doorHandle.castShadow = true;
+  doorHandle.receiveShadow = true;
+  doorHandle.matrixAutoUpdate = false;
+  doorHandle.updateMatrix();
+  doorPivot.add(doorHandle);
 
   const doorCollider = pushLocalCollider(
     0,
@@ -187,7 +182,7 @@ export function buildHidingLocker({
     frontAnchorDist: halfD + 1.02,
     insideDist: 0.12,
     doorPivot,
-    interactMeshes: [doorBottom, doorTop, doorLeft, doorRight, doorHandle, backWall, leftWall, rightWall],
+    interactMeshes: [doorMesh, doorHandle, bodyMesh, insideMesh],
     doorCollider,
   });
 }

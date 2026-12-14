@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox, VaultWall } from '../types';
 import { makeGridTexture } from './textures';
 
@@ -17,6 +18,16 @@ export function buildArenaGeometry({
   colliders,
   vaultWalls,
 }: ArenaBuildContext): void {
+  const floorTex = track(makeGridTexture(maxAnisotropy));
+  const matFloor = track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }));
+  const matWall = track(new THREE.MeshStandardMaterial({ color: 0x384152, roughness: 0.78 }));
+  const matStep = track(new THREE.MeshStandardMaterial({ color: 0x525e73, roughness: 0.72 }));
+  const matCrouch = track(new THREE.MeshStandardMaterial({ color: 0x6b5a4e, roughness: 0.75 }));
+  const matVaultWall = track(new THREE.MeshStandardMaterial({ color: 0x7a4f3d, roughness: 0.80 }));
+  const matVaultLedge = track(new THREE.MeshStandardMaterial({ color: 0xb89f86, roughness: 0.68 }));
+
+  const geomBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+
   const addBlock = (
     cx: number,
     cy: number,
@@ -26,11 +37,15 @@ export function buildArenaGeometry({
     sz: number,
     mat: THREE.Material,
   ) => {
-    const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(sx, sy, sz)), mat);
-    mesh.position.set(cx, cy, cz);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    scene.add(mesh);
+    const geom = new THREE.BoxGeometry(sx, sy, sz);
+    geom.translate(cx, cy, cz);
+    let list = geomBuckets.get(mat);
+    if (!list) {
+      list = [];
+      geomBuckets.set(mat, list);
+    }
+    list.push(geom);
+
     colliders.push({
       minX: cx - sx / 2,
       maxX: cx + sx / 2,
@@ -41,18 +56,12 @@ export function buildArenaGeometry({
     });
   };
 
-  const floorTex = track(makeGridTexture(maxAnisotropy));
-  const matFloor = track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }));
-  const matWall = track(new THREE.MeshStandardMaterial({ color: 0x384152, roughness: 0.78 }));
-  const matStep = track(new THREE.MeshStandardMaterial({ color: 0x525e73, roughness: 0.72 }));
-  const matCrouch = track(new THREE.MeshStandardMaterial({ color: 0x6b5a4e, roughness: 0.75 }));
-  const matVaultWall = track(new THREE.MeshStandardMaterial({ color: 0x7a4f3d, roughness: 0.80 }));
-  const matVaultLedge = track(new THREE.MeshStandardMaterial({ color: 0xb89f86, roughness: 0.68 }));
-
   // Ground
   const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(60, 60)), matFloor);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
+  floor.matrixAutoUpdate = false;
+  floor.updateMatrix();
   scene.add(floor);
 
   // Perimeter walls (30m x 30m arena, 5.4m tall for upper staircase balcony)
@@ -66,6 +75,8 @@ export function buildArenaGeometry({
   vaultBody.position.set(0, 0.52, 2.225);
   vaultBody.castShadow = true;
   vaultBody.receiveShadow = true;
+  vaultBody.matrixAutoUpdate = false;
+  vaultBody.updateMatrix();
   scene.add(vaultBody);
   colliders.push({
     minX: -0.775,
@@ -80,6 +91,8 @@ export function buildArenaGeometry({
   vaultCap.position.set(0, 1.08, 2.225);
   vaultCap.castShadow = true;
   vaultCap.receiveShadow = true;
+  vaultCap.matrixAutoUpdate = false;
+  vaultCap.updateMatrix();
   scene.add(vaultCap);
   colliders.push({
     minX: -0.815,
@@ -128,4 +141,16 @@ export function buildArenaGeometry({
   addBlock(-5.5, 1.38, -7.5, 3.4, 0.6, 2.2, matCrouch);
   addBlock(-7.0, 0.54, -7.5, 0.4, 1.08, 2.2, matCrouch);
   addBlock(-4.0, 0.54, -7.5, 0.4, 1.08, 2.2, matCrouch);
+
+  // Emit 1 merged static mesh per material
+  for (const [mat, parts] of geomBuckets) {
+    const merged = track(mergeGeometries(parts, false));
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    scene.add(mesh);
+  }
 }

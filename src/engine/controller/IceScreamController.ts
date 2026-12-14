@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ColliderBox, ControllerState, HidingLocker, VaultWall } from '../types';
 import {
   checkOverheadBlocked,
+  collectNearbyColliders,
   probeGroundY,
   resolveHorizontalCollisions,
   tryStepUp,
@@ -20,11 +21,22 @@ export class IceScreamController {
   public readonly camera: THREE.PerspectiveCamera;
 
   private readonly colliders: ColliderBox[];
+  private readonly nearbyColliders: ColliderBox[] = [];
   private readonly vaultWalls: VaultWall[];
   private readonly lockers: HidingLocker[];
   private readonly raycaster = new THREE.Raycaster();
 
   private readonly state: PlayerMotionState = createInitialMotionState();
+  private readonly publicState: ControllerState = {
+    isCrouched: false,
+    isCrouchBlocked: false,
+    isPointerLocked: false,
+    canVault: false,
+    isVaulting: false,
+    canHide: false,
+    isHiding: false,
+    isLockerAnimating: false,
+  };
   private readonly vault = new VaultHandler();
   private readonly stun = new StunHandler();
   private readonly locker = new LockerHandler();
@@ -152,66 +164,82 @@ export class IceScreamController {
         this.locker.updateExit(dt, this.camera, s);
       }
       this.syncCamera();
-      return {
-        isCrouched: false,
-        isCrouchBlocked: false,
-        isPointerLocked: this.input.isPointerLocked,
-        canVault: false,
-        isVaulting: false,
-        canHide: false,
-        isHiding: this.locker.phase === 'entering',
-        isLockerAnimating: this.locker.phase === 'entering' || this.locker.phase === 'exiting',
-      };
+      const ps = this.publicState;
+      ps.isCrouched = false;
+      ps.isCrouchBlocked = false;
+      ps.isPointerLocked = this.input.isPointerLocked;
+      ps.canVault = false;
+      ps.isVaulting = false;
+      ps.canHide = false;
+      ps.isHiding = this.locker.phase === 'entering';
+      ps.isLockerAnimating = this.locker.phase === 'entering' || this.locker.phase === 'exiting';
+      return ps;
     }
 
     if (this.locker.phase === 'hidden') {
       this.locker.updateHidden(dt, this.camera, s);
       this.syncCamera();
-      return {
-        isCrouched: s.wantCrouch,
-        isCrouchBlocked: false,
-        isPointerLocked: this.input.isPointerLocked,
-        canVault: false,
-        isVaulting: false,
-        canHide: false,
-        isHiding: true,
-        isLockerAnimating: false,
-      };
+      const ps = this.publicState;
+      ps.isCrouched = s.wantCrouch;
+      ps.isCrouchBlocked = false;
+      ps.isPointerLocked = this.input.isPointerLocked;
+      ps.canVault = false;
+      ps.isVaulting = false;
+      ps.canHide = false;
+      ps.isHiding = true;
+      ps.isLockerAnimating = false;
+      return ps;
     }
 
     if (this.vault.isVaulting) {
       this.vault.update(dt, this.camera, s);
       this.syncCamera();
-      return {
-        isCrouched: false,
-        isCrouchBlocked: false,
-        isPointerLocked: this.input.isPointerLocked,
-        canVault: false,
-        isVaulting: true,
-        canHide: false,
-        isHiding: false,
-        isLockerAnimating: false,
-      };
+      const ps = this.publicState;
+      ps.isCrouched = false;
+      ps.isCrouchBlocked = false;
+      ps.isPointerLocked = this.input.isPointerLocked;
+      ps.canVault = false;
+      ps.isVaulting = true;
+      ps.canHide = false;
+      ps.isHiding = false;
+      ps.isLockerAnimating = false;
+      return ps;
     }
 
     if (this.stun.isStunned) {
       this.stun.update(dt, this.camera, s);
       this.syncCamera();
-      return {
-        isCrouched: s.wantCrouch || s.isCrouchBlocked,
-        isCrouchBlocked: s.isCrouchBlocked,
-        isPointerLocked: this.input.isPointerLocked,
-        canVault: false,
-        isVaulting: false,
-        canHide: false,
-        isHiding: false,
-        isLockerAnimating: false,
-      };
+      const ps = this.publicState;
+      ps.isCrouched = s.wantCrouch || s.isCrouchBlocked;
+      ps.isCrouchBlocked = s.isCrouchBlocked;
+      ps.isPointerLocked = this.input.isPointerLocked;
+      ps.canVault = false;
+      ps.isVaulting = false;
+      ps.canHide = false;
+      ps.isHiding = false;
+      ps.isLockerAnimating = false;
+      return ps;
     }
 
-    // 1. Crouch height & overhead clearance check
+    const d16 = 1 - Math.exp(-16 * dt);
+    const d18 = 1 - Math.exp(-18 * dt);
+    const d24 = 1 - Math.exp(-24 * dt);
+    const d36 = 1 - Math.exp(-36 * dt);
+
+    // 1. Broadphase collider gather + crouch height & overhead clearance check
+    const maxFrameTravel = CONTROLLER_CONSTANTS.WALK_SPEED * dt + CONTROLLER_CONSTANTS.RADIUS + 0.3;
+    collectNearbyColliders(
+      s.posX - maxFrameTravel,
+      s.posX + maxFrameTravel,
+      s.posZ - maxFrameTravel,
+      s.posZ + maxFrameTravel,
+      this.colliders,
+      this.nearbyColliders,
+    );
+    const activeColliders = this.nearbyColliders;
+
     const currentlyCrouched = s.currentHeight < CONTROLLER_CONSTANTS.STAND_HEIGHT - 0.12;
-    s.isCrouchBlocked = !s.wantCrouch && currentlyCrouched && checkOverheadBlocked(s, this.colliders);
+    s.isCrouchBlocked = !s.wantCrouch && currentlyCrouched && checkOverheadBlocked(s, activeColliders);
     const effectiveCrouch = s.wantCrouch || s.isCrouchBlocked;
 
     const targetHeight = effectiveCrouch
@@ -226,8 +254,8 @@ export class IceScreamController {
       targetHeight,
       CONTROLLER_CONSTANTS.CROUCH_LINEAR_RATE * dt,
     );
-    s.currentEyeHeight = THREE.MathUtils.damp(s.currentEyeHeight, targetEye, 18, dt);
-    s.stepSmoothOffset = THREE.MathUtils.damp(s.stepSmoothOffset, 0, 24, dt);
+    s.currentEyeHeight += (targetEye - s.currentEyeHeight) * d18;
+    s.stepSmoothOffset += -s.stepSmoothOffset * d24;
 
     // 2. Circular-normalized WASD + fast accel on start, zero decel on release
     const keys = this.input.keys;
@@ -307,11 +335,16 @@ export class IceScreamController {
     const moveDz = s.velZ * dt;
     const steps = Math.max(1, Math.min(4, Math.ceil(Math.hypot(moveDx, moveDz) / 0.08)));
 
-    for (let i = 0; i < steps; i++) {
-      s.posX += moveDx / steps;
-      s.posZ += moveDz / steps;
-      tryStepUp(s, this.colliders);
-      resolveHorizontalCollisions(s, this.colliders);
+    if (activeColliders.length > 0) {
+      for (let i = 0; i < steps; i++) {
+        s.posX += moveDx / steps;
+        s.posZ += moveDz / steps;
+        tryStepUp(s, activeColliders);
+        resolveHorizontalCollisions(s, activeColliders);
+      }
+    } else {
+      s.posX += moveDx;
+      s.posZ += moveDz;
     }
 
     const actualMoveSpeed = dt > 1e-4 ? Math.hypot(s.posX - prevPosX, s.posZ - prevPosZ) / dt : 0;
@@ -320,7 +353,7 @@ export class IceScreamController {
     // 4. Grounding, step-down snap, falling & impact landing thud
     const wasGrounded = s.isGrounded;
     const preLandVelY = s.velY;
-    const groundY = probeGroundY(s, this.colliders);
+    const groundY = probeGroundY(s, activeColliders);
     const dropGap = s.feetY - groundY;
 
     if (wasGrounded && dropGap > 0.002 && dropGap <= CONTROLLER_CONSTANTS.STEP_OFFSET) {
@@ -381,12 +414,12 @@ export class IceScreamController {
       }
     }
 
-    s.landingDip = THREE.MathUtils.damp(s.landingDip, s.landingDipTarget, 36, dt);
-    s.landingDipTarget = THREE.MathUtils.damp(s.landingDipTarget, 0, 15, dt);
-    s.landingPitch = THREE.MathUtils.damp(s.landingPitch, s.landingPitchTarget, 36, dt);
-    s.landingPitchTarget = THREE.MathUtils.damp(s.landingPitchTarget, 0, 16, dt);
-    s.landingRoll = THREE.MathUtils.damp(s.landingRoll, s.landingRollTarget, 36, dt);
-    s.landingRollTarget = THREE.MathUtils.damp(s.landingRollTarget, 0, 17, dt);
+    s.landingDip += (s.landingDipTarget - s.landingDip) * d36;
+    s.landingDipTarget += -s.landingDipTarget * (1 - Math.exp(-15 * dt));
+    s.landingPitch += (s.landingPitchTarget - s.landingPitch) * d36;
+    s.landingPitchTarget += -s.landingPitchTarget * d16;
+    s.landingRoll += (s.landingRollTarget - s.landingRoll) * d36;
+    s.landingRollTarget += -s.landingRollTarget * (1 - Math.exp(-17 * dt));
 
     const airPitchTarget = !s.isGrounded
       ? -THREE.MathUtils.clamp((-s.velY - 2.0) * 0.0032, 0, 0.036)
@@ -395,9 +428,9 @@ export class IceScreamController {
 
     const speedRatio = Math.min(1, horizSpeed / Math.max(0.01, maxSpeed));
     const strafeTarget = s.isGrounded ? -inX * 0.015 * speedRatio : 0;
-    s.strafeRoll = THREE.MathUtils.damp(s.strafeRoll, strafeTarget, 16, dt);
-    s.turnRoll = THREE.MathUtils.damp(s.turnRoll, s.turnRollTarget, 24, dt);
-    s.turnRollTarget = THREE.MathUtils.damp(s.turnRollTarget, 0, 16, dt);
+    s.strafeRoll += (strafeTarget - s.strafeRoll) * d16;
+    s.turnRoll += (s.turnRollTarget - s.turnRoll) * d24;
+    s.turnRollTarget += -s.turnRollTarget * d16;
 
     // 5. Multi-axis figure-8 headbobbing & idle breathing (driven by actual post-collision speed)
     const isMoving = horizSpeed > 0.12 && s.isGrounded;
@@ -417,17 +450,17 @@ export class IceScreamController {
 
       s.bobOffset = THREE.MathUtils.damp(s.bobOffset, vertTarget, 28, dt);
       s.bobOffsetX = THREE.MathUtils.damp(s.bobOffsetX, horizTarget, 26, dt);
-      s.bobRoll = THREE.MathUtils.damp(s.bobRoll, rollTarget, 24, dt);
-      s.bobPitch = THREE.MathUtils.damp(s.bobPitch, pitchTarget, 24, dt);
+      s.bobRoll += (rollTarget - s.bobRoll) * d24;
+      s.bobPitch += (pitchTarget - s.bobPitch) * d24;
     } else {
       s.bobPhase = 0;
       const breathAmp = s.isGrounded ? (effectiveCrouch ? 0.0018 : 0.003) : 0;
       const idleVert = Math.sin(s.idleBreathPhase) * breathAmp;
       const idlePitch = Math.cos(s.idleBreathPhase - 0.4) * (breathAmp * 0.42);
-      s.bobOffset = THREE.MathUtils.damp(s.bobOffset, idleVert, 18, dt);
-      s.bobOffsetX = THREE.MathUtils.damp(s.bobOffsetX, 0, 20, dt);
-      s.bobRoll = THREE.MathUtils.damp(s.bobRoll, 0, 20, dt);
-      s.bobPitch = THREE.MathUtils.damp(s.bobPitch, idlePitch, 18, dt);
+      s.bobOffset += (idleVert - s.bobOffset) * d18;
+      s.bobOffsetX += -s.bobOffsetX * (1 - Math.exp(-20 * dt));
+      s.bobRoll += -s.bobRoll * (1 - Math.exp(-20 * dt));
+      s.bobPitch += (idlePitch - s.bobPitch) * d18;
     }
 
     const speedNorm = Math.min(1, horizSpeed / CONTROLLER_CONSTANTS.WALK_SPEED);
@@ -439,7 +472,7 @@ export class IceScreamController {
       speedNorm * CONTROLLER_CONSTANTS.FOV_WALK_BOOST +
       (effectiveCrouch ? CONTROLLER_CONSTANTS.FOV_CROUCH_SHIFT : 0) +
       fallFovShift;
-    s.currentFov = THREE.MathUtils.damp(s.currentFov, targetFov, 18, dt);
+    s.currentFov += (targetFov - s.currentFov) * d18;
     if (Math.abs(this.camera.fov - s.currentFov) > 0.005) {
       this.camera.fov = s.currentFov;
       this.camera.updateProjectionMatrix();
@@ -456,15 +489,15 @@ export class IceScreamController {
       ? null
       : this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers);
 
-    return {
-      isCrouched: effectiveCrouch,
-      isCrouchBlocked: s.isCrouchBlocked,
-      isPointerLocked: this.input.isPointerLocked,
-      canVault: this.vault.activeCandidate !== null,
-      isVaulting: false,
-      canHide: this.locker.activeCandidate !== null,
-      isHiding: false,
-      isLockerAnimating: false,
-    };
+    const ps = this.publicState;
+    ps.isCrouched = effectiveCrouch;
+    ps.isCrouchBlocked = s.isCrouchBlocked;
+    ps.isPointerLocked = this.input.isPointerLocked;
+    ps.canVault = this.vault.activeCandidate !== null;
+    ps.isVaulting = false;
+    ps.canHide = this.locker.activeCandidate !== null;
+    ps.isHiding = false;
+    ps.isLockerAnimating = false;
+    return ps;
   }
 }

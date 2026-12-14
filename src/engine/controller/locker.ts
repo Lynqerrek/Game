@@ -1,11 +1,46 @@
 import * as THREE from 'three';
 import { HidingLocker } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { evalTimeHermite, moveTowards } from './math';
+import { DEG2RAD, evalTimeHermite, moveTowards } from './math';
 import { PlayerMotionState, resetMotionCameraOffsets } from './state';
 
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
+
+const LOCKER_ENTER_PITCH_BIAS_RANGE = 2.6 * DEG2RAD;
+const LOCKER_EXIT_PITCH_BIAS_RANGE = 2.0 * DEG2RAD;
+const LOCKER_ENTER_TURN_ROLL = 1.8 * DEG2RAD;
+const LOCKER_EXIT_TURN_ROLL = 1.1 * DEG2RAD;
+const LOCKER_MICRO_ROLL_ENTER = 0.35 * DEG2RAD;
+const LOCKER_MICRO_ROLL_EXIT = 0.30 * DEG2RAD;
+
+type LockerFrame = [number, number, number, number, number, number, number, number, number, number];
+
+function createEnterFrameBuffer(): LockerFrame[] {
+  const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+  return [
+    [0.00, 0.00, 0.00, standEye,       0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,   0.0,  0.0],
+    [0.18, 0.20, 0.25, standEye,      -4.0 * DEG2RAD, -2.0 * DEG2RAD,  1.5 * DEG2RAD,  0.020,  62.0, -1.0],
+    [0.34, 0.42, 0.25, standEye - 0.05,-7.5 * DEG2RAD, -4.5 * DEG2RAD,  3.5 * DEG2RAD,  0.045, 102.0, -1.8],
+    [0.56, 0.88, 0.25, standEye - 0.08,-9.5 * DEG2RAD,  4.0 * DEG2RAD, -2.0 * DEG2RAD, -0.025, 102.0, -2.5],
+    [0.72, 1.00, 0.48, standEye - 0.03,-4.5 * DEG2RAD,  6.2 * DEG2RAD, -4.0 * DEG2RAD,  0.025,  90.0, -3.2],
+    [0.94, 1.00, 0.88, standEye - 0.06,-6.0 * DEG2RAD, -4.8 * DEG2RAD,  3.0 * DEG2RAD, -0.015,  24.0, -3.8],
+    [1.10, 1.00, 1.00, standEye - 0.02,-2.5 * DEG2RAD, -1.6 * DEG2RAD,  0.0 * DEG2RAD,  0.000,   0.0, -4.1],
+    [1.24, 1.00, 1.00, standEye,       0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,   0.0, -4.0],
+  ];
+}
+
+function createExitFrameBuffer(): LockerFrame[] {
+  const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+  return [
+    [0.00, 0.00, 0.00, standEye,        0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,   0.0,  0.0],
+    [0.18, 0.08, 1.00, standEye - 0.03, -3.5 * DEG2RAD, -2.0 * DEG2RAD,  1.5 * DEG2RAD,  0.015,  72.0, -3.0],
+    [0.36, 0.45, 1.00, standEye - 0.07, -6.5 * DEG2RAD,  3.8 * DEG2RAD, -2.5 * DEG2RAD,  0.035, 102.0, -1.6],
+    [0.62, 0.94, 1.00, standEye - 0.05, -3.5 * DEG2RAD, -2.8 * DEG2RAD,  2.0 * DEG2RAD, -0.018,  84.0, -0.5],
+    [0.86, 1.00, 1.00, standEye - 0.01, -1.2 * DEG2RAD, -0.8 * DEG2RAD,  0.0 * DEG2RAD,  0.000,  12.0,  0.0],
+    [1.04, 1.00, 1.00, standEye,        0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,   0.0,  0.0],
+  ];
+}
 
 export type LockerPhase = 'none' | 'entering' | 'hidden' | 'exiting';
 
@@ -14,6 +49,9 @@ export class LockerHandler {
   public activeLocker: HidingLocker | null = null;
   public activeCandidate: HidingLocker | null = null;
 
+  private readonly rayHits: THREE.Intersection[] = [];
+  private readonly enterFrames: LockerFrame[] = createEnterFrameBuffer();
+  private readonly exitFrames: LockerFrame[] = createExitFrameBuffer();
   private lockerTimer = 0;
   private lockerOriginX = 0;
   private lockerOriginY = 1.40;
@@ -49,12 +87,7 @@ export class LockerHandler {
   ): HidingLocker | null {
     if (this.phase !== 'none' || !state.isGrounded) return null;
 
-    _rayOrigin.copy(camera.position);
-    camera.getWorldDirection(_rayDir);
-    raycaster.set(_rayOrigin, _rayDir);
-    raycaster.near = 0.05;
-    raycaster.far = CONTROLLER_CONSTANTS.HIDE_RAY_RANGE;
-
+    let rayReady = false;
     for (let i = 0; i < lockers.length; i++) {
       const l = lockers[i];
       const dx = state.posX - l.centerX;
@@ -63,8 +96,18 @@ export class LockerHandler {
       const sideDist = Math.abs(dx * -l.outZ + dz * l.outX);
       if (forwardDist < 0.42 || forwardDist > 2.25 || sideDist > 1.05) continue;
 
-      const hits = raycaster.intersectObjects(l.interactMeshes, false);
-      if (hits.length > 0) {
+      if (!rayReady) {
+        _rayOrigin.copy(camera.position);
+        camera.getWorldDirection(_rayDir);
+        raycaster.set(_rayOrigin, _rayDir);
+        raycaster.near = 0.05;
+        raycaster.far = CONTROLLER_CONSTANTS.HIDE_RAY_RANGE;
+        rayReady = true;
+      }
+
+      this.rayHits.length = 0;
+      raycaster.intersectObjects(l.interactMeshes, false, this.rayHits);
+      if (this.rayHits.length > 0) {
         return l;
       }
     }
@@ -108,8 +151,16 @@ export class LockerHandler {
     this.varSwayScale = 0.85 + Math.random() * 0.30;
     this.varDurationScale = 0.94 + Math.random() * 0.12;
     this.varDipBias = (Math.random() - 0.5) * 0.032;
-    this.varPitchBias = (Math.random() - 0.5) * THREE.MathUtils.degToRad(2.6);
+    this.varPitchBias = (Math.random() - 0.5) * LOCKER_ENTER_PITCH_BIAS_RANGE;
     this.varMicroPhase = Math.random() * Math.PI * 2;
+
+    const insideEye = l.floorY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+    this.enterFrames[0][3] = this.lockerOriginY;
+    this.enterFrames[3][3] = insideEye - 0.08;
+    this.enterFrames[4][3] = insideEye - 0.03;
+    this.enterFrames[5][3] = insideEye - 0.06;
+    this.enterFrames[6][3] = insideEye - 0.02;
+    this.enterFrames[7][3] = insideEye;
 
     const intoDiff = Math.atan2(Math.sin(l.intoYaw - state.yaw), Math.cos(l.intoYaw - state.yaw));
     this.lockerStartYaw = state.yaw;
@@ -153,7 +204,7 @@ export class LockerHandler {
     this.varSwayScale = 0.88 + Math.random() * 0.24;
     this.varDurationScale = 0.95 + Math.random() * 0.10;
     this.varDipBias = (Math.random() - 0.5) * 0.024;
-    this.varPitchBias = (Math.random() - 0.5) * THREE.MathUtils.degToRad(2.0);
+    this.varPitchBias = (Math.random() - 0.5) * LOCKER_EXIT_PITCH_BIAS_RANGE;
     this.varMicroPhase = Math.random() * Math.PI * 2;
 
     const outDiff = Math.atan2(Math.sin(l.outYaw - state.yaw), Math.cos(l.outYaw - state.yaw));
@@ -161,6 +212,17 @@ export class LockerHandler {
     this.lockerOutYaw = state.yaw + outDiff;
     this.lockerStartPitch = state.pitch;
     this.lockerOriginY = l.floorY + state.currentEyeHeight + state.bobOffset;
+
+    const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+    const insideEye = l.floorY + standEye;
+    const startFovDelta =
+      CONTROLLER_CONSTANTS.LOCKER_FOV_SHIFT +
+      (this.lockerOriginY < insideEye - 0.1 ? CONTROLLER_CONSTANTS.FOV_CROUCH_SHIFT : 0);
+
+    this.exitFrames[0][3] = this.lockerOriginY;
+    this.exitFrames[0][9] = startFovDelta;
+    this.exitFrames[1][3] = insideEye - 0.03;
+    this.exitFrames[2][3] = insideEye - 0.07;
 
     this.lockerCamX = this.lockerInsideX;
     this.lockerCamY = this.lockerOriginY;
@@ -191,25 +253,12 @@ export class LockerHandler {
     }
 
     this.lockerTimer += dt;
-    const deg = THREE.MathUtils.degToRad;
     const baseDur = CONTROLLER_CONSTANTS.LOCKER_ENTER_DURATION;
     const dur = baseDur * this.varDurationScale;
     const evalT = Math.min(baseDur, this.lockerTimer / this.varDurationScale);
     const uNorm = evalT / baseDur;
-
     const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
-    const insideEye = l.floorY + standEye;
-
-    const frames: ReadonlyArray<readonly [number, number, number, number, number, number, number, number, number, number]> = [
-      [0.00, 0.00, 0.00, this.lockerOriginY, deg(0.0),   deg(0.0),  deg(0.0),   0.000,   0.0,  0.0],
-      [0.18, 0.20, 0.25, standEye,           deg(-4.0),  deg(-2.0), deg(1.5),   0.020,  62.0, -1.0],
-      [0.34, 0.42, 0.25, standEye - 0.05,    deg(-7.5),  deg(-4.5), deg(3.5),   0.045, 102.0, -1.8],
-      [0.56, 0.88, 0.25, insideEye - 0.08,   deg(-9.5),  deg(4.0),  deg(-2.0), -0.025, 102.0, -2.5],
-      [0.72, 1.00, 0.48, insideEye - 0.03,   deg(-4.5),  deg(6.2),  deg(-4.0),  0.025,  90.0, -3.2],
-      [0.94, 1.00, 0.88, insideEye - 0.06,   deg(-6.0),  deg(-4.8), deg(3.0),  -0.015,  24.0, -3.8],
-      [1.10, 1.00, 1.00, insideEye - 0.02,   deg(-2.5),  deg(-1.6), deg(0.0),   0.000,   0.0, -4.1],
-      [1.24, 1.00, 1.00, insideEye,          deg(0.0),   deg(0.0),  deg(0.0),   0.000,   0.0, -4.0],
-    ];
+    const frames = this.enterFrames;
 
     let idx = 0;
     while (idx < frames.length - 2 && evalT > frames[idx + 1][0]) {
@@ -227,8 +276,8 @@ export class LockerHandler {
     const pitchOff = evalTimeHermite(frames, idx, 4, evalT) + this.varPitchBias * env;
     const rollOff =
       evalTimeHermite(frames, idx, 5, evalT) * this.varSwayScale +
-      this.varTurnSign * deg(1.8) * turnBias +
-      microWave * deg(0.35);
+      this.varTurnSign * LOCKER_ENTER_TURN_ROLL * turnBias +
+      microWave * LOCKER_MICRO_ROLL_ENTER;
     const yawOff = evalTimeHermite(frames, idx, 6, evalT) * this.varSwayScale;
     const sideOff = evalTimeHermite(frames, idx, 7, evalT) * this.varSwayScale;
     const doorDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108);
@@ -265,7 +314,7 @@ export class LockerHandler {
     this.lockerRollOffset = rollOff;
     this.lockerYawOffset = yawOff;
 
-    l.doorPivot.rotation.y = -deg(doorDeg);
+    l.doorPivot.rotation.y = -doorDeg * DEG2RAD;
 
     const targetFov = CONTROLLER_CONSTANTS.FOV + fovDelta;
     state.currentFov = THREE.MathUtils.damp(state.currentFov, targetFov, 16, dt);
@@ -299,26 +348,12 @@ export class LockerHandler {
     }
 
     this.lockerTimer += dt;
-    const deg = THREE.MathUtils.degToRad;
     const baseDur = CONTROLLER_CONSTANTS.LOCKER_EXIT_DURATION;
     const dur = baseDur * this.varDurationScale;
     const evalT = Math.min(baseDur, this.lockerTimer / this.varDurationScale);
     const uNorm = evalT / baseDur;
-
     const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
-    const insideEye = l.floorY + standEye;
-    const startFovDelta =
-      CONTROLLER_CONSTANTS.LOCKER_FOV_SHIFT +
-      (this.lockerOriginY < l.floorY + standEye - 0.1 ? CONTROLLER_CONSTANTS.FOV_CROUCH_SHIFT : 0);
-
-    const frames: ReadonlyArray<readonly [number, number, number, number, number, number, number, number, number, number]> = [
-      [0.00, 0.00, 0.00, this.lockerOriginY, deg(0.0),  deg(0.0),  deg(0.0),   0.000,   0.0, startFovDelta],
-      [0.18, 0.08, 1.00, insideEye - 0.03, deg(-3.5), deg(-2.0), deg(1.5),   0.015,  72.0, -3.0],
-      [0.36, 0.45, 1.00, insideEye - 0.07, deg(-6.5), deg(3.8),  deg(-2.5),  0.035, 102.0, -1.6],
-      [0.62, 0.94, 1.00, standEye - 0.05,  deg(-3.5), deg(-2.8), deg(2.0),  -0.018,  84.0, -0.5],
-      [0.86, 1.00, 1.00, standEye - 0.01,  deg(-1.2), deg(-0.8), deg(0.0),   0.000,  12.0,  0.0],
-      [1.04, 1.00, 1.00, standEye,         deg(0.0),  deg(0.0),  deg(0.0),   0.000,   0.0,  0.0],
-    ];
+    const frames = this.exitFrames;
 
     let idx = 0;
     while (idx < frames.length - 2 && evalT > frames[idx + 1][0]) {
@@ -334,8 +369,8 @@ export class LockerHandler {
     const pitchOff = evalTimeHermite(frames, idx, 4, evalT) + this.varPitchBias * env;
     const rollOff =
       evalTimeHermite(frames, idx, 5, evalT) * this.varSwayScale +
-      this.varTurnSign * deg(1.1) * env +
-      microWave * deg(0.3);
+      this.varTurnSign * LOCKER_EXIT_TURN_ROLL * env +
+      microWave * LOCKER_MICRO_ROLL_EXIT;
     const yawOff = evalTimeHermite(frames, idx, 6, evalT) * this.varSwayScale;
     const sideOff = evalTimeHermite(frames, idx, 7, evalT) * this.varSwayScale;
     const doorDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108);
@@ -353,7 +388,7 @@ export class LockerHandler {
     this.lockerRollOffset = rollOff;
     this.lockerYawOffset = yawOff;
 
-    l.doorPivot.rotation.y = -deg(doorDeg);
+    l.doorPivot.rotation.y = -doorDeg * DEG2RAD;
 
     const targetFov = CONTROLLER_CONSTANTS.FOV + fovDelta;
     state.currentFov = THREE.MathUtils.damp(state.currentFov, targetFov, 16, dt);

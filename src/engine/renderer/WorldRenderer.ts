@@ -25,10 +25,12 @@ export function createWorldEngine(
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.setSize(
-    container.clientWidth || window.innerWidth,
-    container.clientHeight || window.innerHeight,
-  );
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+
+  let lastW = container.clientWidth || window.innerWidth;
+  let lastH = Math.max(1, container.clientHeight || window.innerHeight);
+  renderer.setSize(lastW, lastH);
 
   const canvas = renderer.domElement;
   canvas.style.display = 'block';
@@ -44,8 +46,7 @@ export function createWorldEngine(
 
   const camera = new THREE.PerspectiveCamera(
     IceScreamController.FOV,
-    (container.clientWidth || window.innerWidth) /
-      Math.max(1, container.clientHeight || window.innerHeight),
+    lastW / lastH,
     0.08,
     120,
   );
@@ -66,6 +67,9 @@ export function createWorldEngine(
   const handleResize = () => {
     const w = container.clientWidth || window.innerWidth;
     const h = Math.max(1, container.clientHeight || window.innerHeight);
+    if (w === lastW && h === lastH) return;
+    lastW = w;
+    lastH = h;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
@@ -74,7 +78,7 @@ export function createWorldEngine(
   resizeObserver.observe(container);
   window.addEventListener('resize', handleResize);
 
-  const clock = new THREE.Clock();
+  let lastTime = performance.now();
   let frameId = 0;
   let disposed = false;
   let prevLocked = false;
@@ -88,8 +92,14 @@ export function createWorldEngine(
 
   const tick = () => {
     if (disposed) return;
-    const dt = clock.getDelta();
+    const now = performance.now();
+    const dt = (now - lastTime) * 0.001;
+    lastTime = now;
+
     const state = controller.update(dt);
+    if (!isSoftwareGl && (state.isLockerAnimating || prevLockerAnim)) {
+      renderer.shadowMap.needsUpdate = true;
+    }
     renderer.render(scene, camera);
 
     if (
@@ -110,7 +120,7 @@ export function createWorldEngine(
       prevCanHide = state.canHide;
       prevHiding = state.isHiding;
       prevLockerAnim = state.isLockerAnimating;
-      onStateChange(state);
+      onStateChange({ ...state });
     }
 
     if (isSoftwareGl) {

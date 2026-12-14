@@ -39,8 +39,9 @@ export class IceScreamController {
   public static readonly TERMINAL_FALL_SPEED = -22.0;
   public static readonly AIR_ACCEL_RATE = 4.2;
   public static readonly AIR_DRAG = 1.6;
-  public static readonly STUN_IMPACT_VEL_Y = -7.5;
-  public static readonly STUN_DURATION = 1.45;
+  public static readonly STUN_MIN_HEIGHT = 1.45;
+  public static readonly STUN_MIN_DURATION = 0.65;
+  public static readonly STUN_MAX_DURATION = 1.65;
   public static readonly FOV = 65;
   public static readonly FOV_WALK_BOOST = 2.2;
   public static readonly FOV_CROUCH_SHIFT = -1.8;
@@ -82,10 +83,12 @@ export class IceScreamController {
   private landingRoll = 0;
   private airPitch = 0;
   private landingRecoveryTimer = 0;
+  private fallPeakY = 0;
 
   // Big-height exhausted landing stun state
   private isStunned = false;
   private stunTimer = 0;
+  private activeStunDuration = IceScreamController.STUN_MIN_DURATION;
   private stunBaseEye = IceScreamController.STAND_EYE_HEIGHT;
   private stunStartYaw = 0;
   private stunTargetYaw = 0;
@@ -465,8 +468,18 @@ export class IceScreamController {
     }
   }
 
-  private startExhaustedStun(impactVelY: number): void {
-    const severity = THREE.MathUtils.clamp((-impactVelY - 7.0) / 6.0, 0.78, 1.15);
+  private startExhaustedStun(fallHeight: number): void {
+    const heightNorm = THREE.MathUtils.clamp(
+      (fallHeight - IceScreamController.STUN_MIN_HEIGHT) / 2.6,
+      0,
+      1,
+    );
+    this.activeStunDuration = THREE.MathUtils.lerp(
+      IceScreamController.STUN_MIN_DURATION,
+      IceScreamController.STUN_MAX_DURATION,
+      heightNorm,
+    );
+    const severity = THREE.MathUtils.lerp(0.68, 1.05, heightNorm);
 
     // Orient cleanly toward horizontal fall travel direction (or current facing if straight down)
     const horizSpeed = Math.hypot(this.velX, this.velZ);
@@ -500,34 +513,31 @@ export class IceScreamController {
 
     // Scale drop so crouched camera still buckles cleanly without clipping the floor
     const maxSafeDrop = Math.max(0.24, this.currentEyeHeight - 0.34);
-    this.stunDropScale = Math.min(1, maxSafeDrop / 0.68) * severity;
+    this.stunDropScale = Math.min(1, maxSafeDrop / 0.60) * severity;
   }
 
   private updateStunCamera(dt: number): void {
     this.stunTimer += dt;
-    const t = Math.min(1, this.stunTimer / IceScreamController.STUN_DURATION);
+    const t = Math.min(1, this.stunTimer / Math.max(0.01, this.activeStunDuration));
     const deg = THREE.MathUtils.degToRad;
 
-    // Force camera smoothly into fixed forward orientation right on impact (0.00 -> 0.14)
-    const alignP = Math.min(1, t / 0.14);
+    // Force camera smoothly into fixed forward orientation right on impact (0.00 -> 0.15)
+    const alignP = Math.min(1, t / 0.15);
     const alignSmooth = alignP * alignP * (3 - 2 * alignP);
     this.yaw = THREE.MathUtils.lerp(this.stunStartYaw, this.stunTargetYaw, alignSmooth);
     this.pitch = THREE.MathUtils.lerp(this.stunStartPitch, 0, alignSmooth);
 
-    // 12-keyframe scripted exhausted breathing & knees-buckle recovery:
+    // Granny / Ice Scream style exhausted stun: sharp impact buckle, organic weight-shift breath, steady push-up
     // [t, eyeDropM, pitchRad, rollRad, yawOffsetRad, fovOffsetDeg]
     const frames: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
       [0.00, 0.00, 0, 0, 0, 0],
-      [0.07, -0.46, deg(-22.0), deg(-7.5), deg(4.0), 2.2],
-      [0.15, -0.68, deg(-33.0), deg(-10.0), deg(5.5), -5.0],
-      [0.26, -0.56, deg(-22.0), deg(3.0), deg(-4.2), -3.2],
-      [0.37, -0.64, deg(-29.0), deg(5.5), deg(-5.5), -4.3],
-      [0.49, -0.49, deg(-17.0), deg(-3.5), deg(3.2), -2.5],
-      [0.60, -0.56, deg(-22.0), deg(-4.5), deg(3.8), -3.1],
-      [0.71, -0.35, deg(-12.0), deg(4.0), deg(-2.5), -1.7],
-      [0.81, -0.14, deg(-4.5), deg(1.8), deg(-1.0), -0.7],
-      [0.89, -0.04, deg(-1.2), deg(-1.1), deg(1.1), -0.2],
-      [0.95, -0.01, deg(-0.3), deg(0.3), deg(-0.3), 0.0],
+      [0.09, -0.45, deg(-21.0), deg(-5.2), deg(2.2), -2.4],
+      [0.21, -0.60, deg(-26.5), deg(-6.2), deg(3.0), -3.3],
+      [0.37, -0.46, deg(-17.5), deg(2.6), deg(-2.2), -2.0],
+      [0.54, -0.54, deg(-22.0), deg(3.4), deg(-2.6), -2.6],
+      [0.71, -0.31, deg(-11.0), deg(-1.4), deg(1.0), -1.2],
+      [0.86, -0.07, deg(-2.5), deg(0.4), deg(-0.3), -0.3],
+      [0.94, -0.015, deg(-0.5), 0, 0, 0],
       [1.00, 0.00, 0, 0, 0, 0],
     ];
 
@@ -553,7 +563,7 @@ export class IceScreamController {
       IceScreamController.FOV +
       (this.wantCrouch ? IceScreamController.FOV_CROUCH_SHIFT : 0) +
       fovOff;
-    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 16, dt);
+    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 15, dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.005) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
@@ -860,11 +870,15 @@ export class IceScreamController {
       this.feetY = groundY;
       this.velY = 0;
       this.isGrounded = true;
+      this.fallPeakY = groundY;
       this.stepSmoothOffset += dropGap;
       this.landingDip = Math.max(this.landingDip - dropGap * 0.08, -0.025);
     } else if (dropGap > 0.004) {
       if (wasGrounded) {
         this.velY = Math.min(this.velY, IceScreamController.LEDGE_INITIAL_PULL);
+        this.fallPeakY = this.feetY;
+      } else {
+        this.fallPeakY = Math.max(this.fallPeakY, this.feetY);
       }
       this.velY = Math.max(
         IceScreamController.TERMINAL_FALL_SPEED,
@@ -874,10 +888,12 @@ export class IceScreamController {
       if (this.feetY <= groundY) {
         this.feetY = groundY;
         const impactVelY = this.velY;
+        const fallHeight = Math.max(0, this.fallPeakY - groundY);
         this.velY = 0;
         this.isGrounded = true;
-        if (!wasGrounded && impactVelY <= IceScreamController.STUN_IMPACT_VEL_Y) {
-          this.startExhaustedStun(impactVelY);
+        this.fallPeakY = groundY;
+        if (!wasGrounded && fallHeight >= IceScreamController.STUN_MIN_HEIGHT) {
+          this.startExhaustedStun(fallHeight);
         } else if (!wasGrounded && impactVelY < -1.8) {
           const impactNorm = Math.min(1, Math.max(0, (-impactVelY - 2.0) / 10.0));
           this.landingDip = Math.max(-0.12, impactVelY * 0.013);
@@ -894,11 +910,13 @@ export class IceScreamController {
         this.isGrounded = false;
       }
     } else {
+      const fallHeight = Math.max(0, this.fallPeakY - groundY);
       this.feetY = groundY;
       this.velY = 0;
       this.isGrounded = true;
-      if (!wasGrounded && preLandVelY <= IceScreamController.STUN_IMPACT_VEL_Y) {
-        this.startExhaustedStun(preLandVelY);
+      this.fallPeakY = groundY;
+      if (!wasGrounded && fallHeight >= IceScreamController.STUN_MIN_HEIGHT) {
+        this.startExhaustedStun(fallHeight);
       } else if (!wasGrounded && preLandVelY < -1.8) {
         this.landingDip = Math.max(-0.12, preLandVelY * 0.013);
         this.landingPitch = Math.max(-0.065, preLandVelY * 0.0065);

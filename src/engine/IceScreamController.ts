@@ -40,8 +40,8 @@ export class IceScreamController {
   public static readonly AIR_ACCEL_RATE = 4.2;
   public static readonly AIR_DRAG = 1.6;
   public static readonly STUN_MIN_HEIGHT = 1.45;
-  public static readonly STUN_MIN_DURATION = 0.65;
-  public static readonly STUN_MAX_DURATION = 1.65;
+  public static readonly STUN_MIN_HOLD = 0.35;
+  public static readonly STUN_MAX_HOLD = 1.50;
   public static readonly FOV = 65;
   public static readonly FOV_WALK_BOOST = 2.2;
   public static readonly FOV_CROUCH_SHIFT = -1.8;
@@ -85,18 +85,25 @@ export class IceScreamController {
   private landingRecoveryTimer = 0;
   private fallPeakY = 0;
 
-  // Big-height exhausted landing stun state
+  // Big-height exhausted landing stun state (real-time constant speed)
   private isStunned = false;
   private stunTimer = 0;
-  private activeStunDuration = IceScreamController.STUN_MIN_DURATION;
+  private stunHoldDuration = IceScreamController.STUN_MIN_HOLD;
+  private stunRecovering = false;
+  private stunRecSide = 0;
+  private stunRecEye = 0;
+  private stunRecPitch = 0;
+  private stunRecYaw = 0;
+  private stunRecRoll = 0;
+  private stunRecFov = 0;
   private stunBaseEye = IceScreamController.STAND_EYE_HEIGHT;
-  private stunStartYaw = 0;
-  private stunTargetYaw = 0;
   private stunStartPitch = 0;
+  private stunSideOffset = 0;
   private stunEyeOffset = 0;
   private stunPitchOffset = 0;
   private stunYawOffset = 0;
   private stunRollOffset = 0;
+  private stunFovOffset = 0;
   private stunDropScale = 1;
 
   // Granny-style scripted vault state
@@ -474,24 +481,19 @@ export class IceScreamController {
       0,
       1,
     );
-    this.activeStunDuration = THREE.MathUtils.lerp(
-      IceScreamController.STUN_MIN_DURATION,
-      IceScreamController.STUN_MAX_DURATION,
+    // Speed stays identical every fall; only how far through the floor daze you go scales with height
+    this.stunHoldDuration = THREE.MathUtils.lerp(
+      IceScreamController.STUN_MIN_HOLD,
+      IceScreamController.STUN_MAX_HOLD,
       heightNorm,
     );
-    const severity = THREE.MathUtils.lerp(0.68, 1.05, heightNorm);
-
-    // Orient cleanly toward horizontal fall travel direction (or current facing if straight down)
-    const horizSpeed = Math.hypot(this.velX, this.velZ);
-    const rawTargetYaw = horizSpeed > 0.25 ? Math.atan2(-this.velX, -this.velZ) : this.yaw;
-    const yawDiff = Math.atan2(Math.sin(rawTargetYaw - this.yaw), Math.cos(rawTargetYaw - this.yaw));
+    const severity = THREE.MathUtils.lerp(0.84, 1.0, heightNorm);
 
     this.isStunned = true;
     this.stunTimer = 0;
+    this.stunRecovering = false;
     this.stunBaseEye =
       this.currentEyeHeight + this.stepSmoothOffset + this.bobOffset + this.landingDip;
-    this.stunStartYaw = this.yaw;
-    this.stunTargetYaw = this.yaw + yawDiff;
     this.stunStartPitch = this.pitch;
 
     this.velX = 0;
@@ -506,77 +508,107 @@ export class IceScreamController {
     this.landingRoll = 0;
     this.airPitch = 0;
     this.landingRecoveryTimer = 0;
+    this.stunSideOffset = 0;
     this.stunEyeOffset = 0;
     this.stunPitchOffset = 0;
     this.stunYawOffset = 0;
     this.stunRollOffset = 0;
+    this.stunFovOffset = 0;
 
-    // Scale drop so crouched camera still buckles cleanly without clipping the floor
-    const maxSafeDrop = Math.max(0.24, this.currentEyeHeight - 0.34);
-    this.stunDropScale = Math.min(1, maxSafeDrop / 0.60) * severity;
+    // Scale vertical drop so crouched falls still hit cleanly without clipping below 0.30m
+    const maxSafeDrop = Math.max(0.24, this.currentEyeHeight - 0.30);
+    this.stunDropScale = Math.min(1, maxSafeDrop / 0.84) * severity;
   }
 
   private updateStunCamera(dt: number): void {
     this.stunTimer += dt;
-    const t = Math.min(1, this.stunTimer / Math.max(0.01, this.activeStunDuration));
     const deg = THREE.MathUtils.degToRad;
 
-    // Force camera smoothly into fixed forward orientation right on impact (0.00 -> 0.15)
-    const alignP = Math.min(1, t / 0.15);
+    const collapseTime = 0.34;
+    const recoveryStart = collapseTime + this.stunHoldDuration;
+    const recoverTime = 0.55;
+
+    // Keep the player's facing yaw direction untouched; only level the vertical pitch angle
+    const alignP = Math.min(1, this.stunTimer / 0.24);
     const alignSmooth = alignP * alignP * (3 - 2 * alignP);
-    this.yaw = THREE.MathUtils.lerp(this.stunStartYaw, this.stunTargetYaw, alignSmooth);
     this.pitch = THREE.MathUtils.lerp(this.stunStartPitch, 0, alignSmooth);
 
-    // Granny / Ice Scream style exhausted stun: sharp impact buckle, organic weight-shift breath, steady push-up
-    // [t, eyeDropM, pitchRad, rollRad, yawOffsetRad, fovOffsetDeg]
-    const frames: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
-      [0.00, 0.00, 0, 0, 0, 0],
-      [0.09, -0.45, deg(-21.0), deg(-5.2), deg(2.2), -2.4],
-      [0.21, -0.60, deg(-26.5), deg(-6.2), deg(3.0), -3.3],
-      [0.37, -0.46, deg(-17.5), deg(2.6), deg(-2.2), -2.0],
-      [0.54, -0.54, deg(-22.0), deg(3.4), deg(-2.6), -2.6],
-      [0.71, -0.31, deg(-11.0), deg(-1.4), deg(1.0), -1.2],
-      [0.86, -0.07, deg(-2.5), deg(0.4), deg(-0.3), -0.3],
-      [0.94, -0.015, deg(-0.5), 0, 0, 0],
-      [1.00, 0.00, 0, 0, 0, 0],
-    ];
+    if (this.stunTimer < recoveryStart) {
+      // Non-repeating Granny-style collapse & floor recovery evaluated in real seconds (constant 1x speed):
+      // [timeSec, eyeDropM, pitchRad, rollRad, yawRad, sideOffsetM, fovDelta]
+      const frames: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
+        [0.00,  0.00,  deg(0.0),   deg(0.0),   deg(0.0),  0.00,  0.0], // Impact contact
+        [0.14, -0.44,  deg(-15.5), deg(-6.5),  deg(2.8), -0.03, -1.8], // Knees give way
+        [0.34, -0.78,  deg(-24.5), deg(-13.5), deg(5.2), -0.07, -3.4], // Hit the floor on left shoulder
+        [0.58, -0.84,  deg(-28.5), deg(-14.8), deg(6.4), -0.08, -3.8], // Heavy dazed slump pause
+        [0.90, -0.68,  deg(-15.0), deg(-8.5),  deg(-3.4), -0.04, -2.6], // Groggy head lift & glance right
+        [1.24, -0.52,  deg(-18.5), deg(4.8),   deg(-4.6),  0.04, -2.0], // Plant hand & shift weight right
+        [1.56, -0.40,  deg(-10.0), deg(5.4),   deg(1.8),   0.03, -1.1], // Heave onto knees
+        [1.84, -0.32,  deg(-7.5),  deg(1.8),   deg(0.6),   0.01, -0.6], // Poised to push upright
+      ];
 
-    let idx = 0;
-    while (idx < frames.length - 2 && t > frames[idx + 1][0]) {
-      idx++;
+      const ct = Math.min(this.stunTimer, frames[frames.length - 1][0]);
+      let idx = 0;
+      while (idx < frames.length - 2 && ct > frames[idx + 1][0]) {
+        idx++;
+      }
+
+      const f0 = frames[Math.max(0, idx - 1)];
+      const f1 = frames[idx];
+      const f2 = frames[idx + 1];
+      const f3 = frames[Math.min(frames.length - 1, idx + 2)];
+
+      const span = Math.max(0.0001, f2[0] - f1[0]);
+      const u = THREE.MathUtils.clamp((ct - f1[0]) / span, 0, 1);
+
+      this.stunEyeOffset = this.catmullRom(f0[1], f1[1], f2[1], f3[1], u) * this.stunDropScale;
+      this.stunPitchOffset = this.catmullRom(f0[2], f1[2], f2[2], f3[2], u);
+      this.stunRollOffset = this.catmullRom(f0[3], f1[3], f2[3], f3[3], u);
+      this.stunYawOffset = this.catmullRom(f0[4], f1[4], f2[4], f3[4], u);
+      this.stunSideOffset = this.catmullRom(f0[5], f1[5], f2[5], f3[5], u);
+      this.stunFovOffset = this.catmullRom(f0[6], f1[6], f2[6], f3[6], u);
+    } else {
+      // Fixed-speed upright push-up (0.55s) back to clean forward stance
+      if (!this.stunRecovering) {
+        this.stunRecovering = true;
+        this.stunRecSide = this.stunSideOffset;
+        this.stunRecEye = this.stunEyeOffset;
+        this.stunRecPitch = this.stunPitchOffset;
+        this.stunRecRoll = this.stunRollOffset;
+        this.stunRecYaw = this.stunYawOffset;
+        this.stunRecFov = this.stunFovOffset;
+      }
+      const p = Math.min(1, (this.stunTimer - recoveryStart) / recoverTime);
+      const s = p * p * (3 - 2 * p);
+      const braceArc = Math.sin(p * Math.PI);
+
+      this.stunSideOffset = THREE.MathUtils.lerp(this.stunRecSide, 0, s);
+      this.stunEyeOffset = THREE.MathUtils.lerp(this.stunRecEye, 0, s);
+      this.stunPitchOffset = THREE.MathUtils.lerp(this.stunRecPitch, 0, s) - deg(2.0) * braceArc;
+      this.stunRollOffset = THREE.MathUtils.lerp(this.stunRecRoll, 0, s) - deg(1.2) * braceArc;
+      this.stunYawOffset = THREE.MathUtils.lerp(this.stunRecYaw, 0, s);
+      this.stunFovOffset = THREE.MathUtils.lerp(this.stunRecFov, 0, s);
+
+      if (p >= 1) {
+        this.isStunned = false;
+        this.pitch = 0;
+        this.stunSideOffset = 0;
+        this.stunEyeOffset = 0;
+        this.stunPitchOffset = 0;
+        this.stunYawOffset = 0;
+        this.stunRollOffset = 0;
+        this.stunFovOffset = 0;
+      }
     }
-
-    const f0 = frames[Math.max(0, idx - 1)];
-    const f1 = frames[idx];
-    const f2 = frames[idx + 1];
-    const f3 = frames[Math.min(frames.length - 1, idx + 2)];
-    const span = Math.max(0.0001, f2[0] - f1[0]);
-    const u = THREE.MathUtils.clamp((t - f1[0]) / span, 0, 1);
-
-    this.stunEyeOffset = this.catmullRom(f0[1], f1[1], f2[1], f3[1], u) * this.stunDropScale;
-    this.stunPitchOffset = this.catmullRom(f0[2], f1[2], f2[2], f3[2], u);
-    this.stunRollOffset = this.catmullRom(f0[3], f1[3], f2[3], f3[3], u);
-    this.stunYawOffset = this.catmullRom(f0[4], f1[4], f2[4], f3[4], u);
-    const fovOff = this.catmullRom(f0[5], f1[5], f2[5], f3[5], u);
 
     const targetFov =
       IceScreamController.FOV +
       (this.wantCrouch ? IceScreamController.FOV_CROUCH_SHIFT : 0) +
-      fovOff;
-    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 15, dt);
+      this.stunFovOffset;
+    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 14, dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.005) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
-    }
-
-    if (t >= 1) {
-      this.isStunned = false;
-      this.yaw = this.stunTargetYaw;
-      this.pitch = 0;
-      this.stunEyeOffset = 0;
-      this.stunPitchOffset = 0;
-      this.stunYawOffset = 0;
-      this.stunRollOffset = 0;
     }
   }
 
@@ -697,10 +729,12 @@ export class IceScreamController {
     }
 
     if (this.isStunned) {
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
       this.camera.position.set(
-        this.posX,
+        this.posX + rightX * this.stunSideOffset,
         this.feetY + this.stunBaseEye + this.stunEyeOffset,
-        this.posZ,
+        this.posZ + rightZ * this.stunSideOffset,
       );
       const clampedPitch = THREE.MathUtils.clamp(
         this.pitch + this.stunPitchOffset,

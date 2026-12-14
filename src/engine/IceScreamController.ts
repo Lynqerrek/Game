@@ -181,7 +181,7 @@ export class IceScreamController {
 
   private onKeyDown(e: KeyboardEvent): void {
     this.keys.add(e.code);
-    if ((e.code === 'KeyC' || e.code === 'ControlLeft') && !e.repeat && !this.isVaulting) {
+    if ((e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') && !e.repeat && !this.isVaulting) {
       this.wantCrouch = !this.wantCrouch;
     }
     if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat && !this.isVaulting) {

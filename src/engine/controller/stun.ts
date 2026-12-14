@@ -10,6 +10,8 @@ const STUN_SHAKE_PITCH = 3.6 * DEG2RAD;
 const STUN_SHAKE_ROLL = 2.8 * DEG2RAD;
 const STUN_BRACE_PITCH = 2.4 * DEG2RAD;
 const STUN_BRACE_ROLL = 1.5 * DEG2RAD;
+const STUN_PITCH_BIAS_RANGE = 2.4 * DEG2RAD;
+const STUN_MICRO_ROLL = 0.35 * DEG2RAD;
 
 const STUN_FRAMES: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
   [0.12, -0.90, -33.0 * DEG2RAD, -17.5 * DEG2RAD,  6.6 * DEG2RAD, -0.092, -5.8], // Hard floor contact
@@ -43,6 +45,13 @@ export class StunHandler {
   private stunFovOffset = 0;
   private stunDropScale = 1;
 
+  // Subtle per-fall procedural variation (matches vault/locker variety pattern)
+  private varSideSign = 1;
+  private varSwayScale = 1;
+  private varRecoverScale = 1;
+  private varPitchBias = 0;
+  private varMicroPhase = 0;
+
   public start(fallHeight: number, state: PlayerMotionState): void {
     const heightNorm = THREE.MathUtils.clamp(
       (fallHeight - CONTROLLER_CONSTANTS.STUN_MIN_HEIGHT) / 2.6,
@@ -63,6 +72,12 @@ export class StunHandler {
       state.currentEyeHeight + state.stepSmoothOffset + state.bobOffset + state.landingDip;
     this.stunStartPitch = state.pitch;
 
+    this.varSideSign = Math.random() < 0.5 ? 1 : -1;
+    this.varSwayScale = 0.86 + Math.random() * 0.28;
+    this.varRecoverScale = 0.94 + Math.random() * 0.12;
+    this.varPitchBias = (Math.random() - 0.5) * STUN_PITCH_BIAS_RANGE;
+    this.varMicroPhase = Math.random() * Math.PI * 2;
+
     state.velX = 0;
     state.velZ = 0;
     resetMotionCameraOffsets(state);
@@ -82,7 +97,8 @@ export class StunHandler {
 
     const collapseTime = 0.22;
     const recoveryStart = collapseTime + this.stunHoldDuration;
-    const recoverTime = 0.44;
+    const recoverTime = 0.44 * this.varRecoverScale;
+    const swayMult = this.varSideSign * this.varSwayScale;
 
     const alignP = Math.min(1, this.stunTimer / 0.12);
     const alignSmooth = alignP * (2 - alignP);
@@ -95,10 +111,10 @@ export class StunHandler {
         const p = this.stunTimer / slamTime;
         const dropCurve = p * (0.35 + 0.65 * p);
         this.stunEyeOffset = -0.90 * dropCurve * this.stunDropScale;
-        this.stunPitchOffset = STUN_SLAM_PITCH * dropCurve;
-        this.stunRollOffset = STUN_SLAM_ROLL * dropCurve;
-        this.stunYawOffset = STUN_SLAM_YAW * dropCurve;
-        this.stunSideOffset = -0.092 * dropCurve;
+        this.stunPitchOffset = (STUN_SLAM_PITCH + this.varPitchBias) * dropCurve;
+        this.stunRollOffset = STUN_SLAM_ROLL * dropCurve * swayMult;
+        this.stunYawOffset = STUN_SLAM_YAW * dropCurve * swayMult;
+        this.stunSideOffset = -0.092 * dropCurve * swayMult;
         this.stunFovOffset = -5.8 * dropCurve;
       } else {
         const ct = Math.min(this.stunTimer, STUN_FRAMES_END);
@@ -113,14 +129,18 @@ export class StunHandler {
           sinceSlam < 0.16
             ? Math.min(1, sinceSlam / 0.015) * Math.exp(-sinceSlam * 28)
             : 0;
-        const shakePitch = shockEnv * Math.cos(sinceSlam * 75) * STUN_SHAKE_PITCH;
-        const shakeRoll = shockEnv * Math.sin(sinceSlam * 65) * STUN_SHAKE_ROLL;
+        const shakePitch = shockEnv * Math.cos(sinceSlam * 75 + this.varMicroPhase * 0.2) * STUN_SHAKE_PITCH;
+        const shakeRoll = shockEnv * Math.sin(sinceSlam * 65 + this.varMicroPhase * 0.2) * STUN_SHAKE_ROLL * this.varSideSign;
+        const holdSpan = Math.max(0.2, recoveryStart - slamTime);
+        const holdU = Math.min(1, sinceSlam / holdSpan);
+        const pitchEnv = 1 - holdU * 0.7;
+        const microRoll = Math.sin(holdU * Math.PI) * Math.sin(sinceSlam * 9 + this.varMicroPhase) * STUN_MICRO_ROLL;
 
         this.stunEyeOffset = evalMonotoneHermite(STUN_FRAMES, idx, 1, ct) * this.stunDropScale;
-        this.stunPitchOffset = evalMonotoneHermite(STUN_FRAMES, idx, 2, ct) + shakePitch;
-        this.stunRollOffset = evalMonotoneHermite(STUN_FRAMES, idx, 3, ct) + shakeRoll;
-        this.stunYawOffset = evalMonotoneHermite(STUN_FRAMES, idx, 4, ct);
-        this.stunSideOffset = evalMonotoneHermite(STUN_FRAMES, idx, 5, ct);
+        this.stunPitchOffset = evalMonotoneHermite(STUN_FRAMES, idx, 2, ct) + this.varPitchBias * pitchEnv + shakePitch;
+        this.stunRollOffset = evalMonotoneHermite(STUN_FRAMES, idx, 3, ct) * swayMult + shakeRoll + microRoll;
+        this.stunYawOffset = evalMonotoneHermite(STUN_FRAMES, idx, 4, ct) * swayMult;
+        this.stunSideOffset = evalMonotoneHermite(STUN_FRAMES, idx, 5, ct) * swayMult;
         this.stunFovOffset = evalMonotoneHermite(STUN_FRAMES, idx, 6, ct);
       }
     } else {
@@ -140,7 +160,7 @@ export class StunHandler {
       this.stunSideOffset = THREE.MathUtils.lerp(this.stunRecSide, 0, s);
       this.stunEyeOffset = THREE.MathUtils.lerp(this.stunRecEye, 0, s);
       this.stunPitchOffset = THREE.MathUtils.lerp(this.stunRecPitch, 0, s) - STUN_BRACE_PITCH * braceArc;
-      this.stunRollOffset = THREE.MathUtils.lerp(this.stunRecRoll, 0, s) - STUN_BRACE_ROLL * braceArc;
+      this.stunRollOffset = THREE.MathUtils.lerp(this.stunRecRoll, 0, s) - STUN_BRACE_ROLL * braceArc * this.varSideSign;
       this.stunYawOffset = THREE.MathUtils.lerp(this.stunRecYaw, 0, s);
       this.stunFovOffset = THREE.MathUtils.lerp(this.stunRecFov, 0, s);
 

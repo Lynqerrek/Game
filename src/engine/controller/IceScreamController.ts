@@ -367,6 +367,9 @@ export class IceScreamController {
       if (wasGrounded) {
         s.velY = Math.min(s.velY, CONTROLLER_CONSTANTS.LEDGE_INITIAL_PULL);
         s.fallPeakY = s.feetY;
+        s.fallVarScale = 0.88 + Math.random() * 0.24;
+        s.fallRollBias = (Math.random() < 0.5 ? -1 : 1) * (0.75 + Math.random() * 0.5);
+        s.fallAirSwayPhase = Math.random() * Math.PI * 2;
       } else {
         s.fallPeakY = Math.max(s.fallPeakY, s.feetY);
       }
@@ -386,10 +389,10 @@ export class IceScreamController {
           this.stun.start(fallHeight, s);
         } else if (!wasGrounded && impactVelY < -1.8) {
           const impactNorm = Math.min(1, Math.max(0, (-impactVelY - 2.0) / 10.0));
-          s.landingDipTarget = Math.max(-0.12, impactVelY * 0.013);
-          s.landingPitchTarget = Math.max(-0.065, impactVelY * 0.0065);
+          s.landingDipTarget = Math.max(-0.125, impactVelY * 0.013 * s.fallVarScale);
+          s.landingPitchTarget = Math.max(-0.068, impactVelY * 0.0065 * s.fallVarScale);
           s.landingRollTarget =
-            (Math.random() < 0.5 ? -1 : 1) * Math.min(0.014, -impactVelY * 0.0014);
+            s.fallRollBias * Math.min(0.014, -impactVelY * 0.0014);
           if (impactNorm > 0.12) {
             const dampMul = 1 - 0.45 * impactNorm;
             s.velX *= dampMul;
@@ -409,25 +412,32 @@ export class IceScreamController {
       if (!wasGrounded && fallHeight >= CONTROLLER_CONSTANTS.STUN_MIN_HEIGHT) {
         this.stun.start(fallHeight, s);
       } else if (!wasGrounded && preLandVelY < -1.8) {
-        s.landingDipTarget = Math.max(-0.12, preLandVelY * 0.013);
-        s.landingPitchTarget = Math.max(-0.065, preLandVelY * 0.0065);
+        s.landingDipTarget = Math.max(-0.125, preLandVelY * 0.013 * s.fallVarScale);
+        s.landingPitchTarget = Math.max(-0.068, preLandVelY * 0.0065 * s.fallVarScale);
+        s.landingRollTarget =
+          s.fallRollBias * Math.min(0.014, -preLandVelY * 0.0014);
       }
     }
 
+    const d15 = 1 - Math.exp(-15 * dt);
     s.landingDip += (s.landingDipTarget - s.landingDip) * d36;
-    s.landingDipTarget += -s.landingDipTarget * (1 - Math.exp(-15 * dt));
+    s.landingDipTarget += -s.landingDipTarget * d15;
     s.landingPitch += (s.landingPitchTarget - s.landingPitch) * d36;
     s.landingPitchTarget += -s.landingPitchTarget * d16;
     s.landingRoll += (s.landingRollTarget - s.landingRoll) * d36;
     s.landingRollTarget += -s.landingRollTarget * (1 - Math.exp(-17 * dt));
 
+    const airFallNorm = !s.isGrounded ? THREE.MathUtils.clamp((-s.velY - 2.0) / 8.0, 0, 1) : 0;
     const airPitchTarget = !s.isGrounded
-      ? -THREE.MathUtils.clamp((-s.velY - 2.0) * 0.0032, 0, 0.036)
+      ? -THREE.MathUtils.clamp((-s.velY - 2.0) * 0.0032 * s.fallVarScale, 0, 0.038)
       : 0;
-    s.airPitch = THREE.MathUtils.damp(s.airPitch, airPitchTarget, 15, dt);
+    s.airPitch += (airPitchTarget - s.airPitch) * d15;
 
     const speedRatio = Math.min(1, horizSpeed / Math.max(0.01, maxSpeed));
-    const strafeTarget = s.isGrounded ? -inX * 0.015 * speedRatio : 0;
+    const strafeTarget = s.isGrounded
+      ? -inX * 0.015 * speedRatio
+      : s.fallRollBias * 0.007 * airFallNorm +
+        Math.sin(s.idleBreathPhase * 2.2 + s.fallAirSwayPhase) * 0.0025 * airFallNorm;
     s.strafeRoll += (strafeTarget - s.strafeRoll) * d16;
     s.turnRoll += (s.turnRollTarget - s.turnRoll) * d24;
     s.turnRollTarget += -s.turnRollTarget * d16;

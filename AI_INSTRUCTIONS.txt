@@ -19,3 +19,9 @@ PRESERVE THESE CORE FEEL & DESIGN PRINCIPLES:
 
 3. 2D Assets Rule:
    - Always follow `src/assets/2d/AI_INSTRUCTIONS.txt`: use `.svg` assets whenever an `.svg` version exists (never swap `.svg` to `.png`).
+
+4. Camera Animation Procedural Variety & Optimization Rule:
+   - All scripted/keyframed camera animations (vaulting, hiding lockers, fall stuns/landings, and any future camera animations) should include subtle procedural variety that works the same way across systems:
+     - Randomize per-trigger variation once on animation start (e.g., mirrored side/shoulder direction `±1`, slight sway/roll/yaw scale, subtle pitch/height bias, small tempo scale, and organic micro-sway phase) without changing core timing, gameplay, or start/end alignment.
+     - Keep all animation variety fully optimized with zero per-frame heap allocations, precomputed `DEG2RAD` module constants, and static or preallocated keyframe buffers.
+

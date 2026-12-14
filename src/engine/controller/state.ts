@@ -34,6 +34,9 @@ export interface PlayerMotionState {
   turnRollTarget: number;
   landingRecoveryTimer: number;
   fallPeakY: number;
+  fallVarScale: number;
+  fallRollBias: number;
+  fallAirSwayPhase: number;
 }
 
 export function createInitialMotionState(): PlayerMotionState {
@@ -71,6 +74,9 @@ export function createInitialMotionState(): PlayerMotionState {
     turnRollTarget: 0,
     landingRecoveryTimer: 0,
     fallPeakY: 0,
+    fallVarScale: 1,
+    fallRollBias: 1,
+    fallAirSwayPhase: 0,
   };
 }
 

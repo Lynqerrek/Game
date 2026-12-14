@@ -35,7 +35,7 @@ export class IceScreamController {
   public static readonly ACCEL_RATE = 28.0;
   public static readonly CROUCH_LINEAR_RATE = 5.0;
   public static readonly GRAVITY = 18.8;
-  public static readonly LEDGE_INITIAL_PULL = -1.65;
+  public static readonly LEDGE_INITIAL_PULL = -0.35;
   public static readonly TERMINAL_FALL_SPEED = -22.0;
   public static readonly AIR_ACCEL_RATE = 4.2;
   public static readonly AIR_DRAG = 1.6;
@@ -79,8 +79,11 @@ export class IceScreamController {
   private bobRoll = 0;
   private bobPitch = 0;
   private landingDip = 0;
+  private landingDipTarget = 0;
   private landingPitch = 0;
+  private landingPitchTarget = 0;
   private landingRoll = 0;
+  private landingRollTarget = 0;
   private airPitch = 0;
   private landingRecoveryTimer = 0;
   private fallPeakY = 0;
@@ -337,8 +340,11 @@ export class IceScreamController {
     this.bobRoll = 0;
     this.bobPitch = 0;
     this.landingDip = 0;
+    this.landingDipTarget = 0;
     this.landingPitch = 0;
+    this.landingPitchTarget = 0;
     this.landingRoll = 0;
+    this.landingRollTarget = 0;
     this.airPitch = 0;
     this.landingRecoveryTimer = 0;
 
@@ -504,8 +510,11 @@ export class IceScreamController {
     this.bobRoll = 0;
     this.bobPitch = 0;
     this.landingDip = 0;
+    this.landingDipTarget = 0;
     this.landingPitch = 0;
+    this.landingPitchTarget = 0;
     this.landingRoll = 0;
+    this.landingRollTarget = 0;
     this.airPitch = 0;
     this.landingRecoveryTimer = 0;
     this.stunSideOffset = 0;
@@ -517,34 +526,77 @@ export class IceScreamController {
 
     // Scale vertical drop so crouched falls still hit cleanly without clipping below 0.30m
     const maxSafeDrop = Math.max(0.24, this.currentEyeHeight - 0.30);
-    this.stunDropScale = Math.min(1, maxSafeDrop / 0.84) * severity;
+    this.stunDropScale = Math.min(1, maxSafeDrop / 0.90) * severity;
+  }
+
+  private evalTimeHermite(
+    frames: ReadonlyArray<readonly number[]>,
+    idx: number,
+    col: number,
+    ct: number,
+  ): number {
+    const f1 = frames[idx];
+    const f2 = frames[idx + 1];
+    const dt12 = Math.max(0.0001, f2[0] - f1[0]);
+    const u = THREE.MathUtils.clamp((ct - f1[0]) / dt12, 0, 1);
+
+    const v1 = f1[col];
+    const v2 = f2[col];
+
+    let m1: number;
+    if (idx === 0) {
+      m1 = v2 - v1;
+    } else {
+      const f0 = frames[idx - 1];
+      const dt01 = Math.max(0.0001, f1[0] - f0[0]);
+      m1 = 0.5 * ((v1 - f0[col]) / dt01 + (v2 - v1) / dt12) * dt12;
+    }
+
+    let m2: number;
+    if (idx >= frames.length - 2) {
+      m2 = v2 - v1;
+    } else {
+      const f3 = frames[idx + 2];
+      const dt23 = Math.max(0.0001, f3[0] - f2[0]);
+      m2 = 0.5 * ((v2 - v1) / dt12 + (f3[col] - v2) / dt23) * dt12;
+    }
+
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return (
+      (2 * u3 - 3 * u2 + 1) * v1 +
+      (u3 - 2 * u2 + u) * m1 +
+      (-2 * u3 + 3 * u2) * v2 +
+      (u3 - u2) * m2
+    );
   }
 
   private updateStunCamera(dt: number): void {
     this.stunTimer += dt;
     const deg = THREE.MathUtils.degToRad;
 
-    const collapseTime = 0.34;
+    const collapseTime = 0.22;
     const recoveryStart = collapseTime + this.stunHoldDuration;
-    const recoverTime = 0.55;
+    const recoverTime = 0.44;
 
-    // Keep the player's facing yaw direction untouched; only level the vertical pitch angle
-    const alignP = Math.min(1, this.stunTimer / 0.24);
-    const alignSmooth = alignP * alignP * (3 - 2 * alignP);
+    // Keep the player's facing yaw direction untouched; level vertical pitch briskly on impact
+    const alignP = Math.min(1, this.stunTimer / 0.14);
+    const alignSmooth = alignP * (2 - alignP);
     this.pitch = THREE.MathUtils.lerp(this.stunStartPitch, 0, alignSmooth);
 
     if (this.stunTimer < recoveryStart) {
-      // Non-repeating Granny-style collapse & floor recovery evaluated in real seconds (constant 1x speed):
+      // Heavy, grounded collapse & floor recovery evaluated in real seconds:
       // [timeSec, eyeDropM, pitchRad, rollRad, yawRad, sideOffsetM, fovDelta]
       const frames: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
-        [0.00,  0.00,  deg(0.0),   deg(0.0),   deg(0.0),  0.00,  0.0], // Impact contact
-        [0.14, -0.44,  deg(-15.5), deg(-6.5),  deg(2.8), -0.03, -1.8], // Knees give way
-        [0.34, -0.78,  deg(-24.5), deg(-13.5), deg(5.2), -0.07, -3.4], // Hit the floor on left shoulder
-        [0.58, -0.84,  deg(-28.5), deg(-14.8), deg(6.4), -0.08, -3.8], // Heavy dazed slump pause
-        [0.90, -0.68,  deg(-15.0), deg(-8.5),  deg(-3.4), -0.04, -2.6], // Groggy head lift & glance right
-        [1.24, -0.52,  deg(-18.5), deg(4.8),   deg(-4.6),  0.04, -2.0], // Plant hand & shift weight right
-        [1.56, -0.40,  deg(-10.0), deg(5.4),   deg(1.8),   0.03, -1.1], // Heave onto knees
-        [1.84, -0.32,  deg(-7.5),  deg(1.8),   deg(0.6),   0.01, -0.6], // Poised to push upright
+        [0.00,  0.00,  deg(0.0),   deg(0.0),   deg(0.0),  0.000,  0.0], // Impact contact
+        [0.06, -0.50,  deg(-19.0), deg(-9.0),  deg(3.2), -0.040, -3.0], // Knees buckle hard
+        [0.14, -0.90,  deg(-33.0), deg(-17.5), deg(6.8), -0.095, -5.5], // Slam into floor on shoulder
+        [0.21, -0.83,  deg(-28.0), deg(-14.5), deg(5.8), -0.080, -4.4], // Crisp floor rebound
+        [0.32, -0.88,  deg(-31.5), deg(-16.2), deg(6.5), -0.088, -4.8], // Heavy dead-weight settle
+        [0.68, -0.70,  deg(-16.5), deg(-9.0),  deg(-3.6), -0.045, -3.0], // Groggy head lift & glance right
+        [1.04, -0.54,  deg(-19.5), deg(5.2),   deg(-4.8),  0.042, -2.2], // Plant hand & shift weight
+        [1.38, -0.40,  deg(-10.5), deg(5.6),   deg(1.8),   0.030, -1.2], // Heave onto knees
+        [1.68, -0.30,  deg(-7.0),  deg(1.8),   deg(0.6),   0.010, -0.6], // Poised to push upright
       ];
 
       const ct = Math.min(this.stunTimer, frames[frames.length - 1][0]);
@@ -553,22 +605,24 @@ export class IceScreamController {
         idx++;
       }
 
-      const f0 = frames[Math.max(0, idx - 1)];
-      const f1 = frames[idx];
-      const f2 = frames[idx + 1];
-      const f3 = frames[Math.min(frames.length - 1, idx + 2)];
+      // Sharp decaying impact trauma jolt right on floor contact & shoulder slam
+      const impactEnv =
+        this.stunTimer < 0.28
+          ? Math.sin(Math.min(1, this.stunTimer / 0.04) * Math.PI * 0.5) *
+            Math.exp(-Math.max(0, this.stunTimer - 0.04) * 18)
+          : 0;
+      const shakeY = impactEnv * Math.sin(this.stunTimer * 78) * 0.022 * this.stunDropScale;
+      const shakePitch = impactEnv * Math.cos(this.stunTimer * 68) * deg(2.6);
+      const shakeRoll = impactEnv * Math.sin(this.stunTimer * 58) * deg(2.2);
 
-      const span = Math.max(0.0001, f2[0] - f1[0]);
-      const u = THREE.MathUtils.clamp((ct - f1[0]) / span, 0, 1);
-
-      this.stunEyeOffset = this.catmullRom(f0[1], f1[1], f2[1], f3[1], u) * this.stunDropScale;
-      this.stunPitchOffset = this.catmullRom(f0[2], f1[2], f2[2], f3[2], u);
-      this.stunRollOffset = this.catmullRom(f0[3], f1[3], f2[3], f3[3], u);
-      this.stunYawOffset = this.catmullRom(f0[4], f1[4], f2[4], f3[4], u);
-      this.stunSideOffset = this.catmullRom(f0[5], f1[5], f2[5], f3[5], u);
-      this.stunFovOffset = this.catmullRom(f0[6], f1[6], f2[6], f3[6], u);
+      this.stunEyeOffset = this.evalTimeHermite(frames, idx, 1, ct) * this.stunDropScale + shakeY;
+      this.stunPitchOffset = this.evalTimeHermite(frames, idx, 2, ct) + shakePitch;
+      this.stunRollOffset = this.evalTimeHermite(frames, idx, 3, ct) + shakeRoll;
+      this.stunYawOffset = this.evalTimeHermite(frames, idx, 4, ct);
+      this.stunSideOffset = this.evalTimeHermite(frames, idx, 5, ct);
+      this.stunFovOffset = this.evalTimeHermite(frames, idx, 6, ct);
     } else {
-      // Fixed-speed upright push-up (0.55s) back to clean forward stance
+      // Crisp upright push-up (0.44s) back to clean forward stance
       if (!this.stunRecovering) {
         this.stunRecovering = true;
         this.stunRecSide = this.stunSideOffset;
@@ -584,8 +638,8 @@ export class IceScreamController {
 
       this.stunSideOffset = THREE.MathUtils.lerp(this.stunRecSide, 0, s);
       this.stunEyeOffset = THREE.MathUtils.lerp(this.stunRecEye, 0, s);
-      this.stunPitchOffset = THREE.MathUtils.lerp(this.stunRecPitch, 0, s) - deg(2.0) * braceArc;
-      this.stunRollOffset = THREE.MathUtils.lerp(this.stunRecRoll, 0, s) - deg(1.2) * braceArc;
+      this.stunPitchOffset = THREE.MathUtils.lerp(this.stunRecPitch, 0, s) - deg(2.4) * braceArc;
+      this.stunRollOffset = THREE.MathUtils.lerp(this.stunRecRoll, 0, s) - deg(1.5) * braceArc;
       this.stunYawOffset = THREE.MathUtils.lerp(this.stunRecYaw, 0, s);
       this.stunFovOffset = THREE.MathUtils.lerp(this.stunRecFov, 0, s);
 
@@ -605,7 +659,7 @@ export class IceScreamController {
       IceScreamController.FOV +
       (this.wantCrouch ? IceScreamController.FOV_CROUCH_SHIFT : 0) +
       this.stunFovOffset;
-    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 14, dt);
+    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 24, dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.005) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
@@ -645,8 +699,9 @@ export class IceScreamController {
   }
 
   private tryStepUp(): void {
+    if (!this.isGrounded && this.velY < -0.25) return;
     let highestStepY = this.feetY;
-    const r = IceScreamController.RADIUS * 0.9;
+    const r = IceScreamController.RADIUS * 0.85;
     for (let i = 0; i < this.colliders.length; i++) {
       const b = this.colliders[i];
       if (b.maxY <= this.feetY + 0.01 || b.maxY > this.feetY + IceScreamController.STEP_OFFSET) continue;
@@ -704,7 +759,7 @@ export class IceScreamController {
 
   private probeGroundY(): number {
     let groundY = 0;
-    const r = IceScreamController.RADIUS * 0.82;
+    const r = IceScreamController.RADIUS * 0.92;
     for (let i = 0; i < this.colliders.length; i++) {
       const b = this.colliders[i];
       if (b.maxY <= this.feetY + 0.08 && b.maxY > groundY) {
@@ -809,7 +864,7 @@ export class IceScreamController {
       targetEye,
       IceScreamController.CROUCH_LINEAR_RATE * dt,
     );
-    this.stepSmoothOffset = moveTowards(this.stepSmoothOffset, 0, 3.2 * dt);
+    this.stepSmoothOffset = THREE.MathUtils.damp(this.stepSmoothOffset, 0, 16, dt);
 
     // 2. Circular-normalized WASD + fast accel on start, zero decel (instant stop) on release
     let inZ =
@@ -906,7 +961,7 @@ export class IceScreamController {
       this.isGrounded = true;
       this.fallPeakY = groundY;
       this.stepSmoothOffset += dropGap;
-      this.landingDip = Math.max(this.landingDip - dropGap * 0.08, -0.025);
+      this.landingDipTarget = Math.max(this.landingDipTarget - dropGap * 0.08, -0.025);
     } else if (dropGap > 0.004) {
       if (wasGrounded) {
         this.velY = Math.min(this.velY, IceScreamController.LEDGE_INITIAL_PULL);
@@ -930,9 +985,9 @@ export class IceScreamController {
           this.startExhaustedStun(fallHeight);
         } else if (!wasGrounded && impactVelY < -1.8) {
           const impactNorm = Math.min(1, Math.max(0, (-impactVelY - 2.0) / 10.0));
-          this.landingDip = Math.max(-0.12, impactVelY * 0.013);
-          this.landingPitch = Math.max(-0.065, impactVelY * 0.0065);
-          this.landingRoll = (Math.random() < 0.5 ? -1 : 1) * Math.min(0.014, -impactVelY * 0.0014);
+          this.landingDipTarget = Math.max(-0.12, impactVelY * 0.013);
+          this.landingPitchTarget = Math.max(-0.065, impactVelY * 0.0065);
+          this.landingRollTarget = (Math.random() < 0.5 ? -1 : 1) * Math.min(0.014, -impactVelY * 0.0014);
           if (impactNorm > 0.12) {
             const dampMul = 1 - 0.45 * impactNorm;
             this.velX *= dampMul;
@@ -952,14 +1007,17 @@ export class IceScreamController {
       if (!wasGrounded && fallHeight >= IceScreamController.STUN_MIN_HEIGHT) {
         this.startExhaustedStun(fallHeight);
       } else if (!wasGrounded && preLandVelY < -1.8) {
-        this.landingDip = Math.max(-0.12, preLandVelY * 0.013);
-        this.landingPitch = Math.max(-0.065, preLandVelY * 0.0065);
+        this.landingDipTarget = Math.max(-0.12, preLandVelY * 0.013);
+        this.landingPitchTarget = Math.max(-0.065, preLandVelY * 0.0065);
       }
     }
 
-    this.landingDip = THREE.MathUtils.damp(this.landingDip, 0, 11, dt);
-    this.landingPitch = THREE.MathUtils.damp(this.landingPitch, 0, 13, dt);
-    this.landingRoll = THREE.MathUtils.damp(this.landingRoll, 0, 14, dt);
+    this.landingDip = THREE.MathUtils.damp(this.landingDip, this.landingDipTarget, 28, dt);
+    this.landingDipTarget = THREE.MathUtils.damp(this.landingDipTarget, 0, 11, dt);
+    this.landingPitch = THREE.MathUtils.damp(this.landingPitch, this.landingPitchTarget, 28, dt);
+    this.landingPitchTarget = THREE.MathUtils.damp(this.landingPitchTarget, 0, 13, dt);
+    this.landingRoll = THREE.MathUtils.damp(this.landingRoll, this.landingRollTarget, 28, dt);
+    this.landingRollTarget = THREE.MathUtils.damp(this.landingRollTarget, 0, 14, dt);
 
     const airPitchTarget = !this.isGrounded
       ? -THREE.MathUtils.clamp((-this.velY - 2.0) * 0.0032, 0, 0.036)

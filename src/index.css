@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0d1017;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+}
+
+.font-display {
+  font-family: "Outfit", system-ui, sans-serif;
+}
+
+.font-fell-sc {
+  font-family: "IM Fell English SC", Georgia, serif;
+}
+
+.readable-center-text {
+  color: #f8fafc;
+  text-shadow:
+    -1.5px -1.5px 0 rgba(0, 0, 0, 0.95),
+    1.5px -1.5px 0 rgba(0, 0, 0, 0.95),
+    -1.5px 1.5px 0 rgba(0, 0, 0, 0.95),
+    1.5px 1.5px 0 rgba(0, 0, 0, 0.95),
+    0 3px 10px rgba(0, 0, 0, 0.9);
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom crisp range slider for bottom dock */
+input[type="range"].dock-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  outline: none;
+}
+
+input[type="range"].dock-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f59e0b;
+  cursor: pointer;
+  border: 2px solid #0d1017;
+}
+
+input[type="range"].dock-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f59e0b;
+  cursor: pointer;
+  border: 2px solid #0d1017;
+}

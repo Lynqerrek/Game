@@ -28,6 +28,17 @@ export function buildArenaGeometry({
 
   const geomBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
 
+  const pushCollider = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => {
+    colliders.push({
+      minX: cx - sx / 2,
+      maxX: cx + sx / 2,
+      minY: cy - sy / 2,
+      maxY: cy + sy / 2,
+      minZ: cz - sz / 2,
+      maxZ: cz + sz / 2,
+    });
+  };
+
   const addBlock = (
     cx: number,
     cy: number,
@@ -45,15 +56,27 @@ export function buildArenaGeometry({
       geomBuckets.set(mat, list);
     }
     list.push(geom);
+    pushCollider(cx, cy, cz, sx, sy, sz);
+  };
 
-    colliders.push({
-      minX: cx - sx / 2,
-      maxX: cx + sx / 2,
-      minY: cy - sy / 2,
-      maxY: cy + sy / 2,
-      minZ: cz - sz / 2,
-      maxZ: cz + sz / 2,
-    });
+  const addVaultPiece = (
+    cx: number,
+    cy: number,
+    cz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    mat: THREE.Material,
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(sx, sy, sz)), mat);
+    mesh.position.set(cx, cy, cz);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    scene.add(mesh);
+    pushCollider(cx, cy, cz, sx, sy, sz);
+    return mesh;
   };
 
   // Ground
@@ -71,37 +94,8 @@ export function buildArenaGeometry({
   addBlock(15, 2.7, 0, 0.5, 5.4, 30, matWall);
 
   // Narrow Granny-style vault wall directly ahead of spawn (1.55m wide, 1.12m tall)
-  const vaultBody = new THREE.Mesh(track(new THREE.BoxGeometry(1.55, 1.04, 0.42)), matVaultWall);
-  vaultBody.position.set(0, 0.52, 2.225);
-  vaultBody.castShadow = true;
-  vaultBody.receiveShadow = true;
-  vaultBody.matrixAutoUpdate = false;
-  vaultBody.updateMatrix();
-  scene.add(vaultBody);
-  colliders.push({
-    minX: -0.775,
-    maxX: 0.775,
-    minY: 0,
-    maxY: 1.04,
-    minZ: 2.015,
-    maxZ: 2.435,
-  });
-
-  const vaultCap = new THREE.Mesh(track(new THREE.BoxGeometry(1.63, 0.08, 0.50)), matVaultLedge);
-  vaultCap.position.set(0, 1.08, 2.225);
-  vaultCap.castShadow = true;
-  vaultCap.receiveShadow = true;
-  vaultCap.matrixAutoUpdate = false;
-  vaultCap.updateMatrix();
-  scene.add(vaultCap);
-  colliders.push({
-    minX: -0.815,
-    maxX: 0.815,
-    minY: 1.04,
-    maxY: 1.12,
-    minZ: 1.975,
-    maxZ: 2.475,
-  });
+  const vaultBody = addVaultPiece(0, 0.52, 2.225, 1.55, 1.04, 0.42, matVaultWall);
+  const vaultCap = addVaultPiece(0, 1.08, 2.225, 1.63, 0.08, 0.5, matVaultLedge);
 
   vaultWalls.push({
     minX: -0.775,
@@ -123,14 +117,9 @@ export function buildArenaGeometry({
   addBlock(7.5, 0.36, 0.2, 3.0, 0.72, 2.0, matStep);
 
   // Big staircase (14 steps x 0.24m rise = 3.36m high) & open upper balcony for big drops
-  const stairSteps = 14;
-  const stepRise = 0.24;
-  const stepRun = 0.66;
-  const stairStartZ = 11.4;
-  for (let i = 0; i < stairSteps; i++) {
-    const topY = (i + 1) * stepRise;
-    const cz = stairStartZ - i * stepRun;
-    addBlock(12.4, topY * 0.5, cz, 2.6, topY, stepRun, matStep);
+  for (let i = 0; i < 14; i++) {
+    const topY = (i + 1) * 0.24;
+    addBlock(12.4, topY * 0.5, 11.4 - i * 0.66, 2.6, topY, 0.66, matStep);
   }
   addBlock(12.0, 3.18, -1.6, 3.4, 0.36, 8.2, matVaultLedge);
   addBlock(10.55, 1.5, -5.4, 0.45, 3.0, 0.45, matWall);

@@ -35,6 +35,21 @@ export interface HidingLocker {
   doorCollider: ColliderBox;
 }
 
+export interface HidingBed {
+  centerX: number;
+  centerZ: number;
+  sideX: number;
+  sideZ: number;
+  fwdX: number;
+  fwdZ: number;
+  rotY: number;
+  halfW: number;
+  halfL: number;
+  floorY: number;
+  frontOffset: number;
+  interactMeshes: THREE.Object3D[];
+}
+
 export interface ControllerState {
   isCrouched: boolean;
   isCrouchBlocked: boolean;
@@ -44,4 +59,5 @@ export interface ControllerState {
   canHide: boolean;
   isHiding: boolean;
   isLockerAnimating: boolean;
+  isBedAnimating: boolean;
 }

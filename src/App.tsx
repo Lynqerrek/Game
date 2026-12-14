@@ -15,6 +15,7 @@ export default function App() {
     canHide: false,
     isHiding: false,
     isLockerAnimating: false,
+    isBedAnimating: false,
   });
 
   useEffect(() => {

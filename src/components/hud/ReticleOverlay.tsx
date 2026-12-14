@@ -24,14 +24,14 @@ export function ReticleOverlay({ state }: ReticleOverlayProps) {
             Space / E · Vault
           </div>
         )}
-        {state.canHide && !state.isHiding && !state.isLockerAnimating && !state.isVaulting && (
+        {state.canHide && !state.isHiding && !state.isLockerAnimating && !state.isBedAnimating && !state.isVaulting && (
           <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
             Space / E · Hide
           </div>
         )}
       </div>
 
-      {state.isHiding && !state.isLockerAnimating && (
+      {state.isHiding && !state.isLockerAnimating && !state.isBedAnimating && (
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
             Space / E · Exit

@@ -1,12 +1,14 @@
 import * as THREE from 'three';
-import { ColliderBox, HidingLocker, VaultWall } from '../types';
+import { ColliderBox, HidingBed, HidingLocker, VaultWall } from '../types';
 import { buildArenaGeometry } from './arena';
+import { buildHidingBed } from './bedMesh';
 import { buildHidingLocker } from './lockerMesh';
 
 export interface BuiltScene {
   colliders: ColliderBox[];
   vaultWalls: VaultWall[];
   lockers: HidingLocker[];
+  beds: HidingBed[];
   dispose: () => void;
 }
 
@@ -19,6 +21,7 @@ export function buildMovementTestScene(
   const colliders: ColliderBox[] = [];
   const vaultWalls: VaultWall[] = [];
   const lockers: HidingLocker[] = [];
+  const beds: HidingBed[] = [];
 
   const track = <T extends { dispose: () => void }>(res: T): T => {
     disposables.push(res);
@@ -43,10 +46,21 @@ export function buildMovementTestScene(
     rotY: 0,
   });
 
+  buildHidingBed({
+    scene,
+    track,
+    colliders,
+    beds,
+    cx: 3.4,
+    cz: 2.3,
+    rotY: 0,
+  });
+
   return {
     colliders,
     vaultWalls,
     lockers,
+    beds,
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

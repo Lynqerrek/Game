@@ -73,6 +73,20 @@ export function buildHidingLocker({
     return box;
   };
 
+  const attachStaticMesh = (
+    parent: THREE.Object3D,
+    geom: THREE.BufferGeometry,
+    mat: THREE.Material,
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    parent.add(mesh);
+    return mesh;
+  };
+
   const makeBoxPart = (
     lx: number,
     ly: number,
@@ -93,13 +107,7 @@ export function buildHidingLocker({
   ): THREE.Mesh => {
     const merged = track(mergeGeometries(parts, false));
     for (let i = 0; i < parts.length; i++) parts[i].dispose();
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    parent.add(mesh);
-    return mesh;
+    return attachStaticMesh(parent, merged, mat);
   };
 
   const wallCenterY = floorT + innerH * 0.5;
@@ -153,13 +161,9 @@ export function buildHidingLocker({
     matDoor,
   );
 
-  const doorHandle = new THREE.Mesh(track(new THREE.BoxGeometry(0.035, 0.16, 0.04)), matHandle);
-  doorHandle.position.set(innerW - 0.10, 1.04, doorT * 0.5 + 0.02);
-  doorHandle.castShadow = true;
-  doorHandle.receiveShadow = true;
-  doorHandle.matrixAutoUpdate = false;
-  doorHandle.updateMatrix();
-  doorPivot.add(doorHandle);
+  const handleGeom = track(new THREE.BoxGeometry(0.035, 0.16, 0.04));
+  handleGeom.translate(innerW - 0.10, 1.04, doorT * 0.5 + 0.02);
+  const doorHandle = attachStaticMesh(doorPivot, handleGeom, matHandle);
 
   const doorCollider = pushLocalCollider(
     0,

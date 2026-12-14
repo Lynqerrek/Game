@@ -58,6 +58,7 @@ export function createWorldEngine(
     built.colliders,
     built.vaultWalls,
     built.lockers,
+    built.beds,
   );
 
   if (!isSoftwareGl) {
@@ -81,14 +82,17 @@ export function createWorldEngine(
   let lastTime = performance.now();
   let frameId = 0;
   let disposed = false;
-  let prevLocked = false;
-  let prevCrouched = false;
-  let prevBlocked = false;
-  let prevCanVault = false;
-  let prevVaulting = false;
-  let prevCanHide = false;
-  let prevHiding = false;
-  let prevLockerAnim = false;
+  const prevState: ControllerState = {
+    isCrouched: false,
+    isCrouchBlocked: false,
+    isPointerLocked: false,
+    canVault: false,
+    isVaulting: false,
+    canHide: false,
+    isHiding: false,
+    isLockerAnimating: false,
+    isBedAnimating: false,
+  };
 
   const tick = () => {
     if (disposed) return;
@@ -97,29 +101,23 @@ export function createWorldEngine(
     lastTime = now;
 
     const state = controller.update(dt);
-    if (!isSoftwareGl && (state.isLockerAnimating || prevLockerAnim)) {
+    if (!isSoftwareGl && (state.isLockerAnimating || prevState.isLockerAnimating)) {
       renderer.shadowMap.needsUpdate = true;
     }
     renderer.render(scene, camera);
 
     if (
-      state.isPointerLocked !== prevLocked ||
-      state.isCrouched !== prevCrouched ||
-      state.isCrouchBlocked !== prevBlocked ||
-      state.canVault !== prevCanVault ||
-      state.isVaulting !== prevVaulting ||
-      state.canHide !== prevCanHide ||
-      state.isHiding !== prevHiding ||
-      state.isLockerAnimating !== prevLockerAnim
+      state.isPointerLocked !== prevState.isPointerLocked ||
+      state.isCrouched !== prevState.isCrouched ||
+      state.isCrouchBlocked !== prevState.isCrouchBlocked ||
+      state.canVault !== prevState.canVault ||
+      state.isVaulting !== prevState.isVaulting ||
+      state.canHide !== prevState.canHide ||
+      state.isHiding !== prevState.isHiding ||
+      state.isLockerAnimating !== prevState.isLockerAnimating ||
+      state.isBedAnimating !== prevState.isBedAnimating
     ) {
-      prevLocked = state.isPointerLocked;
-      prevCrouched = state.isCrouched;
-      prevBlocked = state.isCrouchBlocked;
-      prevCanVault = state.canVault;
-      prevVaulting = state.isVaulting;
-      prevCanHide = state.canHide;
-      prevHiding = state.isHiding;
-      prevLockerAnim = state.isLockerAnimating;
+      Object.assign(prevState, state);
       onStateChange({ ...state });
     }
 

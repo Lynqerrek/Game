@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ColliderBox, ControllerState, HidingLocker, VaultWall } from '../types';
+import { ColliderBox, ControllerState, HidingBed, HidingLocker, VaultWall } from '../types';
+import { BedHandler } from './bed';
 import {
   checkOverheadBlocked,
   collectNearbyColliders,
@@ -10,10 +11,50 @@ import {
 import { CONTROLLER_CONSTANTS } from './constants';
 import { ControllerInputHandler } from './input';
 import { LockerHandler } from './locker';
-import { moveTowards } from './math';
+import {
+  applyCameraFov,
+  moveTowards,
+  syncCameraPose,
+} from './math';
 import { createInitialMotionState, PlayerMotionState } from './state';
 import { StunHandler } from './stun';
 import { VaultHandler } from './vault';
+
+function steerHorizontal(
+  s: PlayerMotionState,
+  wishVx: number,
+  wishVz: number,
+  maxDelta: number,
+): void {
+  const dvX = wishVx - s.velX;
+  const dvZ = wishVz - s.velZ;
+  const dvLen = Math.hypot(dvX, dvZ);
+  if (dvLen <= maxDelta || dvLen < 1e-6) {
+    s.velX = wishVx;
+    s.velZ = wishVz;
+  } else {
+    s.velX += (dvX / dvLen) * maxDelta;
+    s.velZ += (dvZ / dvLen) * maxDelta;
+  }
+}
+
+function applyLandingImpact(
+  s: PlayerMotionState,
+  velY: number,
+  withRecovery: boolean,
+): void {
+  s.landingDipTarget = Math.max(-0.125, velY * 0.013 * s.fallVarScale);
+  s.landingPitchTarget = Math.max(-0.068, velY * 0.0065 * s.fallVarScale);
+  s.landingRollTarget = s.fallRollBias * Math.min(0.014, -velY * 0.0014);
+  if (!withRecovery) return;
+  const impactNorm = Math.min(1, Math.max(0, (-velY - 2.0) / 10.0));
+  if (impactNorm > 0.12) {
+    const dampMul = 1 - 0.45 * impactNorm;
+    s.velX *= dampMul;
+    s.velZ *= dampMul;
+    s.landingRecoveryTimer = 0.15 * impactNorm;
+  }
+}
 
 export class IceScreamController {
   public static readonly FOV = CONTROLLER_CONSTANTS.FOV;
@@ -24,6 +65,7 @@ export class IceScreamController {
   private readonly nearbyColliders: ColliderBox[] = [];
   private readonly vaultWalls: VaultWall[];
   private readonly lockers: HidingLocker[];
+  private readonly beds: HidingBed[];
   private readonly raycaster = new THREE.Raycaster();
 
   private readonly state: PlayerMotionState = createInitialMotionState();
@@ -36,10 +78,12 @@ export class IceScreamController {
     canHide: false,
     isHiding: false,
     isLockerAnimating: false,
+    isBedAnimating: false,
   };
   private readonly vault = new VaultHandler();
   private readonly stun = new StunHandler();
   private readonly locker = new LockerHandler();
+  private readonly bed = new BedHandler();
   private readonly input: ControllerInputHandler;
 
   constructor(
@@ -48,45 +92,78 @@ export class IceScreamController {
     colliders: ColliderBox[],
     vaultWalls: VaultWall[],
     lockers: HidingLocker[],
+    beds: HidingBed[],
   ) {
     this.camera = camera;
     this.colliders = colliders;
     this.vaultWalls = vaultWalls;
     this.lockers = lockers;
+    this.beds = beds;
 
     this.camera.fov = CONTROLLER_CONSTANTS.FOV;
     this.camera.rotation.order = 'YXZ';
     this.camera.updateProjectionMatrix();
 
+    const canActFree = () =>
+      !this.vault.isVaulting &&
+      !this.stun.isStunned &&
+      !this.isLockerAnimating() &&
+      !this.bed.isAnimating();
+
     this.input = new ControllerInputHandler(domElement, {
       canToggleCrouch: () =>
         !this.vault.isVaulting &&
         !this.stun.isStunned &&
+        this.bed.phase === 'none' &&
         (this.locker.phase === 'none' || this.locker.phase === 'hidden'),
       onToggleCrouch: () => {
         this.state.wantCrouch = !this.state.wantCrouch;
       },
-      canInteract: () =>
-        !this.vault.isVaulting &&
-        !this.stun.isStunned &&
-        this.locker.phase !== 'entering' &&
-        this.locker.phase !== 'exiting',
+      canInteract: canActFree,
       onInteract: () => {
         if (this.locker.phase === 'hidden') {
           this.locker.tryExit(this.state);
-        } else if (!this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls)) {
-          this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers);
+        } else if (this.bed.phase === 'hidden') {
+          this.bed.tryExit(this.state);
+        } else if (
+          !this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls) &&
+          !this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers)
+        ) {
+          this.bed.tryEnter(this.camera, this.raycaster, this.state, this.beds);
         }
       },
-      canLook: () =>
-        !this.vault.isVaulting &&
-        !this.stun.isStunned &&
-        this.locker.phase !== 'entering' &&
-        this.locker.phase !== 'exiting',
+      canLook: canActFree,
       onLookDelta: (dx, dy) => this.applyLookDelta(dx, dy),
     });
 
     this.syncCamera();
+  }
+
+  private isLockerAnimating(): boolean {
+    return this.locker.phase === 'entering' || this.locker.phase === 'exiting';
+  }
+
+  private setPublicState(
+    isCrouched: boolean,
+    isCrouchBlocked: boolean,
+    canVault: boolean,
+    isVaulting: boolean,
+    canHide: boolean,
+    isHiding: boolean,
+    isLockerAnimating: boolean,
+    isBedAnimating = false,
+  ): ControllerState {
+    const ps = this.publicState;
+    ps.isCrouched = isCrouched;
+    ps.isCrouchBlocked = isCrouchBlocked;
+    ps.isPointerLocked = this.input.isPointerLocked;
+    ps.canVault = canVault;
+    ps.isVaulting = isVaulting;
+    ps.canHide = canHide;
+    ps.isHiding = isHiding;
+    ps.isLockerAnimating = isLockerAnimating;
+    ps.isBedAnimating = isBedAnimating;
+    return ps;
   }
 
   public requestPointerLock(): void {
@@ -102,54 +179,48 @@ export class IceScreamController {
       this.locker.applyHiddenLookDelta(dx, dy, this.state);
       return;
     }
-
-    this.state.yaw -= dx * CONTROLLER_CONSTANTS.MOUSE_SENS;
-    this.state.pitch = THREE.MathUtils.clamp(
-      this.state.pitch - dy * CONTROLLER_CONSTANTS.MOUSE_SENS,
+    if (this.bed.phase === 'hidden' && this.bed.activeBed) {
+      this.bed.applyHiddenLookDelta(dx, dy, this.state);
+      return;
+    }
+    const s = this.state;
+    s.yaw -= dx * CONTROLLER_CONSTANTS.MOUSE_SENS;
+    s.pitch = THREE.MathUtils.clamp(
+      s.pitch - dy * CONTROLLER_CONSTANTS.MOUSE_SENS,
       -CONTROLLER_CONSTANTS.MAX_PITCH,
       CONTROLLER_CONSTANTS.MAX_PITCH,
     );
-    this.state.turnRollTarget = THREE.MathUtils.clamp(
-      this.state.turnRollTarget - dx * 0.00022,
-      -0.026,
-      0.026,
-    );
+    s.turnRollTarget = THREE.MathUtils.clamp(s.turnRollTarget - dx * 0.00022, -0.026, 0.026);
   }
 
   private syncCamera(): void {
-    if (this.locker.phase === 'entering' || this.locker.phase === 'exiting') {
+    if (this.isLockerAnimating()) {
       this.locker.syncAnimatingCamera(this.camera, this.state);
       return;
     }
-
+    if (this.bed.isAnimating()) {
+      this.bed.syncAnimatingCamera(this.camera, this.state);
+      return;
+    }
     if (this.vault.isVaulting) {
       this.vault.syncCamera(this.camera, this.state);
       return;
     }
-
     if (this.stun.isStunned) {
       this.stun.syncCamera(this.camera, this.state);
       return;
     }
-
     const s = this.state;
     const rightX = Math.cos(s.yaw);
     const rightZ = -Math.sin(s.yaw);
-    this.camera.position.set(
+    syncCameraPose(
+      this.camera,
       s.posX + rightX * s.bobOffsetX,
       s.feetY + s.currentEyeHeight + s.stepSmoothOffset + s.bobOffset + s.landingDip,
       s.posZ + rightZ * s.bobOffsetX,
-    );
-    const finalPitch = THREE.MathUtils.clamp(
       s.pitch + s.bobPitch + s.landingPitch + s.airPitch,
-      -CONTROLLER_CONSTANTS.MAX_PITCH,
-      CONTROLLER_CONSTANTS.MAX_PITCH,
-    );
-    this.camera.rotation.set(
-      finalPitch,
       s.yaw,
       s.bobRoll + s.landingRoll + s.strafeRoll + s.turnRoll,
-      'YXZ',
     );
   }
 
@@ -157,70 +228,55 @@ export class IceScreamController {
     const dt = Math.min(rawDelta, 0.05);
     const s = this.state;
 
-    if (this.locker.phase === 'entering' || this.locker.phase === 'exiting') {
-      if (this.locker.phase === 'entering') {
-        this.locker.updateEnter(dt, this.camera, s);
-      } else {
-        this.locker.updateExit(dt, this.camera, s);
-      }
+    if (this.isLockerAnimating()) {
+      const entering = this.locker.phase === 'entering';
+      if (entering) this.locker.updateEnter(dt, this.camera, s);
+      else this.locker.updateExit(dt, this.camera, s);
       this.syncCamera();
-      const ps = this.publicState;
-      ps.isCrouched = false;
-      ps.isCrouchBlocked = false;
-      ps.isPointerLocked = this.input.isPointerLocked;
-      ps.canVault = false;
-      ps.isVaulting = false;
-      ps.canHide = false;
-      ps.isHiding = this.locker.phase === 'entering';
-      ps.isLockerAnimating = this.locker.phase === 'entering' || this.locker.phase === 'exiting';
-      return ps;
+      return this.setPublicState(false, false, false, false, false, entering, true);
     }
 
     if (this.locker.phase === 'hidden') {
       this.locker.updateHidden(dt, this.camera, s);
       this.syncCamera();
-      const ps = this.publicState;
-      ps.isCrouched = s.wantCrouch;
-      ps.isCrouchBlocked = false;
-      ps.isPointerLocked = this.input.isPointerLocked;
-      ps.canVault = false;
-      ps.isVaulting = false;
-      ps.canHide = false;
-      ps.isHiding = true;
-      ps.isLockerAnimating = false;
-      return ps;
+      return this.setPublicState(s.wantCrouch, false, false, false, false, true, false);
+    }
+
+    if (this.bed.isAnimating()) {
+      const entering = this.bed.phase === 'entering';
+      if (entering) this.bed.updateEnter(dt, this.camera, s);
+      else this.bed.updateExit(dt, this.camera, s);
+      this.syncCamera();
+      return this.setPublicState(true, false, false, false, false, entering, false, true);
+    }
+
+    if (this.bed.phase === 'hidden') {
+      this.bed.updateHidden(dt, this.camera, s);
+      this.syncCamera();
+      return this.setPublicState(true, false, false, false, false, true, false, false);
     }
 
     if (this.vault.isVaulting) {
       this.vault.update(dt, this.camera, s);
       this.syncCamera();
-      const ps = this.publicState;
-      ps.isCrouched = false;
-      ps.isCrouchBlocked = false;
-      ps.isPointerLocked = this.input.isPointerLocked;
-      ps.canVault = false;
-      ps.isVaulting = true;
-      ps.canHide = false;
-      ps.isHiding = false;
-      ps.isLockerAnimating = false;
-      return ps;
+      return this.setPublicState(false, false, false, true, false, false, false);
     }
 
     if (this.stun.isStunned) {
       this.stun.update(dt, this.camera, s);
       this.syncCamera();
-      const ps = this.publicState;
-      ps.isCrouched = s.wantCrouch || s.isCrouchBlocked;
-      ps.isCrouchBlocked = s.isCrouchBlocked;
-      ps.isPointerLocked = this.input.isPointerLocked;
-      ps.canVault = false;
-      ps.isVaulting = false;
-      ps.canHide = false;
-      ps.isHiding = false;
-      ps.isLockerAnimating = false;
-      return ps;
+      return this.setPublicState(
+        s.wantCrouch || s.isCrouchBlocked,
+        s.isCrouchBlocked,
+        false,
+        false,
+        false,
+        false,
+        false,
+      );
     }
 
+    const d15 = 1 - Math.exp(-15 * dt);
     const d16 = 1 - Math.exp(-16 * dt);
     const d18 = 1 - Math.exp(-18 * dt);
     const d24 = 1 - Math.exp(-24 * dt);
@@ -279,8 +335,7 @@ export class IceScreamController {
     const baseMaxSpeed = effectiveCrouch
       ? CONTROLLER_CONSTANTS.CROUCH_SPEED
       : CONTROLLER_CONSTANTS.WALK_SPEED;
-    const recoveryPenalty = 1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15);
-    const maxSpeed = baseMaxSpeed * recoveryPenalty;
+    const maxSpeed = baseMaxSpeed * (1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15));
 
     const forwardX = -Math.sin(s.yaw);
     const forwardZ = -Math.cos(s.yaw);
@@ -290,42 +345,18 @@ export class IceScreamController {
     const wishVx = (forwardX * inZ + rightX * inX) * maxSpeed;
     const wishVz = (forwardZ * inZ + rightZ * inX) * maxSpeed;
 
-    if (s.isGrounded) {
-      if (len > 0) {
-        const dvX = wishVx - s.velX;
-        const dvZ = wishVz - s.velZ;
-        const dvLen = Math.hypot(dvX, dvZ);
-        const maxDelta = CONTROLLER_CONSTANTS.ACCEL_RATE * dt;
-
-        if (dvLen <= maxDelta || dvLen < 1e-6) {
-          s.velX = wishVx;
-          s.velZ = wishVz;
-        } else {
-          s.velX += (dvX / dvLen) * maxDelta;
-          s.velZ += (dvZ / dvLen) * maxDelta;
-        }
-      } else {
-        s.velX = 0;
-        s.velZ = 0;
-      }
+    if (len > 0) {
+      const rate = s.isGrounded
+        ? CONTROLLER_CONSTANTS.ACCEL_RATE
+        : CONTROLLER_CONSTANTS.AIR_ACCEL_RATE;
+      steerHorizontal(s, wishVx, wishVz, rate * dt);
+    } else if (s.isGrounded) {
+      s.velX = 0;
+      s.velZ = 0;
     } else {
-      if (len > 0) {
-        const dvX = wishVx - s.velX;
-        const dvZ = wishVz - s.velZ;
-        const dvLen = Math.hypot(dvX, dvZ);
-        const airDelta = CONTROLLER_CONSTANTS.AIR_ACCEL_RATE * dt;
-        if (dvLen <= airDelta || dvLen < 1e-6) {
-          s.velX = wishVx;
-          s.velZ = wishVz;
-        } else {
-          s.velX += (dvX / dvLen) * airDelta;
-          s.velZ += (dvZ / dvLen) * airDelta;
-        }
-      } else {
-        const drag = Math.exp(-CONTROLLER_CONSTANTS.AIR_DRAG * dt);
-        s.velX *= drag;
-        s.velZ *= drag;
-      }
+      const drag = Math.exp(-CONTROLLER_CONSTANTS.AIR_DRAG * dt);
+      s.velX *= drag;
+      s.velZ *= drag;
     }
 
     // 3. Substepped movement + step-up + smooth wall slide
@@ -388,17 +419,7 @@ export class IceScreamController {
         if (!wasGrounded && fallHeight >= CONTROLLER_CONSTANTS.STUN_MIN_HEIGHT) {
           this.stun.start(fallHeight, s);
         } else if (!wasGrounded && impactVelY < -1.8) {
-          const impactNorm = Math.min(1, Math.max(0, (-impactVelY - 2.0) / 10.0));
-          s.landingDipTarget = Math.max(-0.125, impactVelY * 0.013 * s.fallVarScale);
-          s.landingPitchTarget = Math.max(-0.068, impactVelY * 0.0065 * s.fallVarScale);
-          s.landingRollTarget =
-            s.fallRollBias * Math.min(0.014, -impactVelY * 0.0014);
-          if (impactNorm > 0.12) {
-            const dampMul = 1 - 0.45 * impactNorm;
-            s.velX *= dampMul;
-            s.velZ *= dampMul;
-            s.landingRecoveryTimer = 0.15 * impactNorm;
-          }
+          applyLandingImpact(s, impactVelY, true);
         }
       } else {
         s.isGrounded = false;
@@ -412,14 +433,10 @@ export class IceScreamController {
       if (!wasGrounded && fallHeight >= CONTROLLER_CONSTANTS.STUN_MIN_HEIGHT) {
         this.stun.start(fallHeight, s);
       } else if (!wasGrounded && preLandVelY < -1.8) {
-        s.landingDipTarget = Math.max(-0.125, preLandVelY * 0.013 * s.fallVarScale);
-        s.landingPitchTarget = Math.max(-0.068, preLandVelY * 0.0065 * s.fallVarScale);
-        s.landingRollTarget =
-          s.fallRollBias * Math.min(0.014, -preLandVelY * 0.0014);
+        applyLandingImpact(s, preLandVelY, false);
       }
     }
 
-    const d15 = 1 - Math.exp(-15 * dt);
     s.landingDip += (s.landingDipTarget - s.landingDip) * d36;
     s.landingDipTarget += -s.landingDipTarget * d15;
     s.landingPitch += (s.landingPitchTarget - s.landingPitch) * d36;
@@ -443,11 +460,9 @@ export class IceScreamController {
     s.turnRollTarget += -s.turnRollTarget * d16;
 
     // 5. Multi-axis figure-8 headbobbing & idle breathing (driven by actual post-collision speed)
-    const isMoving = horizSpeed > 0.12 && s.isGrounded;
-
     s.idleBreathPhase += dt * 1.65;
 
-    if (isMoving) {
+    if (horizSpeed > 0.12 && s.isGrounded) {
       const strideFreq = effectiveCrouch ? 3.7 : 5.3;
       s.bobPhase += dt * strideFreq * (0.35 + 0.65 * speedRatio);
 
@@ -464,12 +479,13 @@ export class IceScreamController {
       s.bobPitch += (pitchTarget - s.bobPitch) * d24;
     } else {
       s.bobPhase = 0;
+      const d20 = 1 - Math.exp(-20 * dt);
       const breathAmp = s.isGrounded ? (effectiveCrouch ? 0.0018 : 0.003) : 0;
       const idleVert = Math.sin(s.idleBreathPhase) * breathAmp;
       const idlePitch = Math.cos(s.idleBreathPhase - 0.4) * (breathAmp * 0.42);
       s.bobOffset += (idleVert - s.bobOffset) * d18;
-      s.bobOffsetX += -s.bobOffsetX * (1 - Math.exp(-20 * dt));
-      s.bobRoll += -s.bobRoll * (1 - Math.exp(-20 * dt));
+      s.bobOffsetX += -s.bobOffsetX * d20;
+      s.bobRoll += -s.bobRoll * d20;
       s.bobPitch += (idlePitch - s.bobPitch) * d18;
     }
 
@@ -482,11 +498,7 @@ export class IceScreamController {
       speedNorm * CONTROLLER_CONSTANTS.FOV_WALK_BOOST +
       (effectiveCrouch ? CONTROLLER_CONSTANTS.FOV_CROUCH_SHIFT : 0) +
       fallFovShift;
-    s.currentFov += (targetFov - s.currentFov) * d18;
-    if (Math.abs(this.camera.fov - s.currentFov) > 0.005) {
-      this.camera.fov = s.currentFov;
-      this.camera.updateProjectionMatrix();
-    }
+    applyCameraFov(this.camera, s, s.currentFov + (targetFov - s.currentFov) * d18);
 
     this.syncCamera();
     this.vault.activeCandidate = this.vault.findCandidate(
@@ -498,16 +510,19 @@ export class IceScreamController {
     this.locker.activeCandidate = this.vault.activeCandidate
       ? null
       : this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers);
+    this.bed.activeCandidate =
+      this.vault.activeCandidate || this.locker.activeCandidate
+        ? null
+        : this.bed.findCandidate(this.camera, this.raycaster, s, this.beds);
 
-    const ps = this.publicState;
-    ps.isCrouched = effectiveCrouch;
-    ps.isCrouchBlocked = s.isCrouchBlocked;
-    ps.isPointerLocked = this.input.isPointerLocked;
-    ps.canVault = this.vault.activeCandidate !== null;
-    ps.isVaulting = false;
-    ps.canHide = this.locker.activeCandidate !== null;
-    ps.isHiding = false;
-    ps.isLockerAnimating = false;
-    return ps;
+    return this.setPublicState(
+      effectiveCrouch,
+      s.isCrouchBlocked,
+      this.vault.activeCandidate !== null,
+      false,
+      this.locker.activeCandidate !== null || this.bed.activeCandidate !== null,
+      false,
+      false,
+    );
   }
 }

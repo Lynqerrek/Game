@@ -106,9 +106,7 @@ export function PostureHud({ isCrouched }: PostureHudProps) {
           style={{
             transformOrigin: `${align.standOriginX}% ${align.standOriginY}%`,
             opacity: isCrouched ? 0 : 0.95,
-            transform: isCrouched
-              ? 'translate3d(0, 6%, 0) scale(0.94)'
-              : 'translate3d(0, 0, 0) scale(1)',
+            transform: isCrouched ? 'translate3d(0, 2.5%, 0)' : 'translate3d(0, 0, 0)',
           }}
         />
         <img
@@ -121,7 +119,7 @@ export function PostureHud({ isCrouched }: PostureHudProps) {
             opacity: isCrouched ? 0.95 : 0,
             transform: isCrouched
               ? `translate3d(${align.crouchOffsetX}%, ${align.crouchOffsetY}%, 0) scale(${crouchScale})`
-              : `translate3d(${align.crouchOffsetX}%, ${align.crouchOffsetY - 6}%, 0) scale(${crouchScale * 1.04})`,
+              : `translate3d(${align.crouchOffsetX}%, ${align.crouchOffsetY - 2.5}%, 0) scale(${crouchScale})`,
           }}
         />
       </div>

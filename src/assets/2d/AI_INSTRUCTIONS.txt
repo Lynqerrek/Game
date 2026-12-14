@@ -1,0 +1,7 @@
+2D ASSETS GUIDELINES (READ BEFORE EDITING):
+
+1. ALWAYS prefer and use the `.svg` version of an asset in the UI/game whenever an `.svg` file exists in this folder (e.g. `standing.svg`, `crouching.svg`).
+2. DO NOT replace `.svg` imports or references with `.png` files (`standing.png`, `crouching.png`, etc.).
+   - The `.png` files in this folder are kept strictly as unused reference/backup assets.
+   - Switching from `.svg` to `.png` degrades resolution-independent HUD scaling and hurts asset size/rendering performance.
+3. Keep both the `.svg` and `.png` files in `src/assets/2d/`, and never alter or remove movement/controller code when updating 2D UI assets.

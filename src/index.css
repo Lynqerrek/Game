@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "IM Fell English SC";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/im-fell-english-sc-latin-400.woff2") format("woff2");
+}
+
 @layer base {
   html,
   body,
@@ -10,12 +18,8 @@
     padding: 0;
     overflow: hidden;
     background-color: #0d1017;
-    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
-}
-
-.font-display {
-  font-family: "Outfit", system-ui, sans-serif;
 }
 
 .font-fell-sc {
@@ -30,11 +34,6 @@
     -1.5px 1.5px 0 rgba(0, 0, 0, 0.95),
     1.5px 1.5px 0 rgba(0, 0, 0, 0.95),
     0 3px 10px rgba(0, 0, 0, 0.9);
-}
-
-.font-mono-num {
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Custom crisp range slider for bottom dock */

@@ -93,11 +93,11 @@ export function buildMovementTestScene(
   floor.receiveShadow = true;
   scene.add(floor);
 
-  // Perimeter walls (30m x 30m arena)
-  addBlock(0, 1.8, -15, 30, 3.6, 0.5, matWall);
-  addBlock(0, 1.8, 15, 30, 3.6, 0.5, matWall);
-  addBlock(-15, 1.8, 0, 0.5, 3.6, 30, matWall);
-  addBlock(15, 1.8, 0, 0.5, 3.6, 30, matWall);
+  // Perimeter walls (30m x 30m arena, 5.4m tall for upper staircase balcony)
+  addBlock(0, 2.7, -15, 30, 5.4, 0.5, matWall);
+  addBlock(0, 2.7, 15, 30, 5.4, 0.5, matWall);
+  addBlock(-15, 2.7, 0, 0.5, 5.4, 30, matWall);
+  addBlock(15, 2.7, 0, 0.5, 5.4, 30, matWall);
 
   // Narrow Granny-style vault wall directly ahead of spawn (1.55m wide, 1.12m tall)
   const vaultBody = new THREE.Mesh(track(new THREE.BoxGeometry(1.55, 1.04, 0.42)), matVaultWall);
@@ -142,10 +142,27 @@ export function buildMovementTestScene(
   addBlock(-5, 1.4, -2.5, 2.2, 2.8, 2.2, matWall);
   addBlock(5.5, 1.4, -4, 3.0, 2.8, 1.0, matWall);
 
-  // Step-up stairs & platform
+  // Small step-up stairs & low platform (0.72m)
   addBlock(7.5, 0.12, 3.0, 3.0, 0.24, 1.2, matStep);
   addBlock(7.5, 0.24, 1.8, 3.0, 0.48, 1.2, matStep);
   addBlock(7.5, 0.36, 0.2, 3.0, 0.72, 2.0, matStep);
+
+  // Big staircase (14 steps x 0.24m rise = 3.36m high) & open upper balcony for big drops
+  const stairSteps = 14;
+  const stepRise = 0.24;
+  const stepRun = 0.66;
+  const stairStartZ = 11.4;
+  for (let i = 0; i < stairSteps; i++) {
+    const topY = (i + 1) * stepRise;
+    const cz = stairStartZ - i * stepRun;
+    addBlock(12.4, topY * 0.5, cz, 2.6, topY, stepRun, matStep);
+  }
+  // High upper balcony deck (y: 3.00..3.36, open edges for dropping to ground)
+  addBlock(12.0, 3.18, -1.6, 3.4, 0.36, 8.2, matVaultLedge);
+  // Support pillars underneath balcony (walkable underneath)
+  addBlock(10.55, 1.5, -5.4, 0.45, 3.0, 0.45, matWall);
+  addBlock(10.55, 1.5, 2.1, 0.45, 3.0, 0.45, matWall);
+  addBlock(13.45, 1.5, -5.4, 0.45, 3.0, 0.45, matWall);
 
   // Crouch-under arch (1.08m clearance -> must crouch to pass, blocks standing up underneath)
   addBlock(-5.5, 1.38, -7.5, 3.4, 0.6, 2.2, matCrouch);

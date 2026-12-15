@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { HidingBed } from '../types';
+import { ColliderBox, HidingBed } from '../types';
+import { canFitAtHeight } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
   createAnimVariation,
@@ -7,6 +8,7 @@ import {
   DEG2RAD,
   evalTimeHermite,
   findFrameIndex,
+  moveTowards,
   randomizeAnimVariation,
   setCameraRay,
   syncCameraPose,
@@ -70,6 +72,9 @@ export class BedHandler {
   private frontZ = 0;
   private insideX = 0;
   private insideZ = 0;
+  private sideSign = 1;
+  private localZ = 0;
+  private slideVel = 0;
   private intoYaw = 0;
   private outYaw = 0;
   private camX = 0;
@@ -138,7 +143,8 @@ export class BedHandler {
     const dx = state.posX - b.centerX;
     const dz = state.posZ - b.centerZ;
     const localX = dx * b.sideX + dz * b.sideZ;
-    const localZ = THREE.MathUtils.clamp(dx * b.fwdX + dz * b.fwdZ, -(b.halfL - 0.44), b.halfL - 0.44);
+    const maxSlide = Math.max(0, b.halfL - CONTROLLER_CONSTANTS.BED_SLIDE_EDGE_MARGIN);
+    const localZ = THREE.MathUtils.clamp(dx * b.fwdX + dz * b.fwdZ, -maxSlide, maxSlide);
     const sideSign = localX >= 0 ? 1 : -1;
 
     this.originX = state.posX + Math.cos(state.yaw) * state.bobOffsetX;
@@ -171,6 +177,9 @@ export class BedHandler {
     resetMotionCameraOffsets(state);
     state.stepSmoothOffset = 0;
 
+    this.sideSign = sideSign;
+    this.localZ = localZ;
+    this.slideVel = 0;
     this.frontX = b.centerX + b.sideX * (sideSign * b.frontOffset) + b.fwdX * localZ;
     this.frontZ = b.centerZ + b.sideZ * (sideSign * b.frontOffset) + b.fwdZ * localZ;
     this.insideX = b.centerX + b.fwdX * localZ;
@@ -207,6 +216,7 @@ export class BedHandler {
     this.originY = b.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT + state.bobOffset;
     this.exitFrames[0][3] = this.originY;
 
+    this.slideVel = 0;
     this.camX = this.insideX;
     this.camY = this.originY;
     this.camZ = this.insideZ;
@@ -281,6 +291,7 @@ export class BedHandler {
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
+      this.slideVel = 0;
       state.posX = this.insideX;
       state.posZ = this.insideZ;
       state.feetY = b.floorY;
@@ -334,10 +345,11 @@ export class BedHandler {
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'none';
       this.activeBed = null;
+      this.slideVel = 0;
       state.posX = this.frontX;
       state.posZ = this.frontZ;
-      state.feetY = 0;
-      state.fallPeakY = 0;
+      state.feetY = b.floorY;
+      state.fallPeakY = b.floorY;
       state.velX = 0;
       state.velY = 0;
       state.velZ = 0;
@@ -350,17 +362,76 @@ export class BedHandler {
     }
   }
 
-  public updateHidden(dt: number, camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
+  public updateHidden(
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    state: PlayerMotionState,
+    inX: number,
+    colliders: ColliderBox[],
+  ): void {
+    const b = this.activeBed;
+    let actualSpeed = 0;
+
+    if (b) {
+      const rightDotFwd = Math.cos(this.outYaw) * b.fwdX - Math.sin(this.outYaw) * b.fwdZ;
+      const slideAxisSign = rightDotFwd >= 0 ? 1 : -1;
+      const wishVel = inX * slideAxisSign * CONTROLLER_CONSTANTS.BED_SLIDE_SPEED;
+
+      if (inX !== 0) {
+        this.slideVel = moveTowards(this.slideVel, wishVel, CONTROLLER_CONSTANTS.BED_SLIDE_ACCEL * dt);
+      } else {
+        this.slideVel = 0;
+      }
+
+      const maxSlide = Math.max(0, b.halfL - CONTROLLER_CONSTANTS.BED_SLIDE_EDGE_MARGIN);
+      const prevLocalZ = this.localZ;
+      const nextLocalZ = THREE.MathUtils.clamp(prevLocalZ + this.slideVel * dt, -maxSlide, maxSlide);
+      if (Math.abs(nextLocalZ - prevLocalZ) > 1e-5) {
+        const nextX = b.centerX + b.fwdX * nextLocalZ;
+        const nextZ = b.centerZ + b.fwdZ * nextLocalZ;
+        if (canFitAtHeight(nextX, b.floorY, nextZ, 0.40, colliders)) {
+          this.localZ = nextLocalZ;
+          this.insideX = nextX;
+          this.insideZ = nextZ;
+          this.frontX = b.centerX + b.sideX * (this.sideSign * b.frontOffset) + b.fwdX * nextLocalZ;
+          this.frontZ = b.centerZ + b.sideZ * (this.sideSign * b.frontOffset) + b.fwdZ * nextLocalZ;
+          state.posX = nextX;
+          state.posZ = nextZ;
+          actualSpeed = dt > 1e-4 ? Math.abs(nextLocalZ - prevLocalZ) / dt : 0;
+        } else {
+          this.slideVel = 0;
+        }
+      }
+    }
+
     state.idleBreathPhase += dt * 1.35;
-    state.bobOffset = THREE.MathUtils.damp(state.bobOffset, Math.sin(state.idleBreathPhase) * 0.0022, 14, dt);
-    state.bobOffsetX = THREE.MathUtils.damp(state.bobOffsetX, 0, 18, dt);
-    state.bobRoll = THREE.MathUtils.damp(state.bobRoll, 0, 18, dt);
-    state.bobPitch = THREE.MathUtils.damp(
-      state.bobPitch,
-      Math.cos(state.idleBreathPhase - 0.35) * 0.0014,
-      14,
-      dt,
-    );
+    if (actualSpeed > 0.05) {
+      const speedRatio = Math.min(1, actualSpeed / CONTROLLER_CONSTANTS.BED_SLIDE_SPEED);
+      state.bobPhase += dt * 4.2 * (0.4 + 0.6 * speedRatio);
+      const vertTarget =
+        (Math.sin(state.bobPhase * 2) - 0.15 * Math.sin(state.bobPhase * 4)) * 0.0085 * speedRatio;
+      const horizTarget = Math.sin(state.bobPhase) * 0.009 * speedRatio;
+      const rollTarget = Math.sin(state.bobPhase - 0.3) * 0.009 * speedRatio;
+      const pitchTarget = Math.cos(state.bobPhase * 2 + 0.2) * 0.0045 * speedRatio;
+
+      state.bobOffset = THREE.MathUtils.damp(state.bobOffset, vertTarget, 22, dt);
+      state.bobOffsetX = THREE.MathUtils.damp(state.bobOffsetX, horizTarget, 22, dt);
+      state.bobRoll = THREE.MathUtils.damp(state.bobRoll, rollTarget, 20, dt);
+      state.bobPitch = THREE.MathUtils.damp(state.bobPitch, pitchTarget, 20, dt);
+      state.strafeRoll = THREE.MathUtils.damp(state.strafeRoll, -inX * 0.016 * speedRatio, 16, dt);
+    } else {
+      state.bobPhase = 0;
+      state.bobOffset = THREE.MathUtils.damp(state.bobOffset, Math.sin(state.idleBreathPhase) * 0.0022, 14, dt);
+      state.bobOffsetX = THREE.MathUtils.damp(state.bobOffsetX, 0, 18, dt);
+      state.bobRoll = THREE.MathUtils.damp(state.bobRoll, 0, 18, dt);
+      state.bobPitch = THREE.MathUtils.damp(
+        state.bobPitch,
+        Math.cos(state.idleBreathPhase - 0.35) * 0.0014,
+        14,
+        dt,
+      );
+      state.strafeRoll = THREE.MathUtils.damp(state.strafeRoll, 0, 16, dt);
+    }
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + CONTROLLER_CONSTANTS.BED_FOV_SHIFT, 16, dt);
   }
 

@@ -291,7 +291,11 @@ export class IceScreamController {
     }
 
     if (this.bed.phase === 'hidden') {
-      this.bed.updateHidden(dt, this.camera, s);
+      const keys = this.input.keys;
+      const bedInX =
+        (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+        (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      this.bed.updateHidden(dt, this.camera, s, bedInX, this.colliders);
       this.syncCamera();
       return this.setPublicState(true, false, false, false, false, true, false, false);
     }
@@ -581,7 +585,10 @@ export class IceScreamController {
         ? null
         : this.bed.findCandidate(this.camera, this.raycaster, s, this.beds);
 
-    const isFalling = !s.isGrounded && (s.velY < -1.8 || s.fallPeakY - s.feetY > 0.25);
+    const isFalling =
+      !s.isGrounded &&
+      s.velY < -CONTROLLER_CONSTANTS.FALL_POSTURE_MIN_SPEED &&
+      s.fallPeakY - s.feetY > CONTROLLER_CONSTANTS.FALL_POSTURE_MIN_DROP;
     const doorCandidate = this.door.activeCandidate;
 
     return this.setPublicState(

@@ -41,7 +41,12 @@ export default function App() {
         isCrouched={state.isCrouched}
         isFalling={state.isFalling}
         isHardLanding={state.isHardLanding}
-        isHidden={state.isHiding || state.isLockerAnimating || state.isBedAnimating}
+        isHidden={
+          state.isHiding ||
+          state.isLockerAnimating ||
+          state.isBedAnimating ||
+          state.isVaulting
+        }
       />
     </main>
   );

@@ -165,36 +165,64 @@ export function buildDoorWithWalls({
     matDoor,
   );
 
-  // Handles on both sides of the door leaf
+  // Escutcheon backplates on door + animated lever handle pivot
   const handleX = doorW - 0.11;
-  const handleMesh = mergeParts(
+  const plateMesh = mergeParts(
     doorPivot,
     [
-      makeBoxPart(handleX, 1.02, doorT * 0.5 + 0.02, 0.04, 0.14, 0.035),
-      makeBoxPart(handleX - 0.045, 1.02, doorT * 0.5 + 0.045, 0.11, 0.024, 0.024),
-      makeBoxPart(handleX, 1.02, -doorT * 0.5 - 0.02, 0.04, 0.14, 0.035),
-      makeBoxPart(handleX - 0.045, 1.02, -doorT * 0.5 - 0.045, 0.11, 0.024, 0.024),
+      makeBoxPart(handleX, 1.02, doorT * 0.5 + 0.016, 0.04, 0.14, 0.028),
+      makeBoxPart(handleX, 1.02, -doorT * 0.5 - 0.016, 0.04, 0.14, 0.028),
     ],
     matHandle,
   );
 
-  // Granny-style dual colliders: active only when settled closed or settled open (disabled mid-swing)
+  const handlePivot = new THREE.Group();
+  handlePivot.position.set(handleX, 1.02, 0);
+  doorPivot.add(handlePivot);
+
+  const handleMesh = mergeParts(
+    handlePivot,
+    [
+      makeBoxPart(-0.045, 0, doorT * 0.5 + 0.042, 0.11, 0.024, 0.024),
+      makeBoxPart(-0.045, 0, -doorT * 0.5 - 0.042, 0.11, 0.024, 0.024),
+    ],
+    matHandle,
+  );
+
+  // Granny-style colliders: active only when settled closed or settled open on either side (disabled mid-swing)
   const closedCollider = pushLocalCollider(0, doorH * 0.5, 0, doorW + 0.02, doorH, doorT + 0.02, false);
-  const openCollider = pushLocalCollider(hingeX, doorH * 0.5, -doorW * 0.5, doorT + 0.02, doorH, doorW, true);
+  const openNegCollider = pushLocalCollider(hingeX, doorH * 0.5, -doorW * 0.5, doorT + 0.02, doorH, doorW, true);
+  const openPosCollider = pushLocalCollider(hingeX, doorH * 0.5, doorW * 0.5, doorT + 0.02, doorH, doorW, true);
+
+  const hingeWorldX = cx + hingeX * cosR;
+  const hingeWorldZ = cz - hingeX * sinR;
 
   doors.push({
     centerX: cx,
     centerZ: cz,
+    rotY,
+    hingeX: hingeWorldX,
+    hingeZ: hingeWorldZ,
+    doorW,
+    doorH,
+    doorHalfT: doorT * 0.5,
+    fwdX: sinR,
+    fwdZ: cosR,
     doorPivot,
+    handlePivot,
     openAngle: Math.PI * 0.5,
     isOpen: false,
     isAnimating: false,
+    isOpeningAnim: true,
     animTime: 0,
+    animDurScale: 1,
+    animBounceScale: 1,
     fromAngle: 0,
     toAngle: 0,
     closedCollider,
-    openCollider,
+    openPosCollider,
+    openNegCollider,
     pendingCollider: null,
-    interactMeshes: [doorMesh, handleMesh],
+    interactMeshes: [doorMesh, plateMesh, handleMesh],
   });
 }

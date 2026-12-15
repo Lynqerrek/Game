@@ -175,6 +175,19 @@ export function buildHidingLocker({
     false,
   );
 
+  // Invisible raycast use box covering cabinet body, door, handle, and peek slit
+  const matHit = track(new THREE.MeshBasicMaterial({ visible: false }));
+  const hitH = H + 0.12;
+  const hitGeom = track(new THREE.BoxGeometry(W + 0.14, hitH, D + 0.14));
+  hitGeom.translate(0, hitH * 0.5, 0);
+  const hitMesh = new THREE.Mesh(hitGeom, matHit);
+  hitMesh.castShadow = false;
+  hitMesh.receiveShadow = false;
+  hitMesh.matrixAutoUpdate = false;
+  hitMesh.updateMatrix();
+  group.add(hitMesh);
+  group.updateMatrixWorld(true);
+
   lockers.push({
     centerX: cx,
     centerZ: cz,
@@ -186,7 +199,7 @@ export function buildHidingLocker({
     frontAnchorDist: halfD + 1.02,
     insideDist: 0.12,
     doorPivot,
-    interactMeshes: [doorMesh, doorHandle, bodyMesh, insideMesh],
+    interactMeshes: [hitMesh],
     doorCollider,
   });
 }

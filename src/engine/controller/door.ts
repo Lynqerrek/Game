@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { ColliderBox, SceneDoor } from '../types';
 import { circleIntersectsAABB, resolveHorizontalCollisions } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { setCameraRay } from './math';
+import { DEG2RAD, setCameraRay } from './math';
 import { PlayerMotionState } from './state';
+
+const HANDLE_PRESS_RAD = 16 * DEG2RAD;
 
 export class DoorHandler {
   public activeCandidate: SceneDoor | null = null;
@@ -43,16 +45,29 @@ export class DoorHandler {
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
     doors: SceneDoor[],
+    state: PlayerMotionState,
   ): boolean {
     const d = this.findCandidate(camera, raycaster, doors);
     if (!d) return false;
 
+    const opening = !d.isOpen;
+    if (opening) {
+      // Swing away from whichever side of the doorway the player is standing on
+      const relZ = (state.posX - d.centerX) * d.fwdX + (state.posZ - d.centerZ) * d.fwdZ;
+      d.openAngle = relZ >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      d.fromAngle = 0;
+      d.toAngle = d.openAngle;
+    } else {
+      d.fromAngle = d.doorPivot.rotation.y;
+      d.toAngle = 0;
+    }
+
     d.isAnimating = true;
+    d.isOpeningAnim = opening;
     d.animTime = 0;
-    d.fromAngle = d.isOpen ? d.openAngle : 0;
-    d.toAngle = d.isOpen ? 0 : d.openAngle;
     d.closedCollider.disabled = true;
-    d.openCollider.disabled = true;
+    d.openPosCollider.disabled = true;
+    d.openNegCollider.disabled = true;
     d.pendingCollider = null;
     this.activeCandidate = null;
     this.isAnyAnimating = true;
@@ -69,17 +84,30 @@ export class DoorHandler {
 
       d.animTime += dt;
       const u = Math.min(1, d.animTime / CONTROLLER_CONSTANTS.DOOR_DURATION);
-      const eased = 1 - Math.pow(1 - u, 2.35);
+      const eased = u * u * (3 - 2 * u);
       d.doorPivot.rotation.y = THREE.MathUtils.lerp(d.fromAngle, d.toAngle, eased);
+
+      if (d.isOpeningAnim && u < 0.4) {
+        d.handlePivot.rotation.z = Math.sin((u / 0.4) * Math.PI) * HANDLE_PRESS_RAD;
+      } else {
+        d.handlePivot.rotation.z = 0;
+      }
 
       if (u >= 1) {
         d.isAnimating = false;
-        d.isOpen = !d.isOpen;
+        d.isOpen = d.isOpeningAnim;
         d.doorPivot.rotation.y = d.toAngle;
+        d.handlePivot.rotation.z = 0;
 
-        const targetCol = d.isOpen ? d.openCollider : d.closedCollider;
-        const otherCol = d.isOpen ? d.closedCollider : d.openCollider;
-        otherCol.disabled = true;
+        const targetCol = d.isOpen
+          ? d.openAngle >= 0
+            ? d.openNegCollider
+            : d.openPosCollider
+          : d.closedCollider;
+
+        d.closedCollider.disabled = true;
+        d.openPosCollider.disabled = true;
+        d.openNegCollider.disabled = true;
 
         // If the player is standing inside the door when it settles, push out smoothly instead of snapping
         const verticallyOverlaps =

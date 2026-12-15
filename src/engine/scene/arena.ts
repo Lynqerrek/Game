@@ -94,8 +94,19 @@ export function buildArenaGeometry({
   addBlock(15, 2.7, 0, 0.5, 5.4, 30, matWall);
 
   // Narrow Granny-style vault wall directly ahead of spawn (1.55m wide, 1.12m tall)
-  const vaultBody = addVaultPiece(0, 0.52, 2.225, 1.55, 1.04, 0.42, matVaultWall);
-  const vaultCap = addVaultPiece(0, 1.08, 2.225, 1.63, 0.08, 0.5, matVaultLedge);
+  addVaultPiece(0, 0.52, 2.225, 1.55, 1.04, 0.42, matVaultWall);
+  addVaultPiece(0, 1.08, 2.225, 1.63, 0.08, 0.5, matVaultLedge);
+
+  // Invisible raycast use box covering the vault wall with a short 0.14m zone above the 1.12m ledge
+  const matVaultHit = track(new THREE.MeshBasicMaterial({ visible: false }));
+  const vaultHit = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 1.26, 0.62)), matVaultHit);
+  vaultHit.position.set(0, 0.63, 2.225);
+  vaultHit.castShadow = false;
+  vaultHit.receiveShadow = false;
+  vaultHit.matrixAutoUpdate = false;
+  vaultHit.updateMatrix();
+  vaultHit.updateMatrixWorld(true);
+  scene.add(vaultHit);
 
   vaultWalls.push({
     minX: -0.775,
@@ -104,7 +115,7 @@ export function buildArenaGeometry({
     maxZ: 2.475,
     topY: 1.12,
     centerX: 0,
-    meshes: [vaultBody, vaultCap],
+    meshes: [vaultHit],
   });
 
   // Corner / wall-slide pillars

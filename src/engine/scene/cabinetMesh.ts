@@ -158,7 +158,6 @@ export function buildHidingCabinet({
   );
   pushLocalCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05);
 
-  const interactMeshes: THREE.Object3D[] = [bodyMesh, insideMesh, counterMesh];
   const doorZ = halfD - doorT * 0.5;
   const holeMinY = 0.54;
   const holeMaxY = 0.65;
@@ -214,7 +213,6 @@ export function buildHidingCabinet({
       matHardware,
     );
 
-    interactMeshes.push(doorMesh, trimMesh, handleMesh);
     return pivot;
   };
 
@@ -232,6 +230,19 @@ export function buildHidingCabinet({
 
   const doorCollider = pushLocalCollider(0, wallCenterY, doorZ, innerW, innerH, doorT, false);
 
+  // Invisible raycast use box covering cabinet body, countertop, doors, and peek slits
+  const matHit = track(new THREE.MeshBasicMaterial({ visible: false }));
+  const hitH = H + counterH + 0.14;
+  const hitGeom = track(new THREE.BoxGeometry(W + 0.16, hitH, D + 0.16));
+  hitGeom.translate(0, hitH * 0.5, 0);
+  const hitMesh = new THREE.Mesh(hitGeom, matHit);
+  hitMesh.castShadow = false;
+  hitMesh.receiveShadow = false;
+  hitMesh.matrixAutoUpdate = false;
+  hitMesh.updateMatrix();
+  group.add(hitMesh);
+  group.updateMatrixWorld(true);
+
   cabinets.push({
     variant,
     centerX: cx,
@@ -245,7 +256,7 @@ export function buildHidingCabinet({
     insideDist: 0.08,
     leftDoorPivot,
     rightDoorPivot,
-    interactMeshes,
+    interactMeshes: [hitMesh],
     doorCollider,
   });
 }

@@ -154,6 +154,19 @@ export function buildHidingBed({
   pushLocalCollider(postX, legH * 0.5, postZ, legW, legH, legW);
   pushLocalCollider(0, (railBottomY + headH) * 0.5, 0, W, headH - railBottomY, L);
 
+  // Invisible raycast use box covering bed frame, mattress, and open under-bed hiding space
+  const matHit = track(new THREE.MeshBasicMaterial({ visible: false }));
+  const hitH = headH + 0.06;
+  const hitGeom = track(new THREE.BoxGeometry(W + 0.16, hitH, L + 0.16));
+  hitGeom.translate(0, hitH * 0.5, 0);
+  const hitMesh = new THREE.Mesh(hitGeom, matHit);
+  hitMesh.castShadow = false;
+  hitMesh.receiveShadow = false;
+  hitMesh.matrixAutoUpdate = false;
+  hitMesh.updateMatrix();
+  group.add(hitMesh);
+  group.updateMatrixWorld(true);
+
   beds.push({
     centerX: cx,
     centerZ: cz,
@@ -166,6 +179,6 @@ export function buildHidingBed({
     halfL,
     floorY: 0,
     frontOffset: halfW + 0.58,
-    interactMeshes: [woodMesh, mattressMesh, blanketMesh, pillowMesh, metalMesh],
+    interactMeshes: [hitMesh],
   });
 }

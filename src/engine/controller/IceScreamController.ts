@@ -165,7 +165,7 @@ export class IceScreamController {
         } else if (this.bed.phase === 'hidden') {
           this.bed.tryExit(this.state);
         } else if (
-          (!isEKey || !this.door.tryToggle(this.camera, this.raycaster, this.doors)) &&
+          (!isEKey || !this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) &&
           !this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls) &&
           !this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders) &&
           !this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers) &&

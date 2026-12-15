@@ -157,6 +157,7 @@ export function buildDoorWithWalls({
   const closedCollider = addCollider(0, doorH * 0.5, 0, doorW + 0.02, doorH, doorT + 0.02, false);
   const openNegCollider = addCollider(hingeX, doorH * 0.5, -doorW * 0.5, doorT + 0.02, doorH, doorW, true);
   const openPosCollider = addCollider(hingeX, doorH * 0.5, doorW * 0.5, doorT + 0.02, doorH, doorW, true);
+  group.updateMatrixWorld(true);
 
   doors.push({
     centerX: cx,

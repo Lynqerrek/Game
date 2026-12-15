@@ -161,7 +161,7 @@ export class VaultHandler {
     }
 
     const ct = (t - alignEnd) / (1 - alignEnd);
-    const xSign = this.targetYaw === 0 ? 1 : -1;
+    const xSign = Math.cos(this.targetYaw) >= 0 ? 1 : -1;
     const idx = findFrameIndex(VAULT_FRAMES, ct);
     const f0 = VAULT_FRAMES[idx > 0 ? idx - 1 : 0];
     const f1 = VAULT_FRAMES[idx];

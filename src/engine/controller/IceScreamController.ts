@@ -182,9 +182,11 @@ export class IceScreamController {
       return;
     }
     if (isEKey && this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) return;
-    if (this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls)) return;
-    if (this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders)) return;
-    if (this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers)) return;
+    if (!this.state.isCrouchBlocked) {
+      if (this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls)) return;
+      if (this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders)) return;
+      if (this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers)) return;
+    }
     if (this.cabinet.tryEnter(this.camera, this.raycaster, this.state, this.cabinets)) return;
     this.bed.tryEnter(this.camera, this.raycaster, this.state, this.beds);
   }
@@ -334,7 +336,7 @@ export class IceScreamController {
   }
 
   public update(rawDelta: number): ControllerState {
-    const dt = Math.min(rawDelta, 0.05);
+    const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 0), 0.05) : 0;
     const s = this.state;
 
     this.door.update(dt, this.doors, s);

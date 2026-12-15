@@ -1,0 +1,376 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { CONTROLLER_CONSTANTS } from '../src/engine/controller/constants';
+import {
+  assertAllFinite,
+  createFullSceneRig,
+  maxHorizontalPenetration,
+} from './helpers/testHarness';
+
+describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)', () => {
+  it('vaults over the vault wall from both sides and preserves symmetry after 2π yaw spins', () => {
+    const rig = createFullSceneRig();
+    try {
+      // South side of vault wall (z = 2.225, maxZ = 2.475)
+      rig.teleport(0, 0, 2.98, 0, -0.15);
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canVault, true, 'Should detect vault wall from south');
+
+      // Spin yaw by full +2π before vaulting to test wrapped yaw handling
+      rig.state.yaw = Math.PI * 2;
+      rig.step(1, 1 / 60);
+      rig.tapKey('Space');
+
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isVaulting, true, 'Vault should start');
+
+      // Mid-vault: input toggles/movement should be ignored and camera must stay finite
+      rig.tapKey('KeyC');
+      rig.keyDown('KeyA');
+      for (let i = 0; i < 120; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `vault south->north frame ${i}`);
+        if (!ps.isVaulting) break;
+      }
+
+      assert.equal(ps.isVaulting, false, 'Vault should complete within 2s');
+      assert.ok(rig.state.posZ < 1.9, `Player should land north of vault wall, z=${rig.state.posZ}`);
+      assert.equal(rig.state.isCrouchBlocked, false);
+      rig.releaseAllKeys();
+
+      // Now turn 180 degrees (yaw = PI) and vault back north -> south
+      rig.teleport(0, 0, 1.48, Math.PI, -0.15);
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canVault, true, 'Should detect vault wall from north');
+
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 120; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `vault north->south frame ${i}`);
+        if (!ps.isVaulting) break;
+      }
+      assert.equal(ps.isVaulting, false);
+      assert.ok(rig.state.posZ > 2.6, `Player should land south of vault wall, z=${rig.state.posZ}`);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('prevents vaulting or standing-interact straight through a low ceiling when crouch-blocked', () => {
+    const rig = createFullSceneRig();
+    try {
+      // Place a low ceiling directly over the south side of the vault wall
+      rig.built.colliders.push({
+        minX: -1.5,
+        maxX: 1.5,
+        minY: 1.05,
+        maxY: 1.9,
+        minZ: 2.55,
+        maxZ: 3.45,
+      });
+      rig.teleport(0, 0, 3.85, 0, -0.15);
+      rig.tapKey('KeyC');
+      rig.step(30, 1 / 60); // crouch down while clear
+      rig.keyDown('KeyW');
+      rig.step(28, 1 / 60); // walk underneath low ceiling
+      rig.keyUp('KeyW');
+      rig.tapKey('KeyC'); // try standing -> now crouch-blocked
+      const ps = rig.step(2, 1 / 60);
+      assert.equal(ps.isCrouchBlocked, true);
+
+      rig.tapKey('Space');
+      const after = rig.step(2, 1 / 60);
+      assert.equal(
+        after.isVaulting,
+        false,
+        'Must not allow scripted stand-up vault while crouch-blocked under low ceiling',
+      );
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('climbs UP the ladder to 3.36m balcony and climbs back DOWN cleanly', () => {
+    const rig = createFullSceneRig();
+    try {
+      const ladder = rig.built.ladders[0];
+      assert.ok(ladder, 'Scene must contain a ladder');
+
+      // Stand at ladder bottom facing into ladder (intoYaw)
+      rig.teleport(ladder.bottomX, ladder.bottomY, ladder.bottomZ, ladder.intoYaw, 0.2);
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canClimb, true, 'Should detect ladder climb up at bottom');
+
+      rig.tapKey('KeyE');
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isClimbing, true);
+
+      for (let i = 0; i < 200; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `ladder up frame ${i}`);
+        if (!ps.isClimbing) break;
+      }
+
+      assert.equal(ps.isClimbing, false, 'Ladder climb up must finish');
+      assert.ok(
+        Math.abs(rig.state.feetY - ladder.topY) < 0.05,
+        `Expected feetY=${ladder.topY}, got ${rig.state.feetY}`,
+      );
+      const topPen = maxHorizontalPenetration(
+        rig.state.posX,
+        rig.state.feetY,
+        rig.state.posZ,
+        rig.state.currentHeight,
+        rig.built.colliders,
+      );
+      assert.ok(topPen.depth < 0.02, `Penetrated collider after climbing up: ${topPen.depth}`);
+
+      // Position near top edge looking down toward ladder rungs
+      rig.teleport(
+        ladder.topX + ladder.outX * 0.35,
+        ladder.topY,
+        ladder.topZ + ladder.outZ * 0.35,
+        ladder.intoYaw + Math.PI,
+        -0.6,
+      );
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canClimb, true, 'Should detect ladder climb down at top edge');
+
+      rig.tapKey('Space');
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isClimbing, true);
+
+      for (let i = 0; i < 200; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `ladder down frame ${i}`);
+        if (!ps.isClimbing) break;
+      }
+
+      assert.equal(ps.isClimbing, false, 'Ladder climb down must finish');
+      assert.ok(Math.abs(rig.state.feetY - ladder.bottomY) < 0.05);
+      const botPen = maxHorizontalPenetration(
+        rig.state.posX,
+        rig.state.feetY,
+        rig.state.posZ,
+        rig.state.currentHeight,
+        rig.built.colliders,
+      );
+      assert.ok(botPen.depth < 0.02, `Penetrated collider after climbing down: ${botPen.depth}`);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('enters locker, enforces peek clamp & crouch inside, and exits with collider restored', () => {
+    const rig = createFullSceneRig();
+    try {
+      const locker = rig.built.lockers[0];
+      rig.teleport(
+        locker.centerX + locker.outX * 1.4,
+        0,
+        locker.centerZ + locker.outZ * 1.4,
+        locker.intoYaw,
+        0,
+      );
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canHide, true, 'Should detect locker');
+
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `locker enter ${i}`);
+        if (!ps.isLockerAnimating) break;
+      }
+      assert.equal(ps.isHiding, true);
+      assert.equal(ps.isLockerAnimating, false);
+      assert.equal(locker.doorCollider.disabled, true);
+
+      // Extreme mouse look while inside must stay clamped
+      const baseYaw = rig.state.yaw;
+      rig.look(10000, -10000);
+      ps = rig.step(5, 1 / 60);
+      const yawDiff = Math.abs(Math.atan2(Math.sin(rig.state.yaw - baseYaw), Math.cos(rig.state.yaw - baseYaw)));
+      assert.ok(yawDiff <= CONTROLLER_CONSTANTS.LOCKER_PEEK_MAX_YAW + 0.01);
+      assert.ok(rig.state.pitch <= CONTROLLER_CONSTANTS.LOCKER_PEEK_MAX_PITCH + 0.01);
+
+      // Can crouch inside locker
+      rig.tapKey('KeyC');
+      ps = rig.step(20, 1 / 60);
+      assert.equal(ps.isCrouched, true);
+
+      // Exit locker
+      rig.tapKey('Space');
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `locker exit ${i}`);
+        if (!ps.isLockerAnimating && !ps.isHiding) break;
+      }
+      assert.equal(ps.isHiding, false);
+      assert.equal(locker.doorCollider.disabled, false, 'Door collider must re-enable after locker exit');
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('enters and exits both single and double cabinets cleanly', () => {
+    const rig = createFullSceneRig();
+    try {
+      assert.equal(rig.built.cabinets.length, 2);
+      for (const cab of rig.built.cabinets) {
+        rig.teleport(
+          cab.centerX + cab.outX * 1.4,
+          0,
+          cab.centerZ + cab.outZ * 1.4,
+          cab.intoYaw,
+          -0.4,
+        );
+        let ps = rig.step(2, 1 / 60);
+        assert.equal(ps.canHide, true, `Should detect ${cab.variant} cabinet`);
+
+        rig.tapKey('KeyE');
+        for (let i = 0; i < 160; i++) {
+          ps = rig.step(1, 1 / 60);
+          assertAllFinite(rig, `${cab.variant} cab enter ${i}`);
+          if (!ps.isCabinetAnimating) break;
+        }
+        assert.equal(ps.isHiding, true);
+        assert.equal(ps.isCrouched, true);
+
+        rig.look(-8000, 8000);
+        rig.step(5, 1 / 60);
+        assert.ok(Math.abs(rig.state.pitch) <= CONTROLLER_CONSTANTS.CABINET_PEEK_MAX_PITCH + 0.01);
+
+        rig.tapKey('KeyE');
+        for (let i = 0; i < 160; i++) {
+          ps = rig.step(1, 1 / 60);
+          assertAllFinite(rig, `${cab.variant} cab exit ${i}`);
+          if (!ps.isCabinetAnimating && !ps.isHiding) break;
+        }
+        assert.equal(ps.isHiding, false);
+        assert.equal(cab.doorCollider.disabled, false);
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('hides under bed, slides along bed length within bounds, and exits to the entered side', () => {
+    const rig = createFullSceneRig();
+    try {
+      const bed = rig.built.beds[0];
+      // Approach from +side (+X side of bed at x=3.4, z=2.3) facing -X (yaw = +PI/2)
+      const startX = bed.centerX + bed.sideX * (bed.halfW + 0.7);
+      const startZ = bed.centerZ + bed.sideZ * (bed.halfW + 0.7);
+      rig.teleport(startX, 0, startZ, Math.PI * 0.5, -0.45);
+
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canHide, true, 'Should detect bed from side');
+
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 160; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `bed enter ${i}`);
+        if (!ps.isBedAnimating) break;
+      }
+      assert.equal(ps.isBedHiding, true);
+
+      // Slide left and right under bed
+      const maxSlide = bed.halfL - CONTROLLER_CONSTANTS.BED_SLIDE_EDGE_MARGIN;
+      rig.keyDown('KeyD');
+      rig.step(120, 1 / 60);
+      rig.keyUp('KeyD');
+      const zAfterD = rig.state.posZ - bed.centerZ;
+      assert.ok(Math.abs(zAfterD) <= maxSlide + 0.02, `Slid beyond bed edge: ${zAfterD}`);
+
+      rig.keyDown('KeyA');
+      rig.step(180, 1 / 60);
+      rig.keyUp('KeyA');
+      const zAfterA = rig.state.posZ - bed.centerZ;
+      assert.ok(Math.abs(zAfterA) <= maxSlide + 0.02, `Slid beyond bed edge: ${zAfterA}`);
+      assert.ok(Math.abs(zAfterD - zAfterA) > 0.4, 'A/D sliding under bed did not move player');
+
+      // Exit bed -> must emerge on the +X side where player entered
+      rig.tapKey('Space');
+      for (let i = 0; i < 160; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `bed exit ${i}`);
+        if (!ps.isBedAnimating && !ps.isHiding) break;
+      }
+      assert.equal(ps.isBedHiding, false);
+      assert.ok(
+        rig.state.posX > bed.centerX + bed.halfW,
+        `Should exit onto +X side, exited at x=${rig.state.posX}`,
+      );
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('opens door away from player and soft-pushes player out when closed inside doorway', () => {
+    const rig = createFullSceneRig();
+    try {
+      const door = rig.built.doors[0];
+      assert.equal(door.isOpen, false);
+
+      // Stand south of door facing north (yaw=0)
+      rig.teleport(door.centerX, 0, door.centerZ + 1.1, 0, -0.1);
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canDoorOpen, true, 'Should prompt E · Open');
+
+      // Space should NOT toggle door (door is E-only!)
+      rig.tapKey('Space');
+      ps = rig.step(2, 1 / 60);
+      assert.equal(door.isAnimating, false, 'Space must not trigger door');
+
+      // Press E to open door
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 60; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isDoorAnimating) break;
+      }
+      assert.equal(door.isOpen, true);
+      assert.ok(door.doorPivot.rotation.y > 0, 'Door should swing away from south player (+angle)');
+
+      // Step directly inside the doorway frame, look at the open door leaf (hinge -X, swung -Z), and press E to close on self
+      rig.teleport(door.centerX, 0, door.centerZ, Math.PI * 0.25, -0.1);
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canDoorClose, true, 'Should prompt E · Close');
+
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 60; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isDoorAnimating) break;
+      }
+      assert.equal(door.isOpen, false);
+      assert.ok(
+        door.pendingCollider !== null ||
+          maxHorizontalPenetration(
+            rig.state.posX,
+            rig.state.feetY,
+            rig.state.posZ,
+            rig.state.currentHeight,
+            [door.closedCollider],
+          ).depth < 0.01,
+        'Door must activate soft-push pendingCollider when closing on player',
+      );
+
+      // Run frames so soft-push moves player cleanly out without teleporting or penetrating walls
+      for (let i = 0; i < 60; i++) {
+        rig.step(1, 1 / 60);
+        assertAllFinite(rig, `door soft push ${i}`);
+      }
+      assert.equal(door.pendingCollider, null, 'Soft push should resolve cleanly');
+      assert.equal(door.closedCollider.disabled, false);
+      const pen = maxHorizontalPenetration(
+        rig.state.posX,
+        rig.state.feetY,
+        rig.state.posZ,
+        rig.state.currentHeight,
+        rig.built.colliders,
+      );
+      assert.ok(pen.depth < 0.015, `Soft push left penetration ${pen.depth}`);
+    } finally {
+      rig.dispose();
+    }
+  });
+});

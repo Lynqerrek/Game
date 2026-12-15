@@ -108,8 +108,10 @@ export function resolveHorizontalCollisions(
 ): void {
   const len = colliders.length;
   if (len === 0) return;
-  for (let pass = 0; pass < 3; pass++) {
-    const minY = state.feetY + CONTROLLER_CONSTANTS.STEP_OFFSET;
+  const stepClearance =
+    !state.isGrounded && state.velY < -0.25 ? 0.08 : CONTROLLER_CONSTANTS.STEP_OFFSET;
+  for (let pass = 0; pass < 4; pass++) {
+    const minY = state.feetY + stepClearance;
     const maxY = state.feetY + state.currentHeight;
     let resolvedAny = false;
 

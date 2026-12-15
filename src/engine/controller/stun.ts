@@ -103,6 +103,14 @@ export class StunHandler {
     state.velX = 0;
     state.velZ = 0;
     resetMotionCameraOffsets(state);
+    const limpDur = THREE.MathUtils.lerp(
+      CONTROLLER_CONSTANTS.LIMP_MIN_DURATION,
+      CONTROLLER_CONSTANTS.LIMP_MAX_DURATION,
+      heightNorm,
+    );
+    state.limpDuration = limpDur;
+    state.limpTimer = limpDur;
+    state.limpSide = this.animVar.sign;
     this.sideOffset = 0;
     this.eyeOffset = 0;
     this.pitchOffset = 0;

@@ -275,7 +275,7 @@ export class IceScreamController {
       s.feetY + s.currentEyeHeight + s.stepSmoothOffset + s.bobOffset + s.landingDip,
       s.posZ + rightZ * s.bobOffsetX,
       s.pitch + s.bobPitch + s.landingPitch + s.airPitch,
-      s.yaw,
+      s.yaw + s.limpYaw,
       s.bobRoll + s.landingRoll + s.strafeRoll + s.turnRoll,
     );
   }

@@ -23,6 +23,12 @@ export interface PlayerMotionState {
   bobOffsetX: number;
   bobRoll: number;
   bobPitch: number;
+  limpYaw: number;
+  limpSide: number;
+  limpStepVar: number;
+  limpTimer: number;
+  limpDuration: number;
+  limpPrevCycle: number;
   landingDip: number;
   landingDipTarget: number;
   landingPitch: number;
@@ -63,6 +69,12 @@ export function createInitialMotionState(): PlayerMotionState {
     bobOffsetX: 0,
     bobRoll: 0,
     bobPitch: 0,
+    limpYaw: 0,
+    limpSide: 1,
+    limpStepVar: 1,
+    limpTimer: 0,
+    limpDuration: 0,
+    limpPrevCycle: 0,
     landingDip: 0,
     landingDipTarget: 0,
     landingPitch: 0,
@@ -112,6 +124,8 @@ export function resetMotionCameraOffsets(state: PlayerMotionState): void {
   state.bobOffsetX = 0;
   state.bobRoll = 0;
   state.bobPitch = 0;
+  state.limpYaw = 0;
+  state.limpPrevCycle = 0;
   state.landingDip = 0;
   state.landingDipTarget = 0;
   state.landingPitch = 0;

@@ -149,19 +149,28 @@ export function resolveHorizontalCollisions(
   }
 }
 
-export function probeGroundY(state: PlayerMotionState, colliders: ColliderBox[]): number {
+export function probeGroundYAt(
+  x: number,
+  feetY: number,
+  z: number,
+  colliders: ColliderBox[],
+): number {
   const len = colliders.length;
   if (len === 0) return 0;
   let groundY = 0;
-  const maxProbeY = state.feetY + 0.08;
+  const maxProbeY = feetY + 0.08;
   for (let i = 0; i < len; i++) {
     const b = colliders[i];
     if (b.disabled) continue;
     if (b.maxY <= maxProbeY && b.maxY > groundY) {
-      if (circleIntersectsAABBSq(state.posX, state.posZ, FIT_R_SQ, b)) {
+      if (circleIntersectsAABBSq(x, z, FIT_R_SQ, b)) {
         groundY = b.maxY;
       }
     }
   }
   return groundY;
+}
+
+export function probeGroundY(state: PlayerMotionState, colliders: ColliderBox[]): number {
+  return probeGroundYAt(state.posX, state.feetY, state.posZ, colliders);
 }

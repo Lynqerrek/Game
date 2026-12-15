@@ -146,4 +146,5 @@ export interface ControllerState {
   canDoorOpen: boolean;
   canDoorClose: boolean;
   isDoorAnimating: boolean;
+  isSquinting: boolean;
 }

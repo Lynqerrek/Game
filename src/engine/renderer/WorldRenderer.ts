@@ -27,6 +27,7 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'canDoorOpen',
   'canDoorClose',
   'isDoorAnimating',
+  'isSquinting',
 ];
 
 export interface WorldEngineHandle {

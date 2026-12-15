@@ -13,6 +13,8 @@ export interface PlayerMotionState {
   pitch: number;
   wantCrouch: boolean;
   isCrouchBlocked: boolean;
+  wantSquint: boolean;
+  squintAlpha: number;
   currentHeight: number;
   currentEyeHeight: number;
   stepSmoothOffset: number;
@@ -59,6 +61,8 @@ export function createInitialMotionState(): PlayerMotionState {
     pitch: 0,
     wantCrouch: false,
     isCrouchBlocked: false,
+    wantSquint: false,
+    squintAlpha: 0,
     currentHeight: CONTROLLER_CONSTANTS.STAND_HEIGHT,
     currentEyeHeight: CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT,
     stepSmoothOffset: 0,
@@ -115,6 +119,7 @@ export function createDefaultControllerState(): ControllerState {
     canDoorOpen: false,
     canDoorClose: false,
     isDoorAnimating: false,
+    isSquinting: false,
   };
 }
 
@@ -145,6 +150,8 @@ export function prepareTransitionStart(state: PlayerMotionState): void {
   state.velZ = 0;
   state.wantCrouch = false;
   state.isCrouchBlocked = false;
+  state.wantSquint = false;
+  state.squintAlpha = 0;
   resetMotionCameraOffsets(state);
   state.stepSmoothOffset = 0;
 }

@@ -17,11 +17,11 @@ function getCenterPrompt(s: ControllerState): string | null {
   ) {
     return null;
   }
-  if (s.canVault) return 'Space / Click · Vault';
+  if (s.canVault) return 'F / Space / Click · Vault';
   if (s.canDoorOpen) return 'F / Click · Open';
   if (s.canDoorClose) return 'F / Click · Close';
-  if (s.canClimb) return 'Space / Click · Climb';
-  if (s.canHide) return 'Space / Click · Hide';
+  if (s.canClimb) return 'F / Space / Click · Climb';
+  if (s.canHide) return 'F / Space / Click · Hide';
   return null;
 }
 
@@ -42,6 +42,24 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
         aria-hidden="true"
       />
 
+      {/* Subtle slightly-transparent top and bottom bars with soft real blur while squinting */}
+      <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden" aria-hidden="true">
+        <div
+          className={`absolute -inset-x-3 -top-[0.5vh] h-[2vh] bg-black/65 blur-[2.5px] transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            state.isSquinting
+              ? 'duration-700 translate-y-0'
+              : 'duration-250 -translate-y-[calc(100%+16px)]'
+          }`}
+        />
+        <div
+          className={`absolute -inset-x-3 -bottom-[0.5vh] h-[2vh] bg-black/65 blur-[2.5px] transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            state.isSquinting
+              ? 'duration-700 translate-y-0'
+              : 'duration-250 translate-y-[calc(100%+16px)]'
+          }`}
+        />
+      </div>
+
       {/* OG center dot reticle + high-contrast IM Fell English SC prompts */}
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
         <div
@@ -58,7 +76,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       {showExitPrompt && (
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
-            W / Space / Click · Exit
+            F / W / Space / Click · Exit
           </div>
         </div>
       )}

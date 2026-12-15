@@ -215,6 +215,13 @@ export function dampCameraFov(
   applyCameraFov(camera, state, THREE.MathUtils.damp(state.currentFov, targetFov, lambda, dt));
 }
 
+export function applyCameraZoom(camera: THREE.PerspectiveCamera, nextZoom: number): void {
+  if (Math.abs(camera.zoom - nextZoom) > 1e-4) {
+    camera.zoom = nextZoom;
+    camera.updateProjectionMatrix();
+  }
+}
+
 export function syncCameraPose(
   camera: THREE.PerspectiveCamera,
   x: number,

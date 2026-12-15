@@ -223,4 +223,138 @@ describe('Hardcore Collision, Step-Up, Crouch & Grounding', () => {
     s.posZ = 0.5;
     assert.equal(checkOverheadBlocked(s, [{ minX: 0, maxX: 1, minY: 1.1, maxY: 1.5, minZ: 0, maxZ: 1 }]), true);
   });
+
+  it('crouch-edge safety brake stops crouched player at balcony ledge while allowing parallel slide and uncrouched drop', () => {
+    const rig = createFullSceneRig();
+    try {
+      // Upper balcony at y = 3.36m, south ledge at z = -2.2
+      rig.teleport(9.8, 3.36, -1.6, Math.PI, 0); // facing South toward ledge (yaw = PI => -sin(PI)=0, -cos(PI)=+1 => +Z... wait: let's face South! Wait: in this engine yaw=0 is -Z North, yaw=PI is +Z South; let's check balcony ledge)
+      // Check test in stunAndInvariants: balcony spot is (9.6, 3.36, -3.5) and stairs are south at z > 2.0.
+      // Let's check exact balcony bounds from SceneBuilder or test directly with a clean platform box:
+      const ledgeBox: ColliderBox = { minX: -4, maxX: 4, minY: 0, maxY: 1.8, minZ: 9.0, maxZ: 13.0 };
+      rig.built.colliders.push(ledgeBox);
+      rig.teleport(0, 1.8, 10.5, 0, 0); // yaw=0 faces -Z toward ledge at z=9.0
+      rig.tapKey('KeyC');
+      rig.step(25, 1 / 60);
+      assert.equal(rig.state.isGrounded, true);
+
+      // Walk forward (-Z) and diagonally (-Z, +X) while crouched -> must brake at ledge without falling
+      rig.keyDown('KeyW');
+      rig.keyDown('KeyD');
+      rig.step(180, 1 / 60);
+      assert.equal(rig.state.feetY, 1.8, 'Crouched player must not fall off 1.8m ledge');
+      assert.equal(rig.state.isGrounded, true);
+      assert.ok(rig.state.posX > 1.2, `Crouched player should still slide parallel along X edge, posX=${rig.state.posX}`);
+      assert.ok(rig.state.posZ < 9.1 && rig.state.posZ > 8.6, `Player should stop near ledge lip, posZ=${rig.state.posZ}`);
+
+      // Uncrouch and walk forward -> now drops off the ledge normally
+      rig.keyUp('KeyD');
+      rig.tapKey('KeyC');
+      rig.step(40, 1 / 60);
+      assert.ok(rig.state.feetY < 1.8, 'Standing player should walk off ledge normally');
+
+      // Pressing Space in open air should not jump
+      rig.teleport(-1.5, 0, 10.5, 0, 0);
+      rig.step(2, 1 / 60);
+      rig.tapKey('Space');
+      rig.step(5, 1 / 60);
+      assert.equal(rig.state.isGrounded, true, 'Space must not jump in open air');
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('directional speed makes backward and strafe walking slower than forward walking', () => {
+    const rig = createFullSceneRig();
+    try {
+      const measureDist = (key: string): number => {
+        rig.releaseAllKeys();
+        rig.teleport(-1.5, 0, 10.0, 0, 0);
+        rig.step(5, 1 / 60);
+        const startX = rig.state.posX;
+        const startZ = rig.state.posZ;
+        rig.keyDown(key);
+        rig.step(45, 1 / 60);
+        rig.keyUp(key);
+        return Math.hypot(rig.state.posX - startX, rig.state.posZ - startZ);
+      };
+
+      const fwdDist = measureDist('KeyW');
+      const backDist = measureDist('KeyS');
+      const strafeDist = measureDist('KeyD');
+
+      assert.ok(backDist < fwdDist * 0.80, `Backward (${backDist.toFixed(3)}) must be notably slower than forward (${fwdDist.toFixed(3)})`);
+      assert.ok(strafeDist < fwdDist * 0.93 && strafeDist > backDist, `Strafe (${strafeDist.toFixed(3)}) should sit between forward and backward`);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('RMB squint narrows FOV, slows walk speed & look sensitivity, and restores cleanly on release', () => {
+    const rig = createFullSceneRig();
+    try {
+      rig.teleport(-1.5, 0, 10.0, 0, 0);
+      rig.step(10, 1 / 60);
+      const baseFov = rig.camera.fov;
+
+      // Hold Right Mouse Button -> squint zooms camera.zoom in slowly without changing camera.fov
+      rig.env.canvasElement.emit('pointerdown', { button: 2 });
+      const psEarly = rig.step(12, 1 / 60);
+      assert.equal(psEarly.isSquinting, true, 'isSquinting must be true while holding RMB');
+      assert.ok(
+        rig.camera.zoom > 1.05 && rig.camera.zoom < 1.38,
+        `Expected gradual slow squint zoom after 0.2s, got ${rig.camera.zoom.toFixed(3)}`,
+      );
+
+      rig.step(75, 1 / 60);
+      assert.ok(
+        rig.camera.zoom > 1.55 && rig.camera.zoom <= CONTROLLER_CONSTANTS.SQUINT_ZOOM + 0.01,
+        `Expected full squint camera.zoom ~${CONTROLLER_CONSTANTS.SQUINT_ZOOM}, got ${rig.camera.zoom.toFixed(3)}`,
+      );
+      assert.ok(
+        Math.abs(rig.camera.fov - baseFov) < 0.6,
+        `Expected squint not to alter camera.fov (${baseFov}), got ${rig.camera.fov.toFixed(2)}`,
+      );
+
+      rig.look(100, 0);
+      const squintYawDelta = Math.abs(rig.state.yaw);
+      rig.state.yaw = 0;
+
+      // Walk distance while squinting is slower than normal forward walk
+      const sqStartZ = rig.state.posZ;
+      rig.keyDown('KeyW');
+      rig.step(45, 1 / 60);
+      const squintDist = Math.abs(rig.state.posZ - sqStartZ);
+      rig.releaseAllKeys();
+
+      // Release RMB -> camera.zoom, isSquinting, & look sensitivity restore cleanly
+      rig.env.windowTarget.emit('pointerup', { button: 2 });
+      const psRelease = rig.step(45, 1 / 60);
+      assert.equal(psRelease.isSquinting, false, 'isSquinting must clear on RMB release');
+      assert.ok(
+        Math.abs(rig.camera.zoom - 1) < 0.05,
+        `Expected camera.zoom to restore to 1, got ${rig.camera.zoom.toFixed(3)}`,
+      );
+
+      rig.look(100, 0);
+      const normalYawDelta = Math.abs(rig.state.yaw);
+      assert.ok(
+        squintYawDelta < normalYawDelta * 0.65,
+        `Expected squint look delta (${squintYawDelta.toFixed(4)}) slower than normal (${normalYawDelta.toFixed(4)})`,
+      );
+
+      rig.teleport(-1.5, 0, 10.0, 0, 0);
+      rig.step(10, 1 / 60);
+      const normStartZ = rig.state.posZ;
+      rig.keyDown('KeyW');
+      rig.step(45, 1 / 60);
+      const normDist = Math.abs(rig.state.posZ - normStartZ);
+      assert.ok(
+        squintDist < normDist * 0.80,
+        `Expected squint walk (${squintDist.toFixed(3)}) slower than normal (${normDist.toFixed(3)})`,
+      );
+    } finally {
+      rig.dispose();
+    }
+  });
 });

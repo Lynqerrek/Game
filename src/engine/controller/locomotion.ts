@@ -4,6 +4,7 @@ import {
   checkOverheadBlocked,
   collectNearbyColliders,
   probeGroundY,
+  probeGroundYAt,
   resolveHorizontalCollisions,
   tryStepUp,
 } from './collision';
@@ -50,6 +51,40 @@ function applyLandingImpact(
   }
 }
 
+function advanceAxisWithEdgeBrake(
+  pos: number,
+  delta: number,
+  otherPos: number,
+  isX: boolean,
+  feetY: number,
+  colliders: ColliderBox[],
+): { pos: number; braked: boolean } {
+  if (delta === 0) return { pos, braked: false };
+  const fullPos = pos + delta;
+  const fullGround = isX
+    ? probeGroundYAt(fullPos, feetY, otherPos, colliders)
+    : probeGroundYAt(otherPos, feetY, fullPos, colliders);
+  if (feetY - fullGround <= CONTROLLER_CONSTANTS.STEP_OFFSET) {
+    return { pos: fullPos, braked: false };
+  }
+
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 4; i++) {
+    const mid = (lo + hi) * 0.5;
+    const testPos = pos + delta * mid;
+    const g = isX
+      ? probeGroundYAt(testPos, feetY, otherPos, colliders)
+      : probeGroundYAt(otherPos, feetY, testPos, colliders);
+    if (feetY - g <= CONTROLLER_CONSTANTS.STEP_OFFSET) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return { pos: pos + delta * lo, braked: true };
+}
+
 export function stepFreeLocomotion(
   dt: number,
   s: PlayerMotionState,
@@ -67,7 +102,7 @@ export function stepFreeLocomotion(
   const d24 = 1 - Math.exp(-24 * dt);
   const d36 = 1 - Math.exp(-36 * dt);
 
-  // 1. Broadphase collider gather + crouch height & overhead clearance check
+  // 1. Broadphase collider gather + crouch / tippy-toe height & overhead clearance check
   const maxFrameTravel = CONTROLLER_CONSTANTS.WALK_SPEED * dt + CONTROLLER_CONSTANTS.RADIUS + 0.3;
   collectNearbyColliders(
     s.posX - maxFrameTravel,
@@ -97,7 +132,7 @@ export function stepFreeLocomotion(
   s.currentEyeHeight += (targetEye - s.currentEyeHeight) * d18;
   s.stepSmoothOffset += -s.stepSmoothOffset * d24;
 
-  // 2. Circular-normalized WASD + fast accel on start, zero decel on release
+  // 2. Circular-normalized WASD + directional speed weight + RMB squint focus pace
   let inZ =
     (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
     (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -115,9 +150,26 @@ export function stepFreeLocomotion(
     s.landingRecoveryTimer = Math.max(0, s.landingRecoveryTimer - dt);
   }
 
-  const baseMaxSpeed = effectiveCrouch
-    ? CONTROLLER_CONSTANTS.CROUCH_SPEED
-    : CONTROLLER_CONSTANTS.WALK_SPEED;
+  const fwdWeight = Math.max(0, inZ);
+  const backWeight = Math.max(0, -inZ);
+  const wSum = inX * inX + inZ * inZ;
+  const dirSpeedScale =
+    wSum > 1e-6
+      ? (fwdWeight * fwdWeight +
+          backWeight * backWeight * CONTROLLER_CONSTANTS.BACKWARD_SPEED_SCALE +
+          inX * inX * CONTROLLER_CONSTANTS.STRAFE_SPEED_SCALE) /
+        wSum
+      : 1;
+  const squintSpeedScale = THREE.MathUtils.lerp(
+    1,
+    CONTROLLER_CONSTANTS.SQUINT_SPEED_SCALE,
+    s.squintAlpha,
+  );
+
+  const baseMaxSpeed =
+    (effectiveCrouch ? CONTROLLER_CONSTANTS.CROUCH_SPEED : CONTROLLER_CONSTANTS.WALK_SPEED) *
+    dirSpeedScale *
+    squintSpeedScale;
   const maxSpeed = baseMaxSpeed * (1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15));
 
   const sinYaw = Math.sin(s.yaw);
@@ -139,22 +191,53 @@ export function stepFreeLocomotion(
     s.velZ *= drag;
   }
 
-  // 3. Substepped movement + step-up + smooth wall slide
+  // 3. Substepped movement + crouch-edge safety brake + step-up + smooth wall slide
   const prevPosX = s.posX;
   const prevPosZ = s.posZ;
   const moveDx = s.velX * dt;
   const moveDz = s.velZ * dt;
+  const edgeBrakeActive =
+    effectiveCrouch &&
+    s.isGrounded &&
+    s.feetY - probeGroundYAt(s.posX, s.feetY, s.posZ, nearbyColliders) <=
+      CONTROLLER_CONSTANTS.STEP_OFFSET;
 
-  if (nearbyColliders.length > 0) {
+  if (nearbyColliders.length > 0 || edgeBrakeActive) {
     const moveDist = moveDx !== 0 || moveDz !== 0 ? Math.hypot(moveDx, moveDz) : 0;
     const steps = moveDist > 0.08 ? Math.min(4, Math.ceil(moveDist / 0.08)) : 1;
     const stepDx = moveDx / steps;
     const stepDz = moveDz / steps;
     for (let i = 0; i < steps; i++) {
-      s.posX += stepDx;
-      s.posZ += stepDz;
-      tryStepUp(s, nearbyColliders);
-      resolveHorizontalCollisions(s, nearbyColliders);
+      if (edgeBrakeActive) {
+        const resX = advanceAxisWithEdgeBrake(
+          s.posX,
+          stepDx,
+          s.posZ,
+          true,
+          s.feetY,
+          nearbyColliders,
+        );
+        s.posX = resX.pos;
+        if (resX.braked) s.velX = 0;
+
+        const resZ = advanceAxisWithEdgeBrake(
+          s.posZ,
+          stepDz,
+          s.posX,
+          false,
+          s.feetY,
+          nearbyColliders,
+        );
+        s.posZ = resZ.pos;
+        if (resZ.braked) s.velZ = 0;
+      } else {
+        s.posX += stepDx;
+        s.posZ += stepDz;
+      }
+      if (nearbyColliders.length > 0) {
+        tryStepUp(s, nearbyColliders);
+        resolveHorizontalCollisions(s, nearbyColliders);
+      }
     }
   } else {
     s.posX += moveDx;
@@ -261,17 +344,19 @@ export function stepFreeLocomotion(
   let limpFovShift = 0;
 
   if (horizSpeed > 0.12 && s.isGrounded) {
-    const baseFreq = effectiveCrouch ? 3.7 : 5.3;
+    const baseFreq = effectiveCrouch ? 3.7 : backWeight > 0.35 ? 4.85 : 5.3;
     const limpFreq = effectiveCrouch ? 3.35 : 4.65;
     const strideFreq = THREE.MathUtils.lerp(baseFreq, limpFreq, limpAlpha);
     s.bobPhase += dt * strideFreq * (0.35 + 0.65 * speedRatio);
 
-    const baseAmp = (effectiveCrouch ? 0.52 : 1.0) * speedRatio;
+    const squintBobMul = THREE.MathUtils.lerp(1, 0.65, s.squintAlpha);
+    const baseAmp = (effectiveCrouch ? 0.52 : 1.0) * speedRatio * squintBobMul;
     const normVert =
       (Math.sin(s.bobPhase * 2) - 0.18 * Math.sin(s.bobPhase * 4)) * 0.019 * baseAmp;
     const normHoriz = Math.sin(s.bobPhase) * 0.013 * baseAmp;
     const normRoll = Math.sin(s.bobPhase - 0.35) * 0.0085 * baseAmp;
-    const normPitch = Math.cos(s.bobPhase * 2 + 0.25) * 0.0048 * baseAmp;
+    const backPitchBias = -0.0095 * backWeight * speedRatio;
+    const normPitch = Math.cos(s.bobPhase * 2 + 0.25) * 0.0048 * baseAmp + backPitchBias;
 
     let vertTarget = normVert;
     let horizTarget = normHoriz;
@@ -303,7 +388,7 @@ export function stepFreeLocomotion(
       const limpRoll =
         side * (-0.032 * injuredWeight + 0.009 * Math.sin(w - 0.35)) * limpAmp;
       const limpPitch =
-        (-0.018 * injuredWeight + 0.0065 * Math.cos(2 * w + 0.2)) * limpAmp;
+        (-0.018 * injuredWeight + 0.0065 * Math.cos(2 * w + 0.2)) * limpAmp + backPitchBias;
       const limpYawVal =
         -side * (0.014 * injuredWeight - 0.004 * Math.sin(w - 0.3)) * limpAmp;
 
@@ -324,7 +409,9 @@ export function stepFreeLocomotion(
     s.bobPhase = 0;
     s.limpPrevCycle = 0;
     const d20 = 1 - Math.exp(-20 * dt);
-    const breathAmp = s.isGrounded ? (effectiveCrouch ? 0.0018 : 0.003) : 0;
+    const breathAmp =
+      (s.isGrounded ? (effectiveCrouch ? 0.0018 : 0.003) : 0) *
+      THREE.MathUtils.lerp(1, 0.6, s.squintAlpha);
     const idleVert = Math.sin(s.idleBreathPhase) * breathAmp;
     const idlePitch = Math.cos(s.idleBreathPhase - 0.4) * (breathAmp * 0.42);
     s.bobOffset += (idleVert - s.bobOffset) * d18;

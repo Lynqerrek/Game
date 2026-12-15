@@ -20,7 +20,7 @@ import { ControllerInputHandler, InteractTrigger } from './input';
 import { LadderHandler } from './ladder';
 import { stepFreeLocomotion } from './locomotion';
 import { LockerHandler } from './locker';
-import { RaySyncState, syncCameraPose } from './math';
+import { applyCameraZoom, RaySyncState, syncCameraPose } from './math';
 import {
   createDefaultControllerState,
   createInitialMotionState,
@@ -114,11 +114,13 @@ export class IceScreamController {
     this.syncCamera();
   }
 
-  // Note: F (KeyF) is the interact / pickup key (doors, pickups, etc.); Space handles vault/climb/hide/exit; W exits hiding spots; Click triggers any action.
+  // Note: F (KeyF) handles doors/pickups, vaulting, hiding/exiting, and ladder climbing; Space handles vault/climb/hide/exit; W exits hiding spots; Click triggers any action.
   private handleInteract(trigger: InteractTrigger): void {
-    const canExitHiding = trigger === 'space' || trigger === 'click' || trigger === 'w';
-    const canExitOrTraverse = trigger === 'space' || trigger === 'click';
+    const canExitHiding =
+      trigger === 'space' || trigger === 'click' || trigger === 'w' || trigger === 'f';
+    const canVault = trigger === 'space' || trigger === 'click' || trigger === 'f';
     const canDoorOrPickup = trigger === 'f' || trigger === 'click';
+    const canHideOrLadder = trigger === 'space' || trigger === 'click' || trigger === 'f';
 
     if (this.locker.phase === 'hidden') {
       if (canExitHiding) this.locker.tryExit(this.state);
@@ -137,13 +139,13 @@ export class IceScreamController {
       return;
     }
 
-    if (canExitOrTraverse && !this.state.isCrouchBlocked) {
+    if (canVault && !this.state.isCrouchBlocked) {
       if (this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls)) return;
     }
     if (canDoorOrPickup && this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) {
       return;
     }
-    if (!canExitOrTraverse) return;
+    if (!canHideOrLadder) return;
 
     if (!this.state.isCrouchBlocked) {
       if (this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders)) return;
@@ -176,6 +178,7 @@ export class IceScreamController {
     ps.canDoorOpen = false;
     ps.canDoorClose = false;
     ps.isDoorAnimating = this.door.isAnyAnimating;
+    ps.isSquinting = this.state.wantSquint;
     return ps;
   }
 
@@ -229,9 +232,12 @@ export class IceScreamController {
       return;
     }
     const s = this.state;
-    s.yaw -= dx * CONTROLLER_CONSTANTS.MOUSE_SENS;
+    const sens =
+      CONTROLLER_CONSTANTS.MOUSE_SENS *
+      THREE.MathUtils.lerp(1, CONTROLLER_CONSTANTS.SQUINT_LOOK_SENS_SCALE, s.squintAlpha);
+    s.yaw -= dx * sens;
     s.pitch = THREE.MathUtils.clamp(
-      s.pitch - dy * CONTROLLER_CONSTANTS.MOUSE_SENS,
+      s.pitch - dy * sens,
       -CONTROLLER_CONSTANTS.MAX_PITCH,
       CONTROLLER_CONSTANTS.MAX_PITCH,
     );
@@ -239,6 +245,10 @@ export class IceScreamController {
   }
 
   private syncCamera(): void {
+    applyCameraZoom(
+      this.camera,
+      THREE.MathUtils.lerp(1, CONTROLLER_CONSTANTS.SQUINT_ZOOM, this.state.squintAlpha),
+    );
     if (this.locker.isAnimating()) {
       this.locker.syncAnimatingCamera(this.camera, this.state);
       return;
@@ -303,6 +313,25 @@ export class IceScreamController {
   public update(rawDelta: number): ControllerState {
     const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 0), 0.05) : 0;
     const s = this.state;
+
+    const allowSquint =
+      !this.stun.isStunned &&
+      !this.vault.isVaulting &&
+      !this.ladder.isClimbing &&
+      !this.locker.isAnimating() &&
+      !this.cabinet.isAnimating() &&
+      !this.bed.isAnimating() &&
+      !this.chest.isAnimating();
+    s.wantSquint = allowSquint && this.input.isRightMouseDown;
+    if (dt > 0) {
+      s.squintAlpha = THREE.MathUtils.damp(
+        s.squintAlpha,
+        s.wantSquint ? 1 : 0,
+        s.wantSquint ? 2.0 : 6.5,
+        dt,
+      );
+      if (s.squintAlpha < 1e-4 && !s.wantSquint) s.squintAlpha = 0;
+    }
 
     this.door.update(dt, this.doors, s);
 

@@ -27,6 +27,7 @@ export default function App() {
     canDoorOpen: false,
     canDoorClose: false,
     isDoorAnimating: false,
+    isSquinting: false,
   });
 
   useEffect(() => {

@@ -56,6 +56,19 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       }
       assert.equal(ps.isVaulting, false);
       assert.ok(rig.state.posZ > 2.6, `Player should land south of vault wall, z=${rig.state.posZ}`);
+
+      // KeyF should also trigger vaulting
+      rig.teleport(0, 0, 2.98, 0, -0.15);
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canVault, true);
+      rig.tapKey('KeyF');
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isVaulting, true, 'KeyF should trigger vault');
+      for (let i = 0; i < 120; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isVaulting) break;
+      }
+      assert.equal(ps.isVaulting, false);
     } finally {
       rig.dispose();
     }
@@ -404,6 +417,42 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         if (!ps.isLockerAnimating && !ps.isHiding) break;
       }
       assert.equal(ps.isHiding, false);
+
+      // Verify F enters and exits locker, and climbs ladder
+      rig.teleport(
+        locker.centerX + locker.outX * 1.4,
+        0,
+        locker.centerZ + locker.outZ * 1.4,
+        locker.intoYaw,
+        0,
+      );
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyF');
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isLockerAnimating) break;
+      }
+      assert.equal(ps.isHiding, true, 'KeyF should enter locker');
+      rig.tapKey('KeyF');
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isLockerAnimating, true, 'KeyF should trigger locker exit');
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isLockerAnimating && !ps.isHiding) break;
+      }
+      assert.equal(ps.isHiding, false);
+
+      const ladder = rig.built.ladders[0];
+      rig.teleport(ladder.bottomX, ladder.bottomY, ladder.bottomZ, ladder.intoYaw, 0.2);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyF');
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isClimbing, true, 'KeyF should climb ladder');
+      for (let i = 0; i < 200; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isClimbing) break;
+      }
+      assert.equal(ps.isClimbing, false);
     } finally {
       rig.dispose();
     }

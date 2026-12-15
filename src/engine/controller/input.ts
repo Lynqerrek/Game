@@ -13,6 +13,7 @@ export interface InputCallbacks {
 export class ControllerInputHandler {
   public readonly keys = new Set<string>();
   public isPointerLocked = false;
+  public isRightMouseDown = false;
 
   private readonly domElement: HTMLElement;
   private readonly callbacks: InputCallbacks;
@@ -29,6 +30,7 @@ export class ControllerInputHandler {
   private readonly boundPointerDown: (e: PointerEvent) => void;
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundContextMenu: (e: Event) => void;
   private readonly boundPointerLockChange: () => void;
 
   constructor(domElement: HTMLElement, callbacks: InputCallbacks) {
@@ -42,6 +44,7 @@ export class ControllerInputHandler {
     this.boundPointerDown = this.onPointerDown.bind(this);
     this.boundPointerMove = this.onPointerMove.bind(this);
     this.boundPointerUp = this.onPointerUp.bind(this);
+    this.boundContextMenu = (e: Event) => e.preventDefault();
     this.boundPointerLockChange = this.onPointerLockChange.bind(this);
 
     window.addEventListener('keydown', this.boundKeyDown);
@@ -50,6 +53,7 @@ export class ControllerInputHandler {
     document.addEventListener('mousemove', this.boundMouseMove);
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     this.domElement.addEventListener('pointerdown', this.boundPointerDown);
+    this.domElement.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
   }
@@ -73,12 +77,14 @@ export class ControllerInputHandler {
     document.removeEventListener('mousemove', this.boundMouseMove);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     this.domElement.removeEventListener('pointerdown', this.boundPointerDown);
+    this.domElement.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('pointermove', this.boundPointerMove);
     window.removeEventListener('pointerup', this.boundPointerUp);
   }
 
   private onBlur(): void {
     this.keys.clear();
+    this.isRightMouseDown = false;
     this.isDragging = false;
     this.activePointerId = null;
   }
@@ -121,6 +127,10 @@ export class ControllerInputHandler {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (e.button === 2) {
+      this.isRightMouseDown = true;
+      return;
+    }
     if (e.button !== 0) return;
     if (this.isPointerLocked) {
       if (this.callbacks.canInteract()) {
@@ -155,6 +165,10 @@ export class ControllerInputHandler {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (e.button === 2) {
+      this.isRightMouseDown = false;
+      return;
+    }
     if (e.pointerId !== this.activePointerId) return;
     const wasClick = !this.dragMoved;
     this.isDragging = false;

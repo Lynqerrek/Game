@@ -38,13 +38,12 @@ export function applyClampedHideLook(
   minPitch: number,
   maxPitch: number,
 ): void {
-  const relYaw = wrapAngleDiff(state.yaw - dx * CONTROLLER_CONSTANTS.MOUSE_SENS, centerYaw);
+  const sens =
+    CONTROLLER_CONSTANTS.MOUSE_SENS *
+    THREE.MathUtils.lerp(1, CONTROLLER_CONSTANTS.SQUINT_LOOK_SENS_SCALE, state.squintAlpha);
+  const relYaw = wrapAngleDiff(state.yaw - dx * sens, centerYaw);
   state.yaw = centerYaw + THREE.MathUtils.clamp(relYaw, -maxYaw, maxYaw);
-  state.pitch = THREE.MathUtils.clamp(
-    state.pitch - dy * CONTROLLER_CONSTANTS.MOUSE_SENS,
-    minPitch,
-    maxPitch,
-  );
+  state.pitch = THREE.MathUtils.clamp(state.pitch - dy * sens, minPitch, maxPitch);
 }
 
 export function applyHideSplitYaw(

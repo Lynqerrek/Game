@@ -14,7 +14,7 @@ import { CabinetHandler } from './cabinet';
 import { collectNearbyColliders } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { DoorHandler } from './door';
-import { ControllerInputHandler } from './input';
+import { ControllerInputHandler, InteractTrigger } from './input';
 import { LadderHandler } from './ladder';
 import { stepFreeLocomotion } from './locomotion';
 import { LockerHandler } from './locker';
@@ -98,7 +98,7 @@ export class IceScreamController {
         this.state.wantCrouch = !this.state.wantCrouch;
       },
       canInteract: canActFree,
-      onInteract: (isEKey) => this.handleInteract(isEKey),
+      onInteract: (trigger) => this.handleInteract(trigger),
       canLook: () => !this.stun.isStunned,
       onLookDelta: (dx, dy) => this.applyLookDelta(dx, dy),
     });
@@ -106,22 +106,33 @@ export class IceScreamController {
     this.syncCamera();
   }
 
-  private handleInteract(isEKey: boolean): void {
+  // Note: F (KeyF) is the interact / pickup key (doors, pickups, etc.); Space handles vault/climb/hide/exit; Click triggers any action.
+  private handleInteract(trigger: InteractTrigger): void {
+    const canExitOrTraverse = trigger === 'space' || trigger === 'click';
+    const canDoorOrPickup = trigger === 'f' || trigger === 'click';
+
     if (this.locker.phase === 'hidden') {
-      this.locker.tryExit(this.state);
+      if (canExitOrTraverse) this.locker.tryExit(this.state);
       return;
     }
     if (this.cabinet.phase === 'hidden') {
-      this.cabinet.tryExit(this.state);
+      if (canExitOrTraverse) this.cabinet.tryExit(this.state);
       return;
     }
     if (this.bed.phase === 'hidden') {
-      this.bed.tryExit(this.state);
+      if (canExitOrTraverse) this.bed.tryExit(this.state);
       return;
     }
-    if (isEKey && this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) return;
-    if (!this.state.isCrouchBlocked) {
+
+    if (canExitOrTraverse && !this.state.isCrouchBlocked) {
       if (this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls)) return;
+    }
+    if (canDoorOrPickup && this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) {
+      return;
+    }
+    if (!canExitOrTraverse) return;
+
+    if (!this.state.isCrouchBlocked) {
       if (this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders)) return;
       if (this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers)) return;
     }

@@ -25,3 +25,9 @@ PRESERVE THESE CORE FEEL & DESIGN PRINCIPLES:
      - Randomize per-trigger variation once on animation start (e.g., mirrored side/shoulder direction `±1`, slight sway/roll/yaw scale, subtle pitch/height bias, small tempo scale, and organic micro-sway phase) without changing core timing, gameplay, or start/end alignment.
      - Keep all animation variety fully optimized with zero per-frame heap allocations, precomputed `DEG2RAD` module constants, and static or preallocated keyframe buffers.
 
+5. Input & Keybind Rules:
+   - `F` (`KeyF`) is the interact and pickup key (used for opening/closing doors, picking up items, and general object interactions).
+   - `Space` is used for movement/traversal and hiding actions (vaulting, climbing ladders, entering/exiting hiding spots).
+   - Left-click can trigger any available action (doors, vaulting, climbing ladders, hiding/exiting, pickups).
+   - Do NOT bind `E` (`KeyE`) to interact with everything.
+

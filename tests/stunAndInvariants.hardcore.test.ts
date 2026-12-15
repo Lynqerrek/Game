@@ -167,7 +167,7 @@ describe('Hardcore Fall Stun, Extreme Delta Guards & Chaos Fuzzing', () => {
 
         // Random crouch & interact spam
         if (rng() < 0.05) rig.tapKey('KeyC');
-        if (rng() < 0.08) rig.tapKey(rng() < 0.5 ? 'KeyE' : 'Space');
+        if (rng() < 0.08) rig.tapKey(rng() < 0.5 ? 'KeyF' : 'Space');
 
         // Variable jittery frame delta (60Hz -> 20Hz spikes)
         const dt = 0.008 + rng() * 0.042;

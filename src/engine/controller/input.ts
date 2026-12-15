@@ -1,8 +1,11 @@
+export type InteractTrigger = 'space' | 'f' | 'click';
+
 export interface InputCallbacks {
   canToggleCrouch: () => boolean;
   onToggleCrouch: () => void;
   canInteract: () => boolean;
-  onInteract: (isEKey: boolean) => void;
+  // Note: KeyF is the interact / pickup key (e.g. doors, pickups); Space handles vault/climb/hide/exit; Click handles any action.
+  onInteract: (trigger: InteractTrigger) => void;
   canLook: () => boolean;
   onLookDelta: (dx: number, dy: number) => void;
 }
@@ -96,9 +99,9 @@ export class ControllerInputHandler {
     ) {
       this.callbacks.onToggleCrouch();
     }
-    if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat && this.callbacks.canInteract()) {
+    if ((e.code === 'Space' || e.code === 'KeyF') && !e.repeat && this.callbacks.canInteract()) {
       if (e.code === 'Space') e.preventDefault();
-      this.callbacks.onInteract(e.code === 'KeyE');
+      this.callbacks.onInteract(e.code === 'KeyF' ? 'f' : 'space');
     }
   }
 
@@ -112,7 +115,13 @@ export class ControllerInputHandler {
   }
 
   private onPointerDown(e: PointerEvent): void {
-    if (e.button !== 0 || this.isPointerLocked) return;
+    if (e.button !== 0) return;
+    if (this.isPointerLocked) {
+      if (this.callbacks.canInteract()) {
+        this.callbacks.onInteract('click');
+      }
+      return;
+    }
     this.isDragging = true;
     this.activePointerId = e.pointerId;
     this.lastDragX = e.clientX;
@@ -145,6 +154,9 @@ export class ControllerInputHandler {
     this.isDragging = false;
     this.activePointerId = null;
     if (wasClick && !this.isPointerLocked) {
+      if (this.callbacks.canInteract()) {
+        this.callbacks.onInteract('click');
+      }
       this.requestPointerLock();
     }
   }

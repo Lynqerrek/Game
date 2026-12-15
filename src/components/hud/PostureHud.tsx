@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import crouchingSvg from '../../assets/2d/crouching.svg';
 import fallingSvg from '../../assets/2d/falling.svg';
 import standingSvg from '../../assets/2d/standing.svg';
@@ -11,7 +11,7 @@ interface PostureHudProps {
   isHidden?: boolean;
 }
 
-export function PostureHud({
+export const PostureHud = memo(function PostureHud({
   isCrouched,
   isFalling = false,
   isHardLanding = false,
@@ -111,4 +111,4 @@ export function PostureHud({
       </div>
     </div>
   );
-}
+});

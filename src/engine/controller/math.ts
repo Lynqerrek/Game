@@ -7,6 +7,10 @@ export const DEG2RAD = Math.PI / 180;
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 
+export interface RaySyncState {
+  ready: boolean;
+}
+
 export interface AnimVariation {
   sign: number;
   sway: number;
@@ -14,6 +18,19 @@ export interface AnimVariation {
   dipBias: number;
   pitchBias: number;
   phase: number;
+}
+
+export interface HermiteCursor {
+  idx: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+  invDt01: number;
+  invDt12: number;
+  invDt23: number;
+  h00: number;
+  h10: number;
+  h01: number;
+  h11: number;
 }
 
 export function createAnimVariation(): AnimVariation {
@@ -51,15 +68,19 @@ export function findFrameIndex(frames: ReadonlyArray<readonly number[]>, t: numb
   return idx;
 }
 
-export function setCameraRay(
+export function ensureCameraRay(
   camera: THREE.PerspectiveCamera,
   raycaster: THREE.Raycaster,
   far: number,
+  raySync?: RaySyncState,
 ): void {
-  _rayOrigin.copy(camera.position);
-  camera.getWorldDirection(_rayDir);
-  raycaster.set(_rayOrigin, _rayDir);
-  raycaster.near = 0.05;
+  if (!raySync || !raySync.ready) {
+    _rayOrigin.copy(camera.position);
+    camera.getWorldDirection(_rayDir);
+    raycaster.set(_rayOrigin, _rayDir);
+    raycaster.near = 0.05;
+    if (raySync) raySync.ready = true;
+  }
   raycaster.far = far;
 }
 
@@ -114,58 +135,73 @@ export function catmullRom(p0: number, p1: number, p2: number, p3: number, t: nu
   );
 }
 
-function cubicHermite(v1: number, v2: number, m1: number, m2: number, u: number): number {
+export function createHermiteCursor(): HermiteCursor {
+  return {
+    idx: 0,
+    hasPrev: false,
+    hasNext: false,
+    invDt01: 0,
+    invDt12: 1,
+    invDt23: 0,
+    h00: 1,
+    h10: 0,
+    h01: 0,
+    h11: 0,
+  };
+}
+
+export function prepareHermiteCursor(
+  frames: ReadonlyArray<readonly number[]>,
+  ct: number,
+  out: HermiteCursor,
+): void {
+  const idx = findFrameIndex(frames, ct);
+  const f1 = frames[idx];
+  const f2 = frames[idx + 1];
+  const dt12 = Math.max(0.0001, f2[0] - f1[0]);
+  const u = THREE.MathUtils.clamp((ct - f1[0]) / dt12, 0, 1);
   const u2 = u * u;
   const u3 = u2 * u;
-  return (2 * u3 - 3 * u2 + 1) * v1 + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * v2 + (u3 - u2) * m2;
+
+  out.idx = idx;
+  out.invDt12 = 1 / dt12;
+  out.hasPrev = idx > 0;
+  out.invDt01 = idx > 0 ? 1 / Math.max(0.0001, f1[0] - frames[idx - 1][0]) : 0;
+  out.hasNext = idx < frames.length - 2;
+  out.invDt23 = idx < frames.length - 2 ? 1 / Math.max(0.0001, frames[idx + 2][0] - f2[0]) : 0;
+  out.h00 = 2 * u3 - 3 * u2 + 1;
+  out.h01 = -2 * u3 + 3 * u2;
+  out.h10 = (u3 - 2 * u2 + u) * dt12;
+  out.h11 = (u3 - u2) * dt12;
 }
 
-export function evalTimeHermite(
+export function evalHermiteCol(
   frames: ReadonlyArray<readonly number[]>,
-  idx: number,
+  c: HermiteCursor,
   col: number,
-  ct: number,
 ): number {
-  const f1 = frames[idx];
-  const f2 = frames[idx + 1];
-  const dt12 = Math.max(0.0001, f2[0] - f1[0]);
-  const u = THREE.MathUtils.clamp((ct - f1[0]) / dt12, 0, 1);
-  const v1 = f1[col];
-  const v2 = f2[col];
-
-  let m1 = v2 - v1;
-  if (idx > 0) {
-    const f0 = frames[idx - 1];
-    m1 = 0.5 * ((v1 - f0[col]) / Math.max(0.0001, f1[0] - f0[0]) + m1 / dt12) * dt12;
-  }
-
-  let m2 = v2 - v1;
-  if (idx < frames.length - 2) {
-    const f3 = frames[idx + 2];
-    m2 = 0.5 * (m2 / dt12 + (f3[col] - v2) / Math.max(0.0001, f3[0] - f2[0])) * dt12;
-  }
-
-  return cubicHermite(v1, v2, m1, m2, u);
+  const idx = c.idx;
+  const v1 = frames[idx][col];
+  const v2 = frames[idx + 1][col];
+  const sec12 = (v2 - v1) * c.invDt12;
+  const s1 = c.hasPrev ? 0.5 * ((v1 - frames[idx - 1][col]) * c.invDt01 + sec12) : sec12;
+  const s2 = c.hasNext ? 0.5 * (sec12 + (frames[idx + 2][col] - v2) * c.invDt23) : sec12;
+  return c.h00 * v1 + c.h10 * s1 + c.h01 * v2 + c.h11 * s2;
 }
 
-export function evalMonotoneHermite(
+export function evalMonotoneCol(
   frames: ReadonlyArray<readonly number[]>,
-  idx: number,
+  c: HermiteCursor,
   col: number,
-  ct: number,
 ): number {
-  const f1 = frames[idx];
-  const f2 = frames[idx + 1];
-  const dt12 = Math.max(0.0001, f2[0] - f1[0]);
-  const u = THREE.MathUtils.clamp((ct - f1[0]) / dt12, 0, 1);
-  const v1 = f1[col];
-  const v2 = f2[col];
-  const sec12 = (v2 - v1) / dt12;
+  const idx = c.idx;
+  const v1 = frames[idx][col];
+  const v2 = frames[idx + 1][col];
+  const sec12 = (v2 - v1) * c.invDt12;
 
   let s1 = sec12;
-  if (idx > 0) {
-    const f0 = frames[idx - 1];
-    const sec01 = (v1 - f0[col]) / Math.max(0.0001, f1[0] - f0[0]);
+  if (c.hasPrev) {
+    const sec01 = (v1 - frames[idx - 1][col]) * c.invDt01;
     if (sec01 * sec12 <= 0) {
       s1 = 0;
     } else {
@@ -176,9 +212,8 @@ export function evalMonotoneHermite(
   }
 
   let s2 = sec12;
-  if (idx < frames.length - 2) {
-    const f3 = frames[idx + 2];
-    const sec23 = (f3[col] - v2) / Math.max(0.0001, f3[0] - f2[0]);
+  if (c.hasNext) {
+    const sec23 = (frames[idx + 2][col] - v2) * c.invDt23;
     if (sec12 * sec23 <= 0) {
       s2 = 0;
     } else {
@@ -188,5 +223,5 @@ export function evalMonotoneHermite(
     }
   }
 
-  return cubicHermite(v1, v2, s1 * dt12, s2 * dt12, u);
+  return c.h00 * v1 + c.h10 * s1 + c.h01 * v2 + c.h11 * s2;
 }

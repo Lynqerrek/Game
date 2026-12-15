@@ -3,16 +3,18 @@ import { ClimbLadder } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
   createAnimVariation,
+  createHermiteCursor,
   dampCameraFov,
   DEG2RAD,
-  evalTimeHermite,
-  findFrameIndex,
+  ensureCameraRay,
+  evalHermiteCol,
+  prepareHermiteCursor,
   randomizeAnimVariation,
-  setCameraRay,
+  RaySyncState,
   syncCameraPose,
   wrapAngleDiff,
 } from './math';
-import { PlayerMotionState, resetMotionCameraOffsets } from './state';
+import { PlayerMotionState, prepareTransitionStart, settleStandingState } from './state';
 
 const LADDER_MICRO_ROLL = 0.4 * DEG2RAD;
 
@@ -52,6 +54,7 @@ export class LadderHandler {
   public activeCandidate: ClimbLadder | null = null;
 
   private readonly rayHits: THREE.Intersection[] = [];
+  private readonly cursor = createHermiteCursor();
   private readonly animVar = createAnimVariation();
   private activeLadder: ClimbLadder | null = null;
   private candidateDir: 'up' | 'down' = 'up';
@@ -75,10 +78,10 @@ export class LadderHandler {
     raycaster: THREE.Raycaster,
     state: PlayerMotionState,
     ladders: ClimbLadder[],
+    raySync?: RaySyncState,
   ): ClimbLadder | null {
     if (!state.isGrounded || this.isClimbing) return null;
 
-    let rayRange = 0;
     for (let i = 0; i < ladders.length; i++) {
       const l = ladders[i];
 
@@ -88,10 +91,7 @@ export class LadderHandler {
         const forwardDist = dx * l.outX + dz * l.outZ;
         const sideDist = Math.abs(dx * -l.outZ + dz * l.outX);
         if (forwardDist >= -0.55 && forwardDist <= 0.55 && sideDist <= 0.65) {
-          if (rayRange !== CONTROLLER_CONSTANTS.LADDER_RAY_RANGE) {
-            rayRange = CONTROLLER_CONSTANTS.LADDER_RAY_RANGE;
-            setCameraRay(camera, raycaster, rayRange);
-          }
+          ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.LADDER_RAY_RANGE, raySync);
           this.rayHits.length = 0;
           raycaster.intersectObjects(l.interactMeshes, false, this.rayHits);
           if (this.rayHits.length > 0) {
@@ -109,10 +109,7 @@ export class LadderHandler {
         const backDist = -(tx * l.outX + tz * l.outZ);
         const topSideDist = Math.abs(tx * -l.outZ + tz * l.outX);
         if (backDist >= 0.05 && backDist <= 1.25 && topSideDist <= 0.72) {
-          if (rayRange !== CONTROLLER_CONSTANTS.LADDER_TOP_RAY_RANGE) {
-            rayRange = CONTROLLER_CONSTANTS.LADDER_TOP_RAY_RANGE;
-            setCameraRay(camera, raycaster, rayRange);
-          }
+          ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.LADDER_TOP_RAY_RANGE, raySync);
           this.rayHits.length = 0;
           raycaster.intersectObjects(l.interactMeshes, false, this.rayHits);
           if (this.rayHits.length > 0) {
@@ -158,13 +155,7 @@ export class LadderHandler {
     }
     this.startPitch = state.pitch;
 
-    state.velX = 0;
-    state.velY = 0;
-    state.velZ = 0;
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
-    state.stepSmoothOffset = 0;
+    prepareTransitionStart(state);
 
     this.camX = this.originX;
     this.camY = this.originY;
@@ -199,14 +190,15 @@ export class LadderHandler {
     const rightZ = l.outX;
 
     if (this.activeDir === 'up') {
-      const idx = findFrameIndex(LADDER_FRAMES, uNorm);
+      const c = this.cursor;
+      prepareHermiteCursor(LADDER_FRAMES, uNorm, c);
       const alignP = THREE.MathUtils.clamp(uNorm / 0.14, 0, 1);
       const alignSmooth = alignP * alignP * (3 - 2 * alignP);
       state.yaw = THREE.MathUtils.lerp(this.startYaw, this.targetYaw, alignSmooth);
       state.pitch = THREE.MathUtils.lerp(this.startPitch, 0, alignSmooth);
 
-      const climbAlpha = evalTimeHermite(LADDER_FRAMES, idx, 1, uNorm);
-      const ledgeAlpha = THREE.MathUtils.clamp(evalTimeHermite(LADDER_FRAMES, idx, 2, uNorm), 0, 1);
+      const climbAlpha = evalHermiteCol(LADDER_FRAMES, c, 1);
+      const ledgeAlpha = THREE.MathUtils.clamp(evalHermiteCol(LADDER_FRAMES, c, 2), 0, 1);
       const climbHoriz = THREE.MathUtils.clamp(climbAlpha, 0, 1) * 0.48;
       const climbPosX = THREE.MathUtils.lerp(l.climbX, l.topX, climbHoriz);
       const climbPosZ = THREE.MathUtils.lerp(l.climbZ, l.topZ, climbHoriz);
@@ -219,22 +211,22 @@ export class LadderHandler {
           ? THREE.MathUtils.lerp(this.originZ, climbPosZ, alignSmooth)
           : THREE.MathUtils.lerp(climbPosZ, l.topZ, ledgeAlpha);
 
-      const sideOff = evalTimeHermite(LADDER_FRAMES, idx, 6, uNorm) * swayMult;
+      const sideOff = evalHermiteCol(LADDER_FRAMES, c, 6) * swayMult;
       this.camX = baseX + rightX * sideOff;
       this.camZ = baseZ + rightZ * sideOff;
       this.camY =
         THREE.MathUtils.lerp(this.originY, l.topY + standEye, climbAlpha) +
         v.dipBias * env +
         micro * 0.003;
-      this.pitchOffset = evalTimeHermite(LADDER_FRAMES, idx, 3, uNorm) + v.pitchBias * env;
+      this.pitchOffset = evalHermiteCol(LADDER_FRAMES, c, 3) + v.pitchBias * env;
       this.rollOffset =
-        evalTimeHermite(LADDER_FRAMES, idx, 4, uNorm) * swayMult + micro * LADDER_MICRO_ROLL;
-      this.yawOffset = evalTimeHermite(LADDER_FRAMES, idx, 5, uNorm) * swayMult;
+        evalHermiteCol(LADDER_FRAMES, c, 4) * swayMult + micro * LADDER_MICRO_ROLL;
+      this.yawOffset = evalHermiteCol(LADDER_FRAMES, c, 5) * swayMult;
 
       dampCameraFov(
         camera,
         state,
-        CONTROLLER_CONSTANTS.FOV + evalTimeHermite(LADDER_FRAMES, idx, 7, uNorm),
+        CONTROLLER_CONSTANTS.FOV + evalHermiteCol(LADDER_FRAMES, c, 7),
         16,
         dt,
       );
@@ -246,15 +238,16 @@ export class LadderHandler {
     }
 
     // Scripted descent: turn to face rungs over top edge, climb down rung-by-rung, step back onto floor
-    const idx = findFrameIndex(LADDER_DOWN_FRAMES, uNorm);
+    const c = this.cursor;
+    prepareHermiteCursor(LADDER_DOWN_FRAMES, uNorm, c);
     const alignP = THREE.MathUtils.clamp(uNorm / 0.22, 0, 1);
     const alignSmooth = alignP * alignP * (3 - 2 * alignP);
     state.yaw = THREE.MathUtils.lerp(this.startYaw, this.targetYaw, alignSmooth);
     state.pitch = THREE.MathUtils.lerp(this.startPitch, 0, alignSmooth);
 
-    const climbDownAlpha = evalTimeHermite(LADDER_DOWN_FRAMES, idx, 1, uNorm);
-    const mountAlpha = THREE.MathUtils.clamp(evalTimeHermite(LADDER_DOWN_FRAMES, idx, 2, uNorm), 0, 1);
-    const exitAlpha = THREE.MathUtils.clamp(evalTimeHermite(LADDER_DOWN_FRAMES, idx, 3, uNorm), 0, 1);
+    const climbDownAlpha = evalHermiteCol(LADDER_DOWN_FRAMES, c, 1);
+    const mountAlpha = THREE.MathUtils.clamp(evalHermiteCol(LADDER_DOWN_FRAMES, c, 2), 0, 1);
+    const exitAlpha = THREE.MathUtils.clamp(evalHermiteCol(LADDER_DOWN_FRAMES, c, 3), 0, 1);
 
     const topLadderX = THREE.MathUtils.lerp(l.climbX, l.topX, 0.48);
     const topLadderZ = THREE.MathUtils.lerp(l.climbZ, l.topZ, 0.48);
@@ -271,22 +264,22 @@ export class LadderHandler {
         ? THREE.MathUtils.lerp(this.originZ, ladderPosZ, mountAlpha)
         : THREE.MathUtils.lerp(ladderPosZ, l.bottomZ, exitAlpha);
 
-    const sideOff = evalTimeHermite(LADDER_DOWN_FRAMES, idx, 7, uNorm) * swayMult;
+    const sideOff = evalHermiteCol(LADDER_DOWN_FRAMES, c, 7) * swayMult;
     this.camX = baseX + rightX * sideOff;
     this.camZ = baseZ + rightZ * sideOff;
     this.camY =
       THREE.MathUtils.lerp(this.originY, l.bottomY + standEye, climbDownAlpha) +
       v.dipBias * env +
       micro * 0.003;
-    this.pitchOffset = evalTimeHermite(LADDER_DOWN_FRAMES, idx, 4, uNorm) + v.pitchBias * env;
+    this.pitchOffset = evalHermiteCol(LADDER_DOWN_FRAMES, c, 4) + v.pitchBias * env;
     this.rollOffset =
-      evalTimeHermite(LADDER_DOWN_FRAMES, idx, 5, uNorm) * swayMult + micro * LADDER_MICRO_ROLL;
-    this.yawOffset = evalTimeHermite(LADDER_DOWN_FRAMES, idx, 6, uNorm) * swayMult;
+      evalHermiteCol(LADDER_DOWN_FRAMES, c, 5) * swayMult + micro * LADDER_MICRO_ROLL;
+    this.yawOffset = evalHermiteCol(LADDER_DOWN_FRAMES, c, 6) * swayMult;
 
     dampCameraFov(
       camera,
       state,
-      CONTROLLER_CONSTANTS.FOV + evalTimeHermite(LADDER_DOWN_FRAMES, idx, 8, uNorm),
+      CONTROLLER_CONSTANTS.FOV + evalHermiteCol(LADDER_DOWN_FRAMES, c, 8),
       16,
       dt,
     );
@@ -299,16 +292,7 @@ export class LadderHandler {
   private finishClimb(state: PlayerMotionState, endX: number, endY: number, endZ: number): void {
     this.isClimbing = false;
     this.activeLadder = null;
-    state.posX = endX;
-    state.posZ = endZ;
-    state.feetY = endY;
-    state.fallPeakY = endY;
-    state.velX = 0;
-    state.velY = 0;
-    state.velZ = 0;
-    state.isGrounded = true;
-    state.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
-    state.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+    settleStandingState(state, endX, endY, endZ);
     state.yaw = this.targetYaw;
     state.pitch = 0;
     this.pitchOffset = 0;

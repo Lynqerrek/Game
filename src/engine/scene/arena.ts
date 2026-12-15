@@ -1,12 +1,19 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox, VaultWall } from '../types';
+import {
+  attachInvisibleHitBox,
+  makeBoxPart,
+  mergeStaticParts,
+  ResourceTracker,
+  SharedSceneMaterials,
+} from './meshHelpers';
 import { makeGridTexture } from './textures';
 
 export interface ArenaBuildContext {
   scene: THREE.Scene;
   maxAnisotropy: number;
-  track: <T extends { dispose: () => void }>(res: T) => T;
+  track: ResourceTracker;
+  materials: SharedSceneMaterials;
   colliders: ColliderBox[];
   vaultWalls: VaultWall[];
 }
@@ -15,12 +22,13 @@ export function buildArenaGeometry({
   scene,
   maxAnisotropy,
   track,
+  materials,
   colliders,
   vaultWalls,
 }: ArenaBuildContext): void {
   const floorTex = track(makeGridTexture(maxAnisotropy));
   const matFloor = track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }));
-  const matWall = track(new THREE.MeshStandardMaterial({ color: 0x384152, roughness: 0.78 }));
+  const matWall = materials.wall;
   const matStep = track(new THREE.MeshStandardMaterial({ color: 0x525e73, roughness: 0.72 }));
   const matCrouch = track(new THREE.MeshStandardMaterial({ color: 0x6b5a4e, roughness: 0.75 }));
   const matVaultWall = track(new THREE.MeshStandardMaterial({ color: 0x7a4f3d, roughness: 0.80 }));
@@ -48,8 +56,7 @@ export function buildArenaGeometry({
     sz: number,
     mat: THREE.Material,
   ) => {
-    const geom = new THREE.BoxGeometry(sx, sy, sz);
-    geom.translate(cx, cy, cz);
+    const geom = makeBoxPart(cx, cy, cz, sx, sy, sz);
     let list = geomBuckets.get(mat);
     if (!list) {
       list = [];
@@ -67,7 +74,7 @@ export function buildArenaGeometry({
     sy: number,
     sz: number,
     mat: THREE.Material,
-  ): THREE.Mesh => {
+  ) => {
     const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(sx, sy, sz)), mat);
     mesh.position.set(cx, cy, cz);
     mesh.castShadow = true;
@@ -76,7 +83,6 @@ export function buildArenaGeometry({
     mesh.updateMatrix();
     scene.add(mesh);
     pushCollider(cx, cy, cz, sx, sy, sz);
-    return mesh;
   };
 
   // Ground
@@ -98,15 +104,8 @@ export function buildArenaGeometry({
   addVaultPiece(0, 1.08, 2.225, 1.63, 0.08, 0.5, matVaultLedge);
 
   // Invisible raycast use box covering the vault wall with a short 0.14m zone above the 1.12m ledge
-  const matVaultHit = track(new THREE.MeshBasicMaterial({ visible: false }));
-  const vaultHit = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 1.26, 0.62)), matVaultHit);
-  vaultHit.position.set(0, 0.63, 2.225);
-  vaultHit.castShadow = false;
-  vaultHit.receiveShadow = false;
-  vaultHit.matrixAutoUpdate = false;
-  vaultHit.updateMatrix();
+  const vaultHit = attachInvisibleHitBox(track, scene, materials.hit, 1.75, 1.26, 0.62, 0, 0.63, 2.225);
   vaultHit.updateMatrixWorld(true);
-  scene.add(vaultHit);
 
   vaultWalls.push({
     minX: -0.775,
@@ -144,13 +143,6 @@ export function buildArenaGeometry({
 
   // Emit 1 merged static mesh per material
   for (const [mat, parts] of geomBuckets) {
-    const merged = track(mergeGeometries(parts, false));
-    for (let i = 0; i < parts.length; i++) parts[i].dispose();
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    scene.add(mesh);
+    mergeStaticParts(track, scene, parts, mat);
   }
 }

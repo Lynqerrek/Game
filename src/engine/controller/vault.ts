@@ -6,13 +6,14 @@ import {
   createAnimVariation,
   dampCameraFov,
   DEG2RAD,
+  ensureCameraRay,
   findFrameIndex,
   randomizeAnimVariation,
-  setCameraRay,
+  RaySyncState,
   syncCameraPose,
   wrapAngleDiff,
 } from './math';
-import { PlayerMotionState, resetMotionCameraOffsets } from './state';
+import { PlayerMotionState, prepareTransitionStart } from './state';
 
 const VAULT_ALIGN_PITCH = -4 * DEG2RAD;
 const VAULT_MICRO_ROLL = 0.35 * DEG2RAD;
@@ -62,10 +63,10 @@ export class VaultHandler {
     raycaster: THREE.Raycaster,
     state: PlayerMotionState,
     vaultWalls: VaultWall[],
+    raySync?: RaySyncState,
   ): VaultWall | null {
     if (!state.isGrounded) return null;
 
-    let rayReady = false;
     for (let i = 0; i < vaultWalls.length; i++) {
       const w = vaultWalls[i];
       if (state.posX < w.minX - 0.2 || state.posX > w.maxX + 0.2) continue;
@@ -73,11 +74,7 @@ export class VaultHandler {
       const distOutside = state.posZ > centerZ ? state.posZ - w.maxZ : w.minZ - state.posZ;
       if (distOutside < 0 || distOutside > 0.85) continue;
 
-      if (!rayReady) {
-        setCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.VAULT_RAY_RANGE);
-        rayReady = true;
-      }
-
+      ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.VAULT_RAY_RANGE, raySync);
       this.rayHits.length = 0;
       raycaster.intersectObjects(w.meshes, false, this.rayHits);
       if (this.rayHits.length > 0) return w;
@@ -106,12 +103,7 @@ export class VaultHandler {
     this.targetYaw = state.yaw + wrapAngleDiff(fromSouth ? 0 : Math.PI, state.yaw);
     this.startPitch = state.pitch;
 
-    state.velX = 0;
-    state.velY = 0;
-    state.velZ = 0;
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
+    prepareTransitionStart(state);
 
     this.anchorX = w.centerX;
     this.startZ = fromSouth ? w.maxZ + anchorOffset : w.minZ - anchorOffset;

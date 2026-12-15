@@ -3,17 +3,23 @@ import { HidingLocker } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
   createAnimVariation,
+  createHermiteCursor,
   dampCameraFov,
   DEG2RAD,
-  evalTimeHermite,
-  findFrameIndex,
+  ensureCameraRay,
+  evalHermiteCol,
   moveTowards,
+  prepareHermiteCursor,
   randomizeAnimVariation,
-  setCameraRay,
+  RaySyncState,
   syncCameraPose,
   wrapAngleDiff,
 } from './math';
-import { PlayerMotionState, resetMotionCameraOffsets } from './state';
+import {
+  PlayerMotionState,
+  prepareTransitionStart,
+  settleStandingState,
+} from './state';
 
 const LOCKER_ENTER_TURN_ROLL = 1.8 * DEG2RAD;
 const LOCKER_EXIT_TURN_ROLL = 1.1 * DEG2RAD;
@@ -56,6 +62,7 @@ export class LockerHandler {
   public activeCandidate: HidingLocker | null = null;
 
   private readonly rayHits: THREE.Intersection[] = [];
+  private readonly cursor = createHermiteCursor();
   private readonly enterFrames: LockerFrame[] = createEnterFrameBuffer();
   private readonly exitFrames: LockerFrame[] = createExitFrameBuffer();
   private readonly animVar = createAnimVariation();
@@ -78,15 +85,19 @@ export class LockerHandler {
   private yawOffset = 0;
   private rollOffset = 0;
 
+  public isAnimating(): boolean {
+    return this.phase === 'entering' || this.phase === 'exiting';
+  }
+
   public findCandidate(
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
     state: PlayerMotionState,
     lockers: HidingLocker[],
+    raySync?: RaySyncState,
   ): HidingLocker | null {
     if (this.phase !== 'none' || !state.isGrounded) return null;
 
-    let rayReady = false;
     for (let i = 0; i < lockers.length; i++) {
       const l = lockers[i];
       const dx = state.posX - l.centerX;
@@ -95,11 +106,7 @@ export class LockerHandler {
       const sideDist = Math.abs(dx * -l.outZ + dz * l.outX);
       if (forwardDist < 0.42 || forwardDist > 2.25 || sideDist > 1.05) continue;
 
-      if (!rayReady) {
-        setCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.HIDE_RAY_RANGE);
-        rayReady = true;
-      }
-
+      ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.HIDE_RAY_RANGE, raySync);
       this.rayHits.length = 0;
       raycaster.intersectObjects(l.interactMeshes, false, this.rayHits);
       if (this.rayHits.length > 0) return l;
@@ -148,13 +155,7 @@ export class LockerHandler {
     this.outYaw = this.intoYaw + this.animVar.sign * Math.PI;
     this.startPitch = state.pitch;
 
-    state.velX = 0;
-    state.velY = 0;
-    state.velZ = 0;
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
-    state.stepSmoothOffset = 0;
+    prepareTransitionStart(state);
 
     this.frontX = l.centerX + l.outX * l.frontAnchorDist;
     this.frontZ = l.centerZ + l.outZ * l.frontAnchorDist;
@@ -229,14 +230,15 @@ export class LockerHandler {
     const evalT = Math.min(baseDur, this.timer / v.durScale);
     const uNorm = evalT / baseDur;
     const frames = this.enterFrames;
-    const idx = findFrameIndex(frames, evalT);
+    const c = this.cursor;
+    prepareHermiteCursor(frames, evalT, c);
 
     const env = Math.sin(uNorm * Math.PI);
     const micro = Math.sin(uNorm * 16 + v.phase) * env;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.32) / 0.68, 0, 1) * Math.PI);
 
-    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, evalT), 0, 1);
-    const yawAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, evalT), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
+    const yawAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
 
     let baseX: number;
     let baseZ: number;
@@ -259,28 +261,23 @@ export class LockerHandler {
       state.pitch = 0;
     }
 
-    const sideOff = evalTimeHermite(frames, idx, 7, evalT) * v.sway;
+    const sideOff = evalHermiteCol(frames, c, 7) * v.sway;
     this.camX = baseX - l.outZ * sideOff;
-    this.camY = evalTimeHermite(frames, idx, 3, evalT) + v.dipBias * env + micro * 0.004;
+    this.camY = evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.004;
     this.camZ = baseZ + l.outX * sideOff;
-    this.pitchOffset = evalTimeHermite(frames, idx, 4, evalT) + v.pitchBias * env;
+    this.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
     this.rollOffset =
-      evalTimeHermite(frames, idx, 5, evalT) * v.sway +
+      evalHermiteCol(frames, c, 5) * v.sway +
       v.sign * LOCKER_ENTER_TURN_ROLL * turnBias +
       micro * LOCKER_MICRO_ROLL_ENTER;
-    this.yawOffset = evalTimeHermite(frames, idx, 6, evalT) * v.sway;
+    this.yawOffset = evalHermiteCol(frames, c, 6) * v.sway;
 
-    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108) * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalTimeHermite(frames, idx, 9, evalT), 16, dt);
+    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteCol(frames, c, 8), 0, 108) * DEG2RAD;
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 9), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
-      state.posX = this.insideX;
-      state.posZ = this.insideZ;
-      state.feetY = l.floorY;
-      state.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
-      state.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
-      state.isGrounded = true;
+      settleStandingState(state, this.insideX, l.floorY, this.insideZ);
       state.yaw = this.outYaw;
       state.pitch = 0;
       this.pitchOffset = 0;
@@ -303,45 +300,37 @@ export class LockerHandler {
     const evalT = Math.min(baseDur, this.timer / v.durScale);
     const uNorm = evalT / baseDur;
     const frames = this.exitFrames;
-    const idx = findFrameIndex(frames, evalT);
+    const c = this.cursor;
+    prepareHermiteCursor(frames, evalT, c);
 
     const env = Math.sin(uNorm * Math.PI);
     const micro = Math.sin(uNorm * 14 + v.phase) * env;
-    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, evalT), 0, 1);
-    const lookAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, evalT), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
+    const lookAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
 
     state.yaw = THREE.MathUtils.lerp(this.startYaw, this.outYaw, lookAlpha);
     state.pitch = THREE.MathUtils.lerp(this.startPitch, 0, lookAlpha);
 
-    const sideOff = evalTimeHermite(frames, idx, 7, evalT) * v.sway;
+    const sideOff = evalHermiteCol(frames, c, 7) * v.sway;
     this.camX = THREE.MathUtils.lerp(this.insideX, this.frontX, pathAlpha) - l.outZ * sideOff;
-    this.camY = evalTimeHermite(frames, idx, 3, evalT) + v.dipBias * env + micro * 0.003;
+    this.camY = evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003;
     this.camZ = THREE.MathUtils.lerp(this.insideZ, this.frontZ, pathAlpha) + l.outX * sideOff;
-    this.pitchOffset = evalTimeHermite(frames, idx, 4, evalT) + v.pitchBias * env;
+    this.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
     this.rollOffset =
-      evalTimeHermite(frames, idx, 5, evalT) * v.sway +
+      evalHermiteCol(frames, c, 5) * v.sway +
       v.sign * LOCKER_EXIT_TURN_ROLL * env +
       micro * LOCKER_MICRO_ROLL_EXIT;
-    this.yawOffset = evalTimeHermite(frames, idx, 6, evalT) * v.sway;
+    this.yawOffset = evalHermiteCol(frames, c, 6) * v.sway;
 
-    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108) * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalTimeHermite(frames, idx, 9, evalT), 16, dt);
+    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteCol(frames, c, 8), 0, 108) * DEG2RAD;
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 9), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       l.doorPivot.rotation.y = 0;
       l.doorCollider.disabled = false;
       this.phase = 'none';
       this.activeLocker = null;
-      state.posX = this.frontX;
-      state.posZ = this.frontZ;
-      state.feetY = 0;
-      state.fallPeakY = 0;
-      state.velX = 0;
-      state.velY = 0;
-      state.velZ = 0;
-      state.isGrounded = true;
-      state.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
-      state.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      settleStandingState(state, this.frontX, 0, this.frontZ);
       this.pitchOffset = 0;
       this.rollOffset = 0;
       this.yawOffset = 0;

@@ -1,10 +1,17 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox, SceneDoor } from '../types';
+import {
+  makeBoxPart,
+  mergeStaticParts,
+  pushLocalCollider,
+  ResourceTracker,
+  SharedSceneMaterials,
+} from './meshHelpers';
 
 export interface DoorBuildContext {
   scene: THREE.Scene;
-  track: <T extends { dispose: () => void }>(res: T) => T;
+  track: ResourceTracker;
+  materials: SharedSceneMaterials;
   colliders: ColliderBox[];
   doors: SceneDoor[];
   cx: number;
@@ -15,6 +22,7 @@ export interface DoorBuildContext {
 export function buildDoorWithWalls({
   scene,
   track,
+  materials,
   colliders,
   doors,
   cx,
@@ -30,7 +38,6 @@ export function buildDoorWithWalls({
   const doorH = openingH - jambT; // 2.11m leaf height
   const doorT = 0.055;
 
-  const matWall = track(new THREE.MeshStandardMaterial({ color: 0x384152, roughness: 0.78 }));
   const matFrame = track(new THREE.MeshStandardMaterial({ color: 0x3a281d, roughness: 0.74 }));
   const matDoor = track(new THREE.MeshStandardMaterial({ color: 0x6b472f, roughness: 0.72 }));
   const matHandle = track(
@@ -46,8 +53,7 @@ export function buildDoorWithWalls({
 
   const cosR = Math.cos(rotY);
   const sinR = Math.sin(rotY);
-
-  const pushLocalCollider = (
+  const addCollider = (
     lx: number,
     ly: number,
     lz: number,
@@ -55,68 +61,24 @@ export function buildDoorWithWalls({
     sy: number,
     sz: number,
     disabled = false,
-  ): ColliderBox => {
-    const wx = cx + lx * cosR + lz * sinR;
-    const wz = cz - lx * sinR + lz * cosR;
-    const worldSx = Math.abs(sx * cosR) + Math.abs(sz * sinR);
-    const worldSz = Math.abs(sx * sinR) + Math.abs(sz * cosR);
-    const box: ColliderBox = {
-      minX: wx - worldSx * 0.5,
-      maxX: wx + worldSx * 0.5,
-      minY: ly - sy * 0.5,
-      maxY: ly + sy * 0.5,
-      minZ: wz - worldSz * 0.5,
-      maxZ: wz + worldSz * 0.5,
-      disabled,
-    };
-    colliders.push(box);
-    return box;
-  };
-
-  const makeBoxPart = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-  ): THREE.BufferGeometry => {
-    const g = new THREE.BoxGeometry(sx, sy, sz);
-    g.translate(lx, ly, lz);
-    return g;
-  };
-
-  const mergeParts = (
-    parent: THREE.Object3D,
-    parts: THREE.BufferGeometry[],
-    mat: THREE.Material,
-  ): THREE.Mesh => {
-    const merged = track(mergeGeometries(parts, false));
-    for (let i = 0; i < parts.length; i++) parts[i].dispose();
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    parent.add(mesh);
-    return mesh;
-  };
+  ) => pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
 
   // Flanking walls, doorway header, and left corner return wall
   const halfOpenW = openingW * 0.5;
   const leftWallMinX = -3.20;
-  const leftWallW = -halfOpenW - leftWallMinX; // 2.64m
-  const leftWallCx = (leftWallMinX - halfOpenW) * 0.5; // -1.88m
+  const leftWallW = -halfOpenW - leftWallMinX;
+  const leftWallCx = (leftWallMinX - halfOpenW) * 0.5;
   const rightWallMaxX = 4.00;
-  const rightWallW = rightWallMaxX - halfOpenW; // 3.44m
-  const rightWallCx = (halfOpenW + rightWallMaxX) * 0.5; // +2.28m
+  const rightWallW = rightWallMaxX - halfOpenW;
+  const rightWallCx = (halfOpenW + rightWallMaxX) * 0.5;
   const headerH = wallH - openingH;
   const headerCy = openingH + headerH * 0.5;
   const returnLen = 1.67;
   const returnCx = leftWallMinX + wallT * 0.5;
   const returnCz = -(wallT * 0.5 + returnLen * 0.5);
 
-  mergeParts(
+  mergeStaticParts(
+    track,
     group,
     [
       makeBoxPart(leftWallCx, wallH * 0.5, 0, leftWallW, wallH, wallT),
@@ -124,16 +86,17 @@ export function buildDoorWithWalls({
       makeBoxPart(0, headerCy, 0, openingW, headerH, wallT),
       makeBoxPart(returnCx, wallH * 0.5, returnCz, wallT, wallH, returnLen),
     ],
-    matWall,
+    materials.wall,
   );
-  pushLocalCollider(leftWallCx, wallH * 0.5, 0, leftWallW, wallH, wallT);
-  pushLocalCollider(rightWallCx, wallH * 0.5, 0, rightWallW, wallH, wallT);
-  pushLocalCollider(0, headerCy, 0, openingW, headerH, wallT);
-  pushLocalCollider(returnCx, wallH * 0.5, returnCz, wallT, wallH, returnLen);
+  addCollider(leftWallCx, wallH * 0.5, 0, leftWallW, wallH, wallT);
+  addCollider(rightWallCx, wallH * 0.5, 0, rightWallW, wallH, wallT);
+  addCollider(0, headerCy, 0, openingW, headerH, wallT);
+  addCollider(returnCx, wallH * 0.5, returnCz, wallT, wallH, returnLen);
 
   // Door frame jambs + lintel trim
   const frameD = wallT + 0.04;
-  mergeParts(
+  mergeStaticParts(
+    track,
     group,
     [
       makeBoxPart(-halfOpenW + jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD),
@@ -142,8 +105,8 @@ export function buildDoorWithWalls({
     ],
     matFrame,
   );
-  pushLocalCollider(-halfOpenW + jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD);
-  pushLocalCollider(halfOpenW - jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD);
+  addCollider(-halfOpenW + jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD);
+  addCollider(halfOpenW - jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD);
 
   // Hinged door leaf pivoted on left jamb inner edge
   const hingeX = -doorW * 0.5;
@@ -152,7 +115,8 @@ export function buildDoorWithWalls({
   group.add(doorPivot);
 
   const leafCx = doorW * 0.5;
-  const doorMesh = mergeParts(
+  const doorMesh = mergeStaticParts(
+    track,
     doorPivot,
     [
       makeBoxPart(leafCx, doorH * 0.5, 0, doorW, doorH, 0.036),
@@ -165,9 +129,9 @@ export function buildDoorWithWalls({
     matDoor,
   );
 
-  // Escutcheon backplates on door + animated lever handle pivot
   const handleX = doorW - 0.11;
-  const plateMesh = mergeParts(
+  const plateMesh = mergeStaticParts(
+    track,
     doorPivot,
     [
       makeBoxPart(handleX, 1.02, doorT * 0.5 + 0.016, 0.04, 0.14, 0.028),
@@ -180,7 +144,8 @@ export function buildDoorWithWalls({
   handlePivot.position.set(handleX, 1.02, 0);
   doorPivot.add(handlePivot);
 
-  const handleMesh = mergeParts(
+  const handleMesh = mergeStaticParts(
+    track,
     handlePivot,
     [
       makeBoxPart(-0.045, 0, doorT * 0.5 + 0.042, 0.11, 0.024, 0.024),
@@ -189,23 +154,13 @@ export function buildDoorWithWalls({
     matHandle,
   );
 
-  // Granny-style colliders: active only when settled closed or settled open on either side (disabled mid-swing)
-  const closedCollider = pushLocalCollider(0, doorH * 0.5, 0, doorW + 0.02, doorH, doorT + 0.02, false);
-  const openNegCollider = pushLocalCollider(hingeX, doorH * 0.5, -doorW * 0.5, doorT + 0.02, doorH, doorW, true);
-  const openPosCollider = pushLocalCollider(hingeX, doorH * 0.5, doorW * 0.5, doorT + 0.02, doorH, doorW, true);
-
-  const hingeWorldX = cx + hingeX * cosR;
-  const hingeWorldZ = cz - hingeX * sinR;
+  const closedCollider = addCollider(0, doorH * 0.5, 0, doorW + 0.02, doorH, doorT + 0.02, false);
+  const openNegCollider = addCollider(hingeX, doorH * 0.5, -doorW * 0.5, doorT + 0.02, doorH, doorW, true);
+  const openPosCollider = addCollider(hingeX, doorH * 0.5, doorW * 0.5, doorT + 0.02, doorH, doorW, true);
 
   doors.push({
     centerX: cx,
     centerZ: cz,
-    rotY,
-    hingeX: hingeWorldX,
-    hingeZ: hingeWorldZ,
-    doorW,
-    doorH,
-    doorHalfT: doorT * 0.5,
     fwdX: sinR,
     fwdZ: cosR,
     doorPivot,
@@ -215,8 +170,6 @@ export function buildDoorWithWalls({
     isAnimating: false,
     isOpeningAnim: true,
     animTime: 0,
-    animDurScale: 1,
-    animBounceScale: 1,
     fromAngle: 0,
     toAngle: 0,
     closedCollider,

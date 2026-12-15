@@ -87,12 +87,6 @@ export interface ClimbLadder {
 export interface SceneDoor {
   centerX: number;
   centerZ: number;
-  rotY: number;
-  hingeX: number;
-  hingeZ: number;
-  doorW: number;
-  doorH: number;
-  doorHalfT: number;
   fwdX: number;
   fwdZ: number;
   doorPivot: THREE.Object3D;
@@ -102,8 +96,6 @@ export interface SceneDoor {
   isAnimating: boolean;
   isOpeningAnim: boolean;
   animTime: number;
-  animDurScale: number;
-  animBounceScale: number;
   fromAngle: number;
   toAngle: number;
   closedCollider: ColliderBox;

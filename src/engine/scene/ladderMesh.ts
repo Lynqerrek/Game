@@ -1,10 +1,17 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ClimbLadder, ColliderBox } from '../types';
+import {
+  attachInvisibleHitBox,
+  makeBoxPart,
+  mergeStaticParts,
+  ResourceTracker,
+  SharedSceneMaterials,
+} from './meshHelpers';
 
 export interface LadderBuildContext {
   scene: THREE.Scene;
-  track: <T extends { dispose: () => void }>(res: T) => T;
+  track: ResourceTracker;
+  materials: SharedSceneMaterials;
   colliders: ColliderBox[];
   ladders: ClimbLadder[];
   edgeX: number;
@@ -16,6 +23,7 @@ export interface LadderBuildContext {
 export function buildClimbLadder({
   scene,
   track,
+  materials,
   colliders,
   ladders,
   edgeX,
@@ -52,24 +60,15 @@ export function buildClimbLadder({
   group.updateMatrix();
   scene.add(group);
 
-  const mergeStatic = (parts: THREE.BufferGeometry[], mat: THREE.Material): THREE.Mesh => {
-    const merged = track(mergeGeometries(parts, false));
-    for (let i = 0; i < parts.length; i++) parts[i].dispose();
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    group.add(mesh);
-    return mesh;
-  };
-
-  const makeRail = (x: number) => {
-    const g = new THREE.BoxGeometry(0.055, railLength, 0.08);
-    g.translate(x, railLength * 0.5, 0);
-    return g;
-  };
-  mergeStatic([makeRail(-railHalfW), makeRail(railHalfW)], matRail);
+  mergeStaticParts(
+    track,
+    group,
+    [
+      makeBoxPart(-railHalfW, railLength * 0.5, 0, 0.055, railLength, 0.08),
+      makeBoxPart(railHalfW, railLength * 0.5, 0, 0.055, railLength, 0.08),
+    ],
+    matRail,
+  );
 
   const climbHeight = Math.hypot(leanOut, topY);
   const rungParts: THREE.BufferGeometry[] = [];
@@ -79,24 +78,19 @@ export function buildClimbLadder({
     g.translate(0, 0.28 + (i / (rungCount - 1)) * (climbHeight - 0.42), 0);
     rungParts.push(g);
   }
-  mergeStatic(rungParts, matRung);
+  mergeStaticParts(track, group, rungParts, matRung);
 
-  // Invisible raycast proxy box covering rails, rungs, open gaps, and top-entry gaze zone (material.visible=false skips WebGL draw)
-  const matHit = track(new THREE.MeshBasicMaterial({ visible: false }));
-  const hitHeight = climbHeight + 1.25;
-  const hitGeom = track(new THREE.BoxGeometry(railSpanW + 0.44, hitHeight, 0.42));
-  hitGeom.translate(0, hitHeight * 0.5, 0);
-  const hitMesh = new THREE.Mesh(hitGeom, matHit);
-  hitMesh.castShadow = false;
-  hitMesh.receiveShadow = false;
-  hitMesh.matrixAutoUpdate = false;
-  hitMesh.updateMatrix();
-  group.add(hitMesh);
+  // Invisible raycast proxy box covering rails, rungs, open gaps, and top-entry gaze zone
+  const hitMesh = attachInvisibleHitBox(
+    track,
+    group,
+    materials.hit,
+    railSpanW + 0.44,
+    climbHeight + 1.25,
+    0.42,
+  );
   group.updateMatrixWorld(true);
 
-  const interactMeshes: THREE.Object3D[] = [hitMesh];
-
-  // Narrow base/body collider up to just below topY so walking/jumping off the top edge stays unobstructed
   const colHalfX = Math.abs(Math.cos(rotY) * (railHalfW + 0.04)) + Math.abs(outX * (leanOut * 0.5 + 0.06));
   const colHalfZ = Math.abs(Math.sin(rotY) * (railHalfW + 0.04)) + Math.abs(outZ * (leanOut * 0.5 + 0.06));
   const midX = edgeX + outX * (leanOut * 0.5);
@@ -122,6 +116,6 @@ export function buildClimbLadder({
     outX,
     outZ,
     intoYaw,
-    interactMeshes,
+    interactMeshes: [hitMesh],
   });
 }

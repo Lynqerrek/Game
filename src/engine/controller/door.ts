@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ColliderBox, SceneDoor } from '../types';
 import { circleIntersectsAABB, resolveHorizontalCollisions } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { DEG2RAD, setCameraRay } from './math';
+import { DEG2RAD, ensureCameraRay, RaySyncState } from './math';
 import { PlayerMotionState } from './state';
 
 const HANDLE_PRESS_RAD = 16 * DEG2RAD;
@@ -17,23 +17,20 @@ export class DoorHandler {
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
     doors: SceneDoor[],
+    raySync?: RaySyncState,
   ): SceneDoor | null {
-    let rayReady = false;
     const camX = camera.position.x;
     const camZ = camera.position.z;
+    const maxCenterDist = CONTROLLER_CONSTANTS.DOOR_RAY_RANGE + 0.85;
 
     for (let i = 0; i < doors.length; i++) {
       const d = doors[i];
       if (d.isAnimating) continue;
-      if (Math.hypot(camX - d.centerX, camZ - d.centerZ) > CONTROLLER_CONSTANTS.DOOR_RAY_RANGE + 0.85) {
+      if (Math.hypot(camX - d.centerX, camZ - d.centerZ) > maxCenterDist) {
         continue;
       }
 
-      if (!rayReady) {
-        setCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.DOOR_RAY_RANGE);
-        rayReady = true;
-      }
-
+      ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.DOOR_RAY_RANGE, raySync);
       this.rayHits.length = 0;
       raycaster.intersectObjects(d.interactMeshes, false, this.rayHits);
       if (this.rayHits.length > 0) return d;

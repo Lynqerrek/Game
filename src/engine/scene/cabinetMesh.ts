@@ -1,10 +1,18 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CabinetVariant, ColliderBox, HidingCabinet } from '../types';
+import {
+  attachInvisibleHitBox,
+  makeBoxPart,
+  mergeStaticParts,
+  pushLocalCollider,
+  ResourceTracker,
+  SharedSceneMaterials,
+} from './meshHelpers';
 
 export interface CabinetBuildContext {
   scene: THREE.Scene;
-  track: <T extends { dispose: () => void }>(res: T) => T;
+  track: ResourceTracker;
+  materials: SharedSceneMaterials;
   colliders: ColliderBox[];
   cabinets: HidingCabinet[];
   cx: number;
@@ -16,6 +24,7 @@ export interface CabinetBuildContext {
 export function buildHidingCabinet({
   scene,
   track,
+  materials,
   colliders,
   cabinets,
   cx,
@@ -43,17 +52,11 @@ export function buildHidingCabinet({
       roughness: 0.78,
     }),
   );
-  const matInside = track(new THREE.MeshStandardMaterial({ color: 0x24211e, roughness: 0.9 }));
-  const matCounter = track(new THREE.MeshStandardMaterial({ color: 0x9b9286, roughness: 0.65 }));
   const matDoor = track(
     new THREE.MeshStandardMaterial({
       color: isDouble ? 0x718074 : 0x827566,
       roughness: 0.7,
     }),
-  );
-  const matTrim = track(new THREE.MeshStandardMaterial({ color: 0x3b332b, roughness: 0.76 }));
-  const matHardware = track(
-    new THREE.MeshStandardMaterial({ color: 0xc4a464, roughness: 0.36, metalness: 0.72 }),
   );
 
   const group = new THREE.Group();
@@ -65,8 +68,7 @@ export function buildHidingCabinet({
 
   const cosR = Math.cos(rotY);
   const sinR = Math.sin(rotY);
-
-  const pushLocalCollider = (
+  const addCollider = (
     lx: number,
     ly: number,
     lz: number,
@@ -74,67 +76,24 @@ export function buildHidingCabinet({
     sy: number,
     sz: number,
     disabled = false,
-  ): ColliderBox => {
-    const wx = cx + lx * cosR + lz * sinR;
-    const wz = cz - lx * sinR + lz * cosR;
-    const worldSx = Math.abs(sx * cosR) + Math.abs(sz * sinR);
-    const worldSz = Math.abs(sx * sinR) + Math.abs(sz * cosR);
-    const box: ColliderBox = {
-      minX: wx - worldSx * 0.5,
-      maxX: wx + worldSx * 0.5,
-      minY: ly - sy * 0.5,
-      maxY: ly + sy * 0.5,
-      minZ: wz - worldSz * 0.5,
-      maxZ: wz + worldSz * 0.5,
-      disabled,
-    };
-    colliders.push(box);
-    return box;
-  };
-
-  const makeBoxPart = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-  ): THREE.BufferGeometry => {
-    const geom = new THREE.BoxGeometry(sx, sy, sz);
-    geom.translate(lx, ly, lz);
-    return geom;
-  };
-
-  const mergeParts = (
-    parent: THREE.Object3D,
-    parts: THREE.BufferGeometry[],
-    mat: THREE.Material,
-  ): THREE.Mesh => {
-    const merged = track(mergeGeometries(parts, false));
-    for (let i = 0; i < parts.length; i++) parts[i].dispose();
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    parent.add(mesh);
-    return mesh;
-  };
+  ) => pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
 
   // Interior floor + back wall
-  const insideMesh = mergeParts(
+  mergeStaticParts(
+    track,
     group,
     [
       makeBoxPart(0, floorT * 0.5, 0, W, floorT, D),
       makeBoxPart(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT),
     ],
-    matInside,
+    materials.cabinetInside,
   );
-  pushLocalCollider(0, floorT * 0.5, 0, W, floorT, D);
-  pushLocalCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
+  addCollider(0, floorT * 0.5, 0, W, floorT, D);
+  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
 
-  // Exterior cabinet body (top brace, side walls, recessed toe-kick)
-  const bodyMesh = mergeParts(
+  // Exterior cabinet body
+  mergeStaticParts(
+    track,
     group,
     [
       makeBoxPart(0, H - wallT * 0.5, 0, W, wallT, D),
@@ -143,20 +102,21 @@ export function buildHidingCabinet({
     ],
     matBody,
   );
-  pushLocalCollider(0, H - wallT * 0.5, 0, W, wallT, D);
-  pushLocalCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
-  pushLocalCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
+  addCollider(0, H - wallT * 0.5, 0, W, wallT, D);
+  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
+  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
 
   // Kitchen countertop slab + backsplash strip
-  const counterMesh = mergeParts(
+  mergeStaticParts(
+    track,
     group,
     [
       makeBoxPart(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05),
       makeBoxPart(0, H + counterH + 0.04, -halfD + 0.02, W + 0.06, 0.08, 0.04),
     ],
-    matCounter,
+    materials.cabinetCounter,
   );
-  pushLocalCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05);
+  addCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05);
 
   const doorZ = halfD - doorT * 0.5;
   const holeMinY = 0.54;
@@ -184,7 +144,8 @@ export function buildHidingCabinet({
     const leftStileW = Math.max(0.03, holeMinX - minX);
     const rightStileW = Math.max(0.03, maxX - holeMaxX);
 
-    const doorMesh = mergeParts(
+    mergeStaticParts(
+      track,
       pivot,
       [
         makeBoxPart(cxLocal, (floorT + holeMinY) * 0.5, 0, leafW, holeMinY - floorT, doorT),
@@ -195,22 +156,18 @@ export function buildHidingCabinet({
       matDoor,
     );
 
-    // Recessed shaker panel trim on lower door face
-    const trimMesh = mergeParts(
+    mergeStaticParts(
+      track,
       pivot,
-      [
-        makeBoxPart(cxLocal, 0.29, doorT * 0.5 + 0.006, leafW - 0.12, 0.34, 0.012),
-      ],
-      matTrim,
+      [makeBoxPart(cxLocal, 0.29, doorT * 0.5 + 0.006, leafW - 0.12, 0.34, 0.012)],
+      materials.cabinetTrim,
     );
 
-    // Brass knob / pull handle
-    const handleMesh = mergeParts(
+    mergeStaticParts(
+      track,
       pivot,
-      [
-        makeBoxPart(knobLocalX, 0.72, doorT * 0.5 + 0.02, 0.03, 0.09, 0.032),
-      ],
-      matHardware,
+      [makeBoxPart(knobLocalX, 0.72, doorT * 0.5 + 0.02, 0.03, 0.09, 0.032)],
+      materials.cabinetHardware,
     );
 
     return pivot;
@@ -228,19 +185,17 @@ export function buildHidingCabinet({
     leftDoorPivot = buildDoorLeaf(-halfW + wallT, 1, innerW, innerW * 0.5, 0.34, innerW - 0.08);
   }
 
-  const doorCollider = pushLocalCollider(0, wallCenterY, doorZ, innerW, innerH, doorT, false);
+  const doorCollider = addCollider(0, wallCenterY, doorZ, innerW, innerH, doorT, false);
 
   // Invisible raycast use box covering cabinet body, countertop, doors, and peek slits
-  const matHit = track(new THREE.MeshBasicMaterial({ visible: false }));
-  const hitH = H + counterH + 0.14;
-  const hitGeom = track(new THREE.BoxGeometry(W + 0.16, hitH, D + 0.16));
-  hitGeom.translate(0, hitH * 0.5, 0);
-  const hitMesh = new THREE.Mesh(hitGeom, matHit);
-  hitMesh.castShadow = false;
-  hitMesh.receiveShadow = false;
-  hitMesh.matrixAutoUpdate = false;
-  hitMesh.updateMatrix();
-  group.add(hitMesh);
+  const hitMesh = attachInvisibleHitBox(
+    track,
+    group,
+    materials.hit,
+    W + 0.16,
+    H + counterH + 0.14,
+    D + 0.16,
+  );
   group.updateMatrixWorld(true);
 
   cabinets.push({

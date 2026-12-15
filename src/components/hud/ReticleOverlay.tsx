@@ -1,10 +1,30 @@
+import { memo } from 'react';
 import { ControllerState } from '../../engine/types';
 
 interface ReticleOverlayProps {
   state: ControllerState;
 }
 
-export function ReticleOverlay({ state }: ReticleOverlayProps) {
+function getCenterPrompt(s: ControllerState): string | null {
+  if (s.isVaulting || s.isClimbing || s.isHiding || s.isLockerAnimating || s.isCabinetAnimating || s.isBedAnimating) {
+    return null;
+  }
+  if (s.canVault) return 'Space / E · Vault';
+  if (s.canDoorOpen) return 'E · Open';
+  if (s.canDoorClose) return 'E · Close';
+  if (s.canClimb) return 'Space / E · Climb';
+  if (s.canHide) return 'Space / E · Hide';
+  return null;
+}
+
+export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOverlayProps) {
+  const centerPrompt = getCenterPrompt(state);
+  const showExitPrompt =
+    state.isHiding &&
+    !state.isLockerAnimating &&
+    !state.isCabinetAnimating &&
+    !state.isBedAnimating;
+
   return (
     <>
       {/* Atmospheric radial vignette */}
@@ -19,41 +39,14 @@ export function ReticleOverlay({ state }: ReticleOverlayProps) {
           className="h-2 w-2 rounded-full bg-white/95 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75)] transition-transform duration-100"
           style={{ transform: state.isCrouched ? 'scale(0.8)' : 'scale(1)' }}
         />
-        {state.canVault && !state.isVaulting && (
+        {centerPrompt && (
           <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
-            Space / E · Vault
-          </div>
-        )}
-        {(state.canDoorOpen || state.canDoorClose) &&
-          !state.isVaulting &&
-          !state.isClimbing &&
-          !state.isHiding && (
-          <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
-            {state.canDoorOpen ? 'E · Open' : 'E · Close'}
-          </div>
-        )}
-        {state.canClimb && !state.isClimbing && !state.isVaulting && (
-          <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
-            Space / E · Climb
-          </div>
-        )}
-        {state.canHide &&
-          !state.isHiding &&
-          !state.isLockerAnimating &&
-          !state.isCabinetAnimating &&
-          !state.isBedAnimating &&
-          !state.isVaulting &&
-          !state.isClimbing && (
-          <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
-            Space / E · Hide
+            {centerPrompt}
           </div>
         )}
       </div>
 
-      {state.isHiding &&
-        !state.isLockerAnimating &&
-        !state.isCabinetAnimating &&
-        !state.isBedAnimating && (
+      {showExitPrompt && (
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
             Space / E · Exit
@@ -62,4 +55,4 @@ export function ReticleOverlay({ state }: ReticleOverlayProps) {
       )}
     </>
   );
-}
+});

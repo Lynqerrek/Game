@@ -35,33 +35,3 @@
     1.5px 1.5px 0 rgba(0, 0, 0, 0.95),
     0 3px 10px rgba(0, 0, 0, 0.9);
 }
-
-/* Custom crisp range slider for bottom dock */
-input[type="range"].dock-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  outline: none;
-}
-
-input[type="range"].dock-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #f59e0b;
-  cursor: pointer;
-  border: 2px solid #0d1017;
-}
-
-input[type="range"].dock-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #f59e0b;
-  cursor: pointer;
-  border: 2px solid #0d1017;
-}

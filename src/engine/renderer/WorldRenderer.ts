@@ -106,6 +106,31 @@ export function createWorldEngine(
     isDoorAnimating: false,
   };
 
+  const hasStateChanged = (a: ControllerState, b: ControllerState): boolean =>
+    a.isPointerLocked !== b.isPointerLocked ||
+    a.isCrouched !== b.isCrouched ||
+    a.isFalling !== b.isFalling ||
+    a.isHardLanding !== b.isHardLanding ||
+    a.isCrouchBlocked !== b.isCrouchBlocked ||
+    a.canVault !== b.canVault ||
+    a.isVaulting !== b.isVaulting ||
+    a.canClimb !== b.canClimb ||
+    a.isClimbing !== b.isClimbing ||
+    a.canHide !== b.canHide ||
+    a.isHiding !== b.isHiding ||
+    a.isBedHiding !== b.isBedHiding ||
+    a.isLockerAnimating !== b.isLockerAnimating ||
+    a.isCabinetAnimating !== b.isCabinetAnimating ||
+    a.isBedAnimating !== b.isBedAnimating ||
+    a.canDoorOpen !== b.canDoorOpen ||
+    a.canDoorClose !== b.canDoorClose ||
+    a.isDoorAnimating !== b.isDoorAnimating;
+
+  const isDisposed = () => disposed;
+  const setTimer = (id: number) => {
+    frameId = id;
+  };
+
   const tick = () => {
     if (disposed) return;
     const now = performance.now();
@@ -126,39 +151,13 @@ export function createWorldEngine(
     }
     renderer.render(scene, camera);
 
-    if (
-      state.isPointerLocked !== prevState.isPointerLocked ||
-      state.isCrouched !== prevState.isCrouched ||
-      state.isFalling !== prevState.isFalling ||
-      state.isHardLanding !== prevState.isHardLanding ||
-      state.isCrouchBlocked !== prevState.isCrouchBlocked ||
-      state.canVault !== prevState.canVault ||
-      state.isVaulting !== prevState.isVaulting ||
-      state.canClimb !== prevState.canClimb ||
-      state.isClimbing !== prevState.isClimbing ||
-      state.canHide !== prevState.canHide ||
-      state.isHiding !== prevState.isHiding ||
-      state.isBedHiding !== prevState.isBedHiding ||
-      state.isLockerAnimating !== prevState.isLockerAnimating ||
-      state.isCabinetAnimating !== prevState.isCabinetAnimating ||
-      state.isBedAnimating !== prevState.isBedAnimating ||
-      state.canDoorOpen !== prevState.canDoorOpen ||
-      state.canDoorClose !== prevState.canDoorClose ||
-      state.isDoorAnimating !== prevState.isDoorAnimating
-    ) {
+    if (hasStateChanged(state, prevState)) {
       Object.assign(prevState, state);
       onStateChange({ ...state });
     }
 
     if (isSoftwareGl) {
-      scheduleAfterDraw(
-        renderer,
-        () => disposed,
-        (id) => {
-          frameId = id;
-        },
-        tick,
-      );
+      scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
     } else {
       frameId = requestAnimationFrame(tick);
     }

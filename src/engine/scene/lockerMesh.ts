@@ -1,10 +1,19 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox, HidingLocker } from '../types';
+import {
+  attachInvisibleHitBox,
+  attachStaticMesh,
+  makeBoxPart,
+  mergeStaticParts,
+  pushLocalCollider,
+  ResourceTracker,
+  SharedSceneMaterials,
+} from './meshHelpers';
 
 export interface LockerBuildContext {
   scene: THREE.Scene;
-  track: <T extends { dispose: () => void }>(res: T) => T;
+  track: ResourceTracker;
+  materials: SharedSceneMaterials;
   colliders: ColliderBox[];
   lockers: HidingLocker[];
   cx: number;
@@ -15,6 +24,7 @@ export interface LockerBuildContext {
 export function buildHidingLocker({
   scene,
   track,
+  materials,
   colliders,
   lockers,
   cx,
@@ -31,6 +41,7 @@ export function buildHidingLocker({
   const halfD = D * 0.5;
   const innerH = H - floorT - wallT;
   const innerW = W - wallT * 2;
+  const wallCenterY = floorT + innerH * 0.5;
 
   const matBody = track(new THREE.MeshStandardMaterial({ color: 0x454f5e, roughness: 0.80 }));
   const matInside = track(new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.88 }));
@@ -46,8 +57,7 @@ export function buildHidingLocker({
 
   const cosR = Math.cos(rotY);
   const sinR = Math.sin(rotY);
-
-  const pushLocalCollider = (
+  const addCollider = (
     lx: number,
     ly: number,
     lz: number,
@@ -55,65 +65,11 @@ export function buildHidingLocker({
     sy: number,
     sz: number,
     disabled = false,
-  ): ColliderBox => {
-    const wx = cx + lx * cosR + lz * sinR;
-    const wz = cz - lx * sinR + lz * cosR;
-    const worldSx = Math.abs(sx * cosR) + Math.abs(sz * sinR);
-    const worldSz = Math.abs(sx * sinR) + Math.abs(sz * cosR);
-    const box: ColliderBox = {
-      minX: wx - worldSx * 0.5,
-      maxX: wx + worldSx * 0.5,
-      minY: ly - sy * 0.5,
-      maxY: ly + sy * 0.5,
-      minZ: wz - worldSz * 0.5,
-      maxZ: wz + worldSz * 0.5,
-      disabled,
-    };
-    colliders.push(box);
-    return box;
-  };
+  ) => pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
 
-  const attachStaticMesh = (
-    parent: THREE.Object3D,
-    geom: THREE.BufferGeometry,
-    mat: THREE.Material,
-  ): THREE.Mesh => {
-    const mesh = new THREE.Mesh(geom, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    parent.add(mesh);
-    return mesh;
-  };
-
-  const makeBoxPart = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-  ): THREE.BufferGeometry => {
-    const geom = new THREE.BoxGeometry(sx, sy, sz);
-    geom.translate(lx, ly, lz);
-    return geom;
-  };
-
-  const mergeParts = (
-    parent: THREE.Object3D,
-    parts: THREE.BufferGeometry[],
-    mat: THREE.Material,
-  ): THREE.Mesh => {
-    const merged = track(mergeGeometries(parts, false));
-    for (let i = 0; i < parts.length; i++) parts[i].dispose();
-    return attachStaticMesh(parent, merged, mat);
-  };
-
-  const wallCenterY = floorT + innerH * 0.5;
-
-  // Interior parts merged into 1 mesh
-  const insideMesh = mergeParts(
+  // Interior parts
+  mergeStaticParts(
+    track,
     group,
     [
       makeBoxPart(0, floorT * 0.5, 0, W, floorT, D),
@@ -121,11 +77,12 @@ export function buildHidingLocker({
     ],
     matInside,
   );
-  pushLocalCollider(0, floorT * 0.5, 0, W, floorT, D);
-  pushLocalCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
+  addCollider(0, floorT * 0.5, 0, W, floorT, D);
+  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
 
-  // Exterior body parts merged into 1 mesh
-  const bodyMesh = mergeParts(
+  // Exterior body parts
+  mergeStaticParts(
+    track,
     group,
     [
       makeBoxPart(0, H - wallT * 0.5, 0, W, wallT, D),
@@ -134,9 +91,9 @@ export function buildHidingLocker({
     ],
     matBody,
   );
-  pushLocalCollider(0, H - wallT * 0.5, 0, W, wallT, D);
-  pushLocalCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
-  pushLocalCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
+  addCollider(0, H - wallT * 0.5, 0, W, wallT, D);
+  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
+  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
 
   const doorPivot = new THREE.Group();
   doorPivot.position.set(-halfW + wallT, 0, halfD - doorT * 0.5);
@@ -149,8 +106,8 @@ export function buildHidingLocker({
   const holeH = holeMaxY - holeMinY;
   const holeMidY = (holeMinY + holeMaxY) * 0.5;
 
-  // Door stiles merged into 1 mesh
-  const doorMesh = mergeParts(
+  mergeStaticParts(
+    track,
     doorPivot,
     [
       makeBoxPart(innerW * 0.5, (floorT + holeMinY) * 0.5, 0, innerW, holeMinY - floorT, doorT),
@@ -163,29 +120,12 @@ export function buildHidingLocker({
 
   const handleGeom = track(new THREE.BoxGeometry(0.035, 0.16, 0.04));
   handleGeom.translate(innerW - 0.10, 1.04, doorT * 0.5 + 0.02);
-  const doorHandle = attachStaticMesh(doorPivot, handleGeom, matHandle);
+  attachStaticMesh(doorPivot, handleGeom, matHandle);
 
-  const doorCollider = pushLocalCollider(
-    0,
-    wallCenterY,
-    halfD - doorT * 0.5,
-    innerW,
-    innerH,
-    doorT,
-    false,
-  );
+  const doorCollider = addCollider(0, wallCenterY, halfD - doorT * 0.5, innerW, innerH, doorT, false);
 
-  // Invisible raycast use box covering cabinet body, door, handle, and peek slit
-  const matHit = track(new THREE.MeshBasicMaterial({ visible: false }));
-  const hitH = H + 0.12;
-  const hitGeom = track(new THREE.BoxGeometry(W + 0.14, hitH, D + 0.14));
-  hitGeom.translate(0, hitH * 0.5, 0);
-  const hitMesh = new THREE.Mesh(hitGeom, matHit);
-  hitMesh.castShadow = false;
-  hitMesh.receiveShadow = false;
-  hitMesh.matrixAutoUpdate = false;
-  hitMesh.updateMatrix();
-  group.add(hitMesh);
+  // Invisible raycast use box covering locker body, door, handle, and peek slit
+  const hitMesh = attachInvisibleHitBox(track, group, materials.hit, W + 0.14, H + 0.12, D + 0.14);
   group.updateMatrixWorld(true);
 
   lockers.push({

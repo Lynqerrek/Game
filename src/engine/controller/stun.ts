@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
   createAnimVariation,
+  createHermiteCursor,
   dampCameraFov,
   DEG2RAD,
-  evalMonotoneHermite,
-  findFrameIndex,
+  evalMonotoneCol,
+  prepareHermiteCursor,
   randomizeAnimVariation,
   syncCameraPose,
 } from './math';
@@ -33,6 +34,7 @@ const STUN_FRAMES_END = STUN_FRAMES[STUN_FRAMES.length - 1][0];
 export class StunHandler {
   public isStunned = false;
 
+  private readonly cursor = createHermiteCursor();
   private readonly animVar = createAnimVariation();
   private timer = 0;
   private holdDuration: number = CONTROLLER_CONSTANTS.STUN_MIN_HOLD;
@@ -102,7 +104,8 @@ export class StunHandler {
         this.fovOffset = -5.8 * dropCurve;
       } else {
         const ct = Math.min(this.timer, STUN_FRAMES_END);
-        const idx = findFrameIndex(STUN_FRAMES, ct);
+        const c = this.cursor;
+        prepareHermiteCursor(STUN_FRAMES, ct, c);
         const sinceSlam = this.timer - slamTime;
         const shockEnv = sinceSlam < 0.16 ? Math.min(1, sinceSlam / 0.015) * Math.exp(-sinceSlam * 28) : 0;
         const shakePitch = shockEnv * Math.cos(sinceSlam * 75 + v.phase * 0.2) * STUN_SHAKE_PITCH;
@@ -110,12 +113,12 @@ export class StunHandler {
         const holdU = Math.min(1, sinceSlam / Math.max(0.2, recoveryStart - slamTime));
         const microRoll = Math.sin(holdU * Math.PI) * Math.sin(sinceSlam * 9 + v.phase) * STUN_MICRO_ROLL;
 
-        this.eyeOffset = evalMonotoneHermite(STUN_FRAMES, idx, 1, ct) * this.dropScale;
-        this.pitchOffset = evalMonotoneHermite(STUN_FRAMES, idx, 2, ct) + v.pitchBias * (1 - holdU * 0.7) + shakePitch;
-        this.rollOffset = evalMonotoneHermite(STUN_FRAMES, idx, 3, ct) * swayMult + shakeRoll + microRoll;
-        this.yawOffset = evalMonotoneHermite(STUN_FRAMES, idx, 4, ct) * swayMult;
-        this.sideOffset = evalMonotoneHermite(STUN_FRAMES, idx, 5, ct) * swayMult;
-        this.fovOffset = evalMonotoneHermite(STUN_FRAMES, idx, 6, ct);
+        this.eyeOffset = evalMonotoneCol(STUN_FRAMES, c, 1) * this.dropScale;
+        this.pitchOffset = evalMonotoneCol(STUN_FRAMES, c, 2) + v.pitchBias * (1 - holdU * 0.7) + shakePitch;
+        this.rollOffset = evalMonotoneCol(STUN_FRAMES, c, 3) * swayMult + shakeRoll + microRoll;
+        this.yawOffset = evalMonotoneCol(STUN_FRAMES, c, 4) * swayMult;
+        this.sideOffset = evalMonotoneCol(STUN_FRAMES, c, 5) * swayMult;
+        this.fovOffset = evalMonotoneCol(STUN_FRAMES, c, 6);
       }
     } else {
       if (!this.recovering) {

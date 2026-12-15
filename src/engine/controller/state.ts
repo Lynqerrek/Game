@@ -98,3 +98,31 @@ export function resetMotionCameraOffsets(state: PlayerMotionState): void {
   state.turnRollTarget = 0;
   state.landingRecoveryTimer = 0;
 }
+
+export function prepareTransitionStart(state: PlayerMotionState): void {
+  state.velX = 0;
+  state.velY = 0;
+  state.velZ = 0;
+  state.wantCrouch = false;
+  state.isCrouchBlocked = false;
+  resetMotionCameraOffsets(state);
+  state.stepSmoothOffset = 0;
+}
+
+export function settleStandingState(
+  state: PlayerMotionState,
+  x: number,
+  y: number,
+  z: number,
+): void {
+  state.posX = x;
+  state.feetY = y;
+  state.posZ = z;
+  state.fallPeakY = y;
+  state.velX = 0;
+  state.velY = 0;
+  state.velZ = 0;
+  state.isGrounded = true;
+  state.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+  state.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+}

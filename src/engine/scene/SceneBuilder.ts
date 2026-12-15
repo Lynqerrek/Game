@@ -1,11 +1,20 @@
 import * as THREE from 'three';
-import { ClimbLadder, ColliderBox, HidingBed, HidingCabinet, HidingLocker, SceneDoor, VaultWall } from '../types';
+import {
+  ClimbLadder,
+  ColliderBox,
+  HidingBed,
+  HidingCabinet,
+  HidingLocker,
+  SceneDoor,
+  VaultWall,
+} from '../types';
 import { buildArenaGeometry } from './arena';
 import { buildHidingBed } from './bedMesh';
 import { buildHidingCabinet } from './cabinetMesh';
 import { buildDoorWithWalls } from './doorMesh';
 import { buildClimbLadder } from './ladderMesh';
 import { buildHidingLocker } from './lockerMesh';
+import { createSharedSceneMaterials } from './meshHelpers';
 
 export interface BuiltScene {
   colliders: ColliderBox[];
@@ -36,11 +45,13 @@ export function buildMovementTestScene(
     disposables.push(res);
     return res;
   };
+  const materials = createSharedSceneMaterials(track);
 
   buildArenaGeometry({
     scene,
     maxAnisotropy,
     track,
+    materials,
     colliders,
     vaultWalls,
   });
@@ -48,6 +59,7 @@ export function buildMovementTestScene(
   buildHidingLocker({
     scene,
     track,
+    materials,
     colliders,
     lockers,
     cx: -3.2,
@@ -58,6 +70,7 @@ export function buildMovementTestScene(
   buildHidingCabinet({
     scene,
     track,
+    materials,
     colliders,
     cabinets,
     cx: -6.2,
@@ -69,6 +82,7 @@ export function buildMovementTestScene(
   buildHidingCabinet({
     scene,
     track,
+    materials,
     colliders,
     cabinets,
     cx: -8.2,
@@ -80,6 +94,7 @@ export function buildMovementTestScene(
   buildHidingBed({
     scene,
     track,
+    materials,
     colliders,
     beds,
     cx: 3.4,
@@ -90,6 +105,7 @@ export function buildMovementTestScene(
   buildClimbLadder({
     scene,
     track,
+    materials,
     colliders,
     ladders,
     edgeX: 10.3,
@@ -101,6 +117,7 @@ export function buildMovementTestScene(
   buildDoorWithWalls({
     scene,
     track,
+    materials,
     colliders,
     doors,
     cx: 0,
@@ -117,7 +134,9 @@ export function buildMovementTestScene(
     ladders,
     doors,
     dispose: () => {
-      for (const d of disposables) d.dispose();
+      for (let i = 0; i < disposables.length; i++) {
+        disposables[i].dispose();
+      }
     },
   };
 }

@@ -3,16 +3,23 @@ import { HidingCabinet } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
   createAnimVariation,
+  createHermiteCursor,
   dampCameraFov,
   DEG2RAD,
-  evalTimeHermite,
-  findFrameIndex,
+  ensureCameraRay,
+  evalHermiteCol,
+  prepareHermiteCursor,
   randomizeAnimVariation,
-  setCameraRay,
+  RaySyncState,
   syncCameraPose,
   wrapAngleDiff,
 } from './math';
-import { PlayerMotionState, resetMotionCameraOffsets } from './state';
+import {
+  PlayerMotionState,
+  prepareTransitionStart,
+  resetMotionCameraOffsets,
+  settleStandingState,
+} from './state';
 
 const CABINET_ENTER_TURN_ROLL = 2.0 * DEG2RAD;
 const CABINET_EXIT_TURN_ROLL = 1.4 * DEG2RAD;
@@ -98,6 +105,7 @@ export class CabinetHandler {
   public activeCandidate: HidingCabinet | null = null;
 
   private readonly rayHits: THREE.Intersection[] = [];
+  private readonly cursor = createHermiteCursor();
   private readonly singleEnterFrames: CabinetFrame[] = createSingleEnterFrames();
   private readonly singleExitFrames: CabinetFrame[] = createSingleExitFrames();
   private readonly doubleEnterFrames: CabinetFrame[] = createDoubleEnterFrames();
@@ -131,10 +139,10 @@ export class CabinetHandler {
     raycaster: THREE.Raycaster,
     state: PlayerMotionState,
     cabinets: HidingCabinet[],
+    raySync?: RaySyncState,
   ): HidingCabinet | null {
     if (this.phase !== 'none' || !state.isGrounded) return null;
 
-    let rayReady = false;
     for (let i = 0; i < cabinets.length; i++) {
       const c = cabinets[i];
       const dx = state.posX - c.centerX;
@@ -143,11 +151,7 @@ export class CabinetHandler {
       const sideDist = Math.abs(dx * -c.outZ + dz * c.outX);
       if (forwardDist < 0.35 || forwardDist > 2.25 || sideDist > 1.08) continue;
 
-      if (!rayReady) {
-        setCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.HIDE_RAY_RANGE);
-        rayReady = true;
-      }
-
+      ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.HIDE_RAY_RANGE, raySync);
       this.rayHits.length = 0;
       raycaster.intersectObjects(c.interactMeshes, false, this.rayHits);
       if (this.rayHits.length > 0) return c;
@@ -202,13 +206,7 @@ export class CabinetHandler {
     this.outYaw = this.intoYaw + this.animVar.sign * Math.PI;
     this.startPitch = state.pitch;
 
-    state.velX = 0;
-    state.velY = 0;
-    state.velZ = 0;
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
-    state.stepSmoothOffset = 0;
+    prepareTransitionStart(state);
 
     this.frontX = c.centerX + c.outX * c.frontAnchorDist;
     this.frontZ = c.centerZ + c.outZ * c.frontAnchorDist;
@@ -276,15 +274,16 @@ export class CabinetHandler {
     const evalT = Math.min(baseDur, this.timer / v.durScale);
     const uNorm = evalT / baseDur;
     const frames = isDouble ? this.doubleEnterFrames : this.singleEnterFrames;
-    const idx = findFrameIndex(frames, evalT);
+    const cur = this.cursor;
+    prepareHermiteCursor(frames, evalT, cur);
 
     const env = Math.sin(uNorm * Math.PI);
     const micro = Math.sin(uNorm * 17 + v.phase) * env;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.34) / 0.66, 0, 1) * Math.PI);
     const swayMult = isDouble ? v.sign * v.sway : v.sway;
 
-    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, evalT), 0, 1);
-    const yawAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, evalT), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 1), 0, 1);
+    const yawAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 2), 0, 1);
 
     let baseX: number;
     let baseZ: number;
@@ -307,40 +306,37 @@ export class CabinetHandler {
       state.pitch = 0;
     }
 
-    const sideOff = evalTimeHermite(frames, idx, 7, evalT) * swayMult;
+    const sideOff = evalHermiteCol(frames, cur, 7) * swayMult;
     this.camX = baseX - c.outZ * sideOff;
-    this.camY = Math.max(0.24, evalTimeHermite(frames, idx, 3, evalT) + v.dipBias * env + micro * 0.003);
+    this.camY = Math.max(0.24, evalHermiteCol(frames, cur, 3) + v.dipBias * env + micro * 0.003);
     this.camZ = baseZ + c.outX * sideOff;
-    this.pitchOffset = evalTimeHermite(frames, idx, 4, evalT) + v.pitchBias * env;
+    this.pitchOffset = evalHermiteCol(frames, cur, 4) + v.pitchBias * env;
     this.rollOffset =
-      evalTimeHermite(frames, idx, 5, evalT) * v.sway * v.sign +
+      evalHermiteCol(frames, cur, 5) * v.sway * v.sign +
       v.sign * CABINET_ENTER_TURN_ROLL * turnBias +
       micro * CABINET_MICRO_ROLL_ENTER;
-    this.yawOffset = evalTimeHermite(frames, idx, 6, evalT) * v.sway * v.sign;
+    this.yawOffset = evalHermiteCol(frames, cur, 6) * v.sway * v.sign;
 
-    const leftDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108);
+    const leftDeg = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 8), 0, 108);
     c.leftDoorPivot.rotation.y = -leftDeg * DEG2RAD;
     if (c.rightDoorPivot) {
-      const rightDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 9, evalT), 0, 108);
+      const rightDeg = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 9), 0, 108);
       c.rightDoorPivot.rotation.y = rightDeg * DEG2RAD;
     }
 
     dampCameraFov(
       camera,
       state,
-      CONTROLLER_CONSTANTS.FOV + evalTimeHermite(frames, idx, 10, evalT),
+      CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, cur, 10),
       16,
       dt,
     );
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
-      state.posX = this.insideX;
-      state.posZ = this.insideZ;
-      state.feetY = c.floorY;
+      settleStandingState(state, this.insideX, c.floorY, this.insideZ);
       state.currentHeight = 0.78;
       state.currentEyeHeight = CONTROLLER_CONSTANTS.CABINET_EYE_HEIGHT;
-      state.isGrounded = true;
       state.yaw = this.outYaw;
       state.pitch = 0;
       this.pitchOffset = 0;
@@ -365,39 +361,40 @@ export class CabinetHandler {
     const evalT = Math.min(baseDur, this.timer / v.durScale);
     const uNorm = evalT / baseDur;
     const frames = isDouble ? this.doubleExitFrames : this.singleExitFrames;
-    const idx = findFrameIndex(frames, evalT);
+    const cur = this.cursor;
+    prepareHermiteCursor(frames, evalT, cur);
 
     const env = Math.sin(uNorm * Math.PI);
     const micro = Math.sin(uNorm * 15 + v.phase) * env;
     const swayMult = isDouble ? v.sign * v.sway : v.sway;
-    const pathAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 1, evalT), 0, 1);
-    const lookAlpha = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 2, evalT), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 1), 0, 1);
+    const lookAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 2), 0, 1);
 
     state.yaw = THREE.MathUtils.lerp(this.startYaw, this.outYaw, lookAlpha);
     state.pitch = THREE.MathUtils.lerp(this.startPitch, 0, lookAlpha);
 
-    const sideOff = evalTimeHermite(frames, idx, 7, evalT) * swayMult;
+    const sideOff = evalHermiteCol(frames, cur, 7) * swayMult;
     this.camX = THREE.MathUtils.lerp(this.insideX, this.frontX, pathAlpha) - c.outZ * sideOff;
-    this.camY = Math.max(0.24, evalTimeHermite(frames, idx, 3, evalT) + v.dipBias * env + micro * 0.003);
+    this.camY = Math.max(0.24, evalHermiteCol(frames, cur, 3) + v.dipBias * env + micro * 0.003);
     this.camZ = THREE.MathUtils.lerp(this.insideZ, this.frontZ, pathAlpha) + c.outX * sideOff;
-    this.pitchOffset = evalTimeHermite(frames, idx, 4, evalT) + v.pitchBias * env;
+    this.pitchOffset = evalHermiteCol(frames, cur, 4) + v.pitchBias * env;
     this.rollOffset =
-      evalTimeHermite(frames, idx, 5, evalT) * v.sway * v.sign +
+      evalHermiteCol(frames, cur, 5) * v.sway * v.sign +
       v.sign * CABINET_EXIT_TURN_ROLL * env +
       micro * CABINET_MICRO_ROLL_EXIT;
-    this.yawOffset = evalTimeHermite(frames, idx, 6, evalT) * v.sway * v.sign;
+    this.yawOffset = evalHermiteCol(frames, cur, 6) * v.sway * v.sign;
 
-    const leftDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 8, evalT), 0, 108);
+    const leftDeg = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 8), 0, 108);
     c.leftDoorPivot.rotation.y = -leftDeg * DEG2RAD;
     if (c.rightDoorPivot) {
-      const rightDeg = THREE.MathUtils.clamp(evalTimeHermite(frames, idx, 9, evalT), 0, 108);
+      const rightDeg = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 9), 0, 108);
       c.rightDoorPivot.rotation.y = rightDeg * DEG2RAD;
     }
 
     dampCameraFov(
       camera,
       state,
-      CONTROLLER_CONSTANTS.FOV + evalTimeHermite(frames, idx, 10, evalT),
+      CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, cur, 10),
       16,
       dt,
     );
@@ -408,16 +405,7 @@ export class CabinetHandler {
       c.doorCollider.disabled = false;
       this.phase = 'none';
       this.activeCabinet = null;
-      state.posX = this.frontX;
-      state.posZ = this.frontZ;
-      state.feetY = 0;
-      state.fallPeakY = 0;
-      state.velX = 0;
-      state.velY = 0;
-      state.velZ = 0;
-      state.isGrounded = true;
-      state.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
-      state.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      settleStandingState(state, this.frontX, 0, this.frontZ);
       this.pitchOffset = 0;
       this.rollOffset = 0;
       this.yawOffset = 0;

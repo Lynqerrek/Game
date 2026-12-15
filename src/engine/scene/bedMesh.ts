@@ -1,10 +1,18 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox, HidingBed } from '../types';
+import {
+  attachInvisibleHitBox,
+  makeBoxPart,
+  mergeStaticParts,
+  pushLocalCollider,
+  ResourceTracker,
+  SharedSceneMaterials,
+} from './meshHelpers';
 
 export interface BedBuildContext {
   scene: THREE.Scene;
-  track: <T extends { dispose: () => void }>(res: T) => T;
+  track: ResourceTracker;
+  materials: SharedSceneMaterials;
   colliders: ColliderBox[];
   beds: HidingBed[];
   cx: number;
@@ -15,6 +23,7 @@ export interface BedBuildContext {
 export function buildHidingBed({
   scene,
   track,
+  materials,
   colliders,
   beds,
   cx,
@@ -49,53 +58,8 @@ export function buildHidingBed({
 
   const cosR = Math.cos(rotY);
   const sinR = Math.sin(rotY);
-
-  const pushLocalCollider = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-  ): void => {
-    const wx = cx + lx * cosR + lz * sinR;
-    const wz = cz - lx * sinR + lz * cosR;
-    const worldSx = Math.abs(sx * cosR) + Math.abs(sz * sinR);
-    const worldSz = Math.abs(sx * sinR) + Math.abs(sz * cosR);
-    colliders.push({
-      minX: wx - worldSx * 0.5,
-      maxX: wx + worldSx * 0.5,
-      minY: ly - sy * 0.5,
-      maxY: ly + sy * 0.5,
-      minZ: wz - worldSz * 0.5,
-      maxZ: wz + worldSz * 0.5,
-    });
-  };
-
-  const makeBox = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-  ): THREE.BufferGeometry => {
-    const geom = new THREE.BoxGeometry(sx, sy, sz);
-    geom.translate(lx, ly, lz);
-    return geom;
-  };
-
-  const mergeParts = (parts: THREE.BufferGeometry[], mat: THREE.Material): THREE.Mesh => {
-    const merged = track(mergeGeometries(parts, false));
-    for (let i = 0; i < parts.length; i++) parts[i].dispose();
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    group.add(mesh);
-    return mesh;
-  };
+  const addCollider = (lx: number, ly: number, lz: number, sx: number, sy: number, sz: number) =>
+    pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz);
 
   const postX = halfW - legW * 0.5;
   const postZ = halfL - legW * 0.5;
@@ -103,68 +67,69 @@ export function buildHidingBed({
   const footH = 0.72;
 
   // Wood frame: 4 corner posts, side rails, headboard & footboard panels
-  const woodMesh = mergeParts(
+  mergeStaticParts(
+    track,
+    group,
     [
-      makeBox(-postX, headH * 0.5, -postZ, legW, headH, legW),
-      makeBox(postX, headH * 0.5, -postZ, legW, headH, legW),
-      makeBox(-postX, footH * 0.5, postZ, legW, footH, legW),
-      makeBox(postX, footH * 0.5, postZ, legW, footH, legW),
-      makeBox(0, 0.80, -postZ, W - legW * 2, 0.54, 0.06),
-      makeBox(0, 0.58, postZ, W - legW * 2, 0.24, 0.06),
-      makeBox(-halfW + 0.03, railBottomY + railH * 0.5, 0, 0.06, railH, L - legW * 2),
-      makeBox(halfW - 0.03, railBottomY + railH * 0.5, 0, 0.06, railH, L - legW * 2),
+      makeBoxPart(-postX, headH * 0.5, -postZ, legW, headH, legW),
+      makeBoxPart(postX, headH * 0.5, -postZ, legW, headH, legW),
+      makeBoxPart(-postX, footH * 0.5, postZ, legW, footH, legW),
+      makeBoxPart(postX, footH * 0.5, postZ, legW, footH, legW),
+      makeBoxPart(0, 0.80, -postZ, W - legW * 2, 0.54, 0.06),
+      makeBoxPart(0, 0.58, postZ, W - legW * 2, 0.24, 0.06),
+      makeBoxPart(-halfW + 0.03, railBottomY + railH * 0.5, 0, 0.06, railH, L - legW * 2),
+      makeBoxPart(halfW - 0.03, railBottomY + railH * 0.5, 0, 0.06, railH, L - legW * 2),
     ],
     matWood,
   );
 
-  // Dark metal under-bed slats & crossbars (visible when looking up from beneath)
+  // Dark metal under-bed slats & crossbars
   const metalParts: THREE.BufferGeometry[] = [
-    makeBox(-halfW + 0.09, railBottomY + 0.03, 0, 0.04, 0.04, L - 0.18),
-    makeBox(halfW - 0.09, railBottomY + 0.03, 0, 0.04, 0.04, L - 0.18),
+    makeBoxPart(-halfW + 0.09, railBottomY + 0.03, 0, 0.04, 0.04, L - 0.18),
+    makeBoxPart(halfW - 0.09, railBottomY + 0.03, 0, 0.04, 0.04, L - 0.18),
   ];
   for (let i = -3; i <= 3; i++) {
-    metalParts.push(makeBox(0, railBottomY + 0.045, i * 0.25, W - 0.14, 0.025, 0.07));
+    metalParts.push(makeBoxPart(0, railBottomY + 0.045, i * 0.25, W - 0.14, 0.025, 0.07));
   }
-  const metalMesh = mergeParts(metalParts, matMetal);
+  mergeStaticParts(track, group, metalParts, matMetal);
 
   // Mattress
-  const mattressMesh = mergeParts(
-    [makeBox(0, mattressY, 0.02, W - 0.12, mattressH, L - 0.16)],
+  mergeStaticParts(
+    track,
+    group,
+    [makeBoxPart(0, mattressY, 0.02, W - 0.12, mattressH, L - 0.16)],
     matMattress,
   );
 
   // Tucked wool blanket covering lower two-thirds + slight side drape
-  const blanketMesh = mergeParts(
+  mergeStaticParts(
+    track,
+    group,
     [
-      makeBox(0, mattressY + 0.02, 0.34, W - 0.08, mattressH - 0.02, 1.24),
-      makeBox(-halfW + 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20),
-      makeBox(halfW - 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20),
+      makeBoxPart(0, mattressY + 0.02, 0.34, W - 0.08, mattressH - 0.02, 1.24),
+      makeBoxPart(-halfW + 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20),
+      makeBoxPart(halfW - 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20),
     ],
     matBlanket,
   );
 
-  // Pillow tilted subtly near headboard
-  const pillowGeom = makeBox(0, mattressY + mattressH * 0.5 + 0.045, -halfL + 0.34, 0.72, 0.09, 0.38);
-  const pillowMesh = mergeParts([pillowGeom], matPillow);
+  // Pillow near headboard
+  mergeStaticParts(
+    track,
+    group,
+    [makeBoxPart(0, mattressY + mattressH * 0.5 + 0.045, -halfL + 0.34, 0.72, 0.09, 0.38)],
+    matPillow,
+  );
 
   // Colliders: 4 legs + top bed body (open side clearance from y=0 to railBottomY=0.44)
-  pushLocalCollider(-postX, legH * 0.5, -postZ, legW, legH, legW);
-  pushLocalCollider(postX, legH * 0.5, -postZ, legW, legH, legW);
-  pushLocalCollider(-postX, legH * 0.5, postZ, legW, legH, legW);
-  pushLocalCollider(postX, legH * 0.5, postZ, legW, legH, legW);
-  pushLocalCollider(0, (railBottomY + headH) * 0.5, 0, W, headH - railBottomY, L);
+  addCollider(-postX, legH * 0.5, -postZ, legW, legH, legW);
+  addCollider(postX, legH * 0.5, -postZ, legW, legH, legW);
+  addCollider(-postX, legH * 0.5, postZ, legW, legH, legW);
+  addCollider(postX, legH * 0.5, postZ, legW, legH, legW);
+  addCollider(0, (railBottomY + headH) * 0.5, 0, W, headH - railBottomY, L);
 
   // Invisible raycast use box covering bed frame, mattress, and open under-bed hiding space
-  const matHit = track(new THREE.MeshBasicMaterial({ visible: false }));
-  const hitH = headH + 0.06;
-  const hitGeom = track(new THREE.BoxGeometry(W + 0.16, hitH, L + 0.16));
-  hitGeom.translate(0, hitH * 0.5, 0);
-  const hitMesh = new THREE.Mesh(hitGeom, matHit);
-  hitMesh.castShadow = false;
-  hitMesh.receiveShadow = false;
-  hitMesh.matrixAutoUpdate = false;
-  hitMesh.updateMatrix();
-  group.add(hitMesh);
+  const hitMesh = attachInvisibleHitBox(track, group, materials.hit, W + 0.16, headH + 0.06, L + 0.16);
   group.updateMatrixWorld(true);
 
   beds.push({

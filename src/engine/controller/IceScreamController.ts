@@ -26,6 +26,7 @@ import { LockerHandler } from './locker';
 import {
   applyCameraFov,
   moveTowards,
+  RaySyncState,
   syncCameraPose,
 } from './math';
 import { createInitialMotionState, PlayerMotionState } from './state';
@@ -45,8 +46,9 @@ function steerHorizontal(
     s.velX = wishVx;
     s.velZ = wishVz;
   } else {
-    s.velX += (dvX / dvLen) * maxDelta;
-    s.velZ += (dvZ / dvLen) * maxDelta;
+    const scale = maxDelta / dvLen;
+    s.velX += dvX * scale;
+    s.velZ += dvZ * scale;
   }
 }
 
@@ -82,6 +84,7 @@ export class IceScreamController {
   private readonly ladders: ClimbLadder[];
   private readonly doors: SceneDoor[];
   private readonly raycaster = new THREE.Raycaster();
+  private readonly raySync: RaySyncState = { ready: false };
 
   private readonly state: PlayerMotionState = createInitialMotionState();
   private readonly publicState: ControllerState = {
@@ -141,7 +144,7 @@ export class IceScreamController {
       !this.vault.isVaulting &&
       !this.ladder.isClimbing &&
       !this.stun.isStunned &&
-      !this.isLockerAnimating() &&
+      !this.locker.isAnimating() &&
       !this.cabinet.isAnimating() &&
       !this.bed.isAnimating();
 
@@ -157,23 +160,7 @@ export class IceScreamController {
         this.state.wantCrouch = !this.state.wantCrouch;
       },
       canInteract: canActFree,
-      onInteract: (isEKey) => {
-        if (this.locker.phase === 'hidden') {
-          this.locker.tryExit(this.state);
-        } else if (this.cabinet.phase === 'hidden') {
-          this.cabinet.tryExit(this.state);
-        } else if (this.bed.phase === 'hidden') {
-          this.bed.tryExit(this.state);
-        } else if (
-          (!isEKey || !this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) &&
-          !this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls) &&
-          !this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders) &&
-          !this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers) &&
-          !this.cabinet.tryEnter(this.camera, this.raycaster, this.state, this.cabinets)
-        ) {
-          this.bed.tryEnter(this.camera, this.raycaster, this.state, this.beds);
-        }
-      },
+      onInteract: (isEKey) => this.handleInteract(isEKey),
       canLook: canActFree,
       onLookDelta: (dx, dy) => this.applyLookDelta(dx, dy),
     });
@@ -181,46 +168,46 @@ export class IceScreamController {
     this.syncCamera();
   }
 
-  private isLockerAnimating(): boolean {
-    return this.locker.phase === 'entering' || this.locker.phase === 'exiting';
+  private handleInteract(isEKey: boolean): void {
+    if (this.locker.phase === 'hidden') {
+      this.locker.tryExit(this.state);
+      return;
+    }
+    if (this.cabinet.phase === 'hidden') {
+      this.cabinet.tryExit(this.state);
+      return;
+    }
+    if (this.bed.phase === 'hidden') {
+      this.bed.tryExit(this.state);
+      return;
+    }
+    if (isEKey && this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) return;
+    if (this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls)) return;
+    if (this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders)) return;
+    if (this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers)) return;
+    if (this.cabinet.tryEnter(this.camera, this.raycaster, this.state, this.cabinets)) return;
+    this.bed.tryEnter(this.camera, this.raycaster, this.state, this.beds);
   }
 
-  private setPublicState(
-    isCrouched: boolean,
-    isCrouchBlocked: boolean,
-    canVault: boolean,
-    isVaulting: boolean,
-    canHide: boolean,
-    isHiding: boolean,
-    isLockerAnimating: boolean,
-    isCabinetAnimating = false,
-    isBedAnimating = false,
-    isFalling = false,
-    canClimb = false,
-    isClimbing = false,
-    canDoorOpen = false,
-    canDoorClose = false,
-    isHardLanding = false,
-    isBedHiding = false,
-  ): ControllerState {
+  private resetPublicState(): ControllerState {
     const ps = this.publicState;
-    ps.isCrouched = isCrouched;
-    ps.isFalling = isFalling;
-    ps.isHardLanding = isHardLanding;
-    ps.isCrouchBlocked = isCrouchBlocked;
+    ps.isCrouched = false;
+    ps.isFalling = false;
+    ps.isHardLanding = false;
+    ps.isCrouchBlocked = false;
     ps.isPointerLocked = this.input.isPointerLocked;
-    ps.canVault = canVault;
-    ps.isVaulting = isVaulting;
-    ps.canClimb = canClimb;
-    ps.isClimbing = isClimbing;
-    ps.canHide = canHide;
-    ps.isHiding = isHiding;
-    ps.isBedHiding = isBedHiding;
-    ps.isLockerAnimating = isLockerAnimating;
-    ps.isCabinetAnimating = isCabinetAnimating;
-    ps.isBedAnimating = isBedAnimating;
-    ps.canDoorOpen = canDoorOpen;
-    ps.canDoorClose = canDoorClose;
+    ps.canVault = false;
+    ps.isVaulting = false;
+    ps.canClimb = false;
+    ps.isClimbing = false;
+    ps.canHide = false;
+    ps.isHiding = false;
+    ps.isBedHiding = false;
+    ps.isLockerAnimating = false;
+    ps.isCabinetAnimating = false;
+    ps.isBedAnimating = false;
+    ps.canDoorOpen = false;
+    ps.canDoorClose = false;
     ps.isDoorAnimating = this.door.isAnyAnimating;
     return ps;
   }
@@ -257,7 +244,7 @@ export class IceScreamController {
   }
 
   private syncCamera(): void {
-    if (this.isLockerAnimating()) {
+    if (this.locker.isAnimating()) {
       this.locker.syncAnimatingCamera(this.camera, this.state);
       return;
     }
@@ -295,24 +282,81 @@ export class IceScreamController {
     );
   }
 
+  private updateCandidates(s: PlayerMotionState): void {
+    this.raySync.ready = false;
+
+    const vaultHit = this.vault.findCandidate(this.camera, this.raycaster, s, this.vaultWalls, this.raySync);
+    this.vault.activeCandidate = vaultHit;
+    if (vaultHit) {
+      this.door.activeCandidate = null;
+      this.ladder.activeCandidate = null;
+      this.locker.activeCandidate = null;
+      this.cabinet.activeCandidate = null;
+      this.bed.activeCandidate = null;
+      return;
+    }
+
+    const doorHit = this.door.findCandidate(this.camera, this.raycaster, this.doors, this.raySync);
+    this.door.activeCandidate = doorHit;
+    if (doorHit) {
+      this.ladder.activeCandidate = null;
+      this.locker.activeCandidate = null;
+      this.cabinet.activeCandidate = null;
+      this.bed.activeCandidate = null;
+      return;
+    }
+
+    const ladderHit = this.ladder.findCandidate(this.camera, this.raycaster, s, this.ladders, this.raySync);
+    this.ladder.activeCandidate = ladderHit;
+    if (ladderHit) {
+      this.locker.activeCandidate = null;
+      this.cabinet.activeCandidate = null;
+      this.bed.activeCandidate = null;
+      return;
+    }
+
+    const lockerHit = this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers, this.raySync);
+    this.locker.activeCandidate = lockerHit;
+    if (lockerHit) {
+      this.cabinet.activeCandidate = null;
+      this.bed.activeCandidate = null;
+      return;
+    }
+
+    const cabinetHit = this.cabinet.findCandidate(this.camera, this.raycaster, s, this.cabinets, this.raySync);
+    this.cabinet.activeCandidate = cabinetHit;
+    if (cabinetHit) {
+      this.bed.activeCandidate = null;
+      return;
+    }
+
+    this.bed.activeCandidate = this.bed.findCandidate(this.camera, this.raycaster, s, this.beds, this.raySync);
+  }
+
   public update(rawDelta: number): ControllerState {
     const dt = Math.min(rawDelta, 0.05);
     const s = this.state;
 
     this.door.update(dt, this.doors, s);
 
-    if (this.isLockerAnimating()) {
+    if (this.locker.isAnimating()) {
       const entering = this.locker.phase === 'entering';
       if (entering) this.locker.updateEnter(dt, this.camera, s);
       else this.locker.updateExit(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(false, false, false, false, false, entering, true);
+      const ps = this.resetPublicState();
+      ps.isHiding = entering;
+      ps.isLockerAnimating = true;
+      return ps;
     }
 
     if (this.locker.phase === 'hidden') {
       this.locker.updateHidden(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(s.wantCrouch, false, false, false, false, true, false);
+      const ps = this.resetPublicState();
+      ps.isCrouched = s.wantCrouch;
+      ps.isHiding = true;
+      return ps;
     }
 
     if (this.cabinet.isAnimating()) {
@@ -320,13 +364,20 @@ export class IceScreamController {
       if (entering) this.cabinet.updateEnter(dt, this.camera, s);
       else this.cabinet.updateExit(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(entering, false, false, false, false, entering, false, true);
+      const ps = this.resetPublicState();
+      ps.isCrouched = entering;
+      ps.isHiding = entering;
+      ps.isCabinetAnimating = true;
+      return ps;
     }
 
     if (this.cabinet.phase === 'hidden') {
       this.cabinet.updateHidden(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(true, false, false, false, false, true, false, false);
+      const ps = this.resetPublicState();
+      ps.isCrouched = true;
+      ps.isHiding = true;
+      return ps;
     }
 
     if (this.bed.isAnimating()) {
@@ -334,7 +385,11 @@ export class IceScreamController {
       if (entering) this.bed.updateEnter(dt, this.camera, s);
       else this.bed.updateExit(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(true, false, false, false, false, entering, false, false, true);
+      const ps = this.resetPublicState();
+      ps.isCrouched = true;
+      ps.isHiding = entering;
+      ps.isBedAnimating = true;
+      return ps;
     }
 
     if (this.bed.phase === 'hidden') {
@@ -342,43 +397,47 @@ export class IceScreamController {
       const bedInX =
         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
         (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-      this.bed.updateHidden(dt, this.camera, s, bedInX, this.colliders);
+      collectNearbyColliders(
+        s.posX - 1.6,
+        s.posX + 1.6,
+        s.posZ - 1.6,
+        s.posZ + 1.6,
+        this.colliders,
+        this.nearbyColliders,
+      );
+      this.bed.updateHidden(dt, this.camera, s, bedInX, this.nearbyColliders);
       this.syncCamera();
-      return this.setPublicState(true, false, false, false, false, true, false, false, false, false, false, false, false, false, false, true);
+      const ps = this.resetPublicState();
+      ps.isCrouched = true;
+      ps.isHiding = true;
+      ps.isBedHiding = true;
+      return ps;
     }
 
     if (this.vault.isVaulting) {
       this.vault.update(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(false, false, false, true, false, false, false);
+      const ps = this.resetPublicState();
+      ps.isVaulting = true;
+      return ps;
     }
 
     if (this.ladder.isClimbing) {
       this.ladder.update(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(false, false, false, false, false, false, false, false, false, false, false, true);
+      const ps = this.resetPublicState();
+      ps.isClimbing = true;
+      return ps;
     }
 
     if (this.stun.isStunned) {
       this.stun.update(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(
-        s.wantCrouch || s.isCrouchBlocked,
-        s.isCrouchBlocked,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-      );
+      const ps = this.resetPublicState();
+      ps.isCrouched = s.wantCrouch || s.isCrouchBlocked;
+      ps.isCrouchBlocked = s.isCrouchBlocked;
+      ps.isHardLanding = true;
+      return ps;
     }
 
     const d15 = 1 - Math.exp(-15 * dt);
@@ -442,13 +501,10 @@ export class IceScreamController {
       : CONTROLLER_CONSTANTS.WALK_SPEED;
     const maxSpeed = baseMaxSpeed * (1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15));
 
-    const forwardX = -Math.sin(s.yaw);
-    const forwardZ = -Math.cos(s.yaw);
-    const rightX = Math.cos(s.yaw);
-    const rightZ = -Math.sin(s.yaw);
-
-    const wishVx = (forwardX * inZ + rightX * inX) * maxSpeed;
-    const wishVz = (forwardZ * inZ + rightZ * inX) * maxSpeed;
+    const sinYaw = Math.sin(s.yaw);
+    const cosYaw = Math.cos(s.yaw);
+    const wishVx = (-sinYaw * inZ + cosYaw * inX) * maxSpeed;
+    const wishVz = (-cosYaw * inZ - sinYaw * inX) * maxSpeed;
 
     if (len > 0) {
       const rate = s.isGrounded
@@ -469,12 +525,15 @@ export class IceScreamController {
     const prevPosZ = s.posZ;
     const moveDx = s.velX * dt;
     const moveDz = s.velZ * dt;
-    const steps = Math.max(1, Math.min(4, Math.ceil(Math.hypot(moveDx, moveDz) / 0.08)));
 
     if (activeColliders.length > 0) {
+      const moveDist = moveDx !== 0 || moveDz !== 0 ? Math.hypot(moveDx, moveDz) : 0;
+      const steps = moveDist > 0.08 ? Math.min(4, Math.ceil(moveDist / 0.08)) : 1;
+      const stepDx = moveDx / steps;
+      const stepDz = moveDz / steps;
       for (let i = 0; i < steps; i++) {
-        s.posX += moveDx / steps;
-        s.posZ += moveDz / steps;
+        s.posX += stepDx;
+        s.posZ += stepDz;
         tryStepUp(s, activeColliders);
         resolveHorizontalCollisions(s, activeColliders);
       }
@@ -608,62 +667,24 @@ export class IceScreamController {
     applyCameraFov(this.camera, s, s.currentFov + (targetFov - s.currentFov) * d18);
 
     this.syncCamera();
-    this.vault.activeCandidate = this.vault.findCandidate(
-      this.camera,
-      this.raycaster,
-      s,
-      this.vaultWalls,
-    );
-    this.door.activeCandidate = this.vault.activeCandidate
-      ? null
-      : this.door.findCandidate(this.camera, this.raycaster, this.doors);
-    this.ladder.activeCandidate =
-      this.vault.activeCandidate || this.door.activeCandidate
-        ? null
-        : this.ladder.findCandidate(this.camera, this.raycaster, s, this.ladders);
-    this.locker.activeCandidate =
-      this.vault.activeCandidate || this.door.activeCandidate || this.ladder.activeCandidate
-        ? null
-        : this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers);
-    this.cabinet.activeCandidate =
-      this.vault.activeCandidate ||
-      this.door.activeCandidate ||
-      this.ladder.activeCandidate ||
-      this.locker.activeCandidate
-        ? null
-        : this.cabinet.findCandidate(this.camera, this.raycaster, s, this.cabinets);
-    this.bed.activeCandidate =
-      this.vault.activeCandidate ||
-      this.door.activeCandidate ||
-      this.ladder.activeCandidate ||
-      this.locker.activeCandidate ||
-      this.cabinet.activeCandidate
-        ? null
-        : this.bed.findCandidate(this.camera, this.raycaster, s, this.beds);
+    this.updateCandidates(s);
 
-    const isFalling =
+    const doorCandidate = this.door.activeCandidate;
+    const ps = this.resetPublicState();
+    ps.isCrouched = effectiveCrouch;
+    ps.isCrouchBlocked = s.isCrouchBlocked;
+    ps.canVault = this.vault.activeCandidate !== null;
+    ps.canHide =
+      this.locker.activeCandidate !== null ||
+      this.cabinet.activeCandidate !== null ||
+      this.bed.activeCandidate !== null;
+    ps.isFalling =
       !s.isGrounded &&
       s.velY < -CONTROLLER_CONSTANTS.FALL_POSTURE_MIN_SPEED &&
       s.fallPeakY - s.feetY > CONTROLLER_CONSTANTS.FALL_POSTURE_MIN_DROP;
-    const doorCandidate = this.door.activeCandidate;
-
-    return this.setPublicState(
-      effectiveCrouch,
-      s.isCrouchBlocked,
-      this.vault.activeCandidate !== null,
-      false,
-      this.locker.activeCandidate !== null ||
-        this.cabinet.activeCandidate !== null ||
-        this.bed.activeCandidate !== null,
-      false,
-      false,
-      false,
-      false,
-      isFalling,
-      this.ladder.activeCandidate !== null,
-      false,
-      doorCandidate !== null && !doorCandidate.isOpen,
-      doorCandidate !== null && doorCandidate.isOpen,
-    );
+    ps.canClimb = this.ladder.activeCandidate !== null;
+    ps.canDoorOpen = doorCandidate !== null && !doorCandidate.isOpen;
+    ps.canDoorClose = doorCandidate !== null && doorCandidate.isOpen;
+    return ps;
   }
 }

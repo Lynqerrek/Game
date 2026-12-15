@@ -56,14 +56,9 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       </div>
 
       {showExitPrompt && (
-        <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
-          {state.isChestHiding && (
-            <div className="font-fell-sc readable-center-text text-[22px] leading-none tracking-wide opacity-90">
-              W · Peek
-            </div>
-          )}
+        <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
-            Space / Click · Exit
+            W / Space / Click · Exit
           </div>
         </div>
       )}

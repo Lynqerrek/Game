@@ -140,8 +140,6 @@ export function createWorldEngine(
         prevState.isCabinetAnimating ||
         state.isChestAnimating ||
         prevState.isChestAnimating ||
-        state.isChestHiding ||
-        prevState.isChestHiding ||
         state.isDoorAnimating ||
         prevState.isDoorAnimating)
     ) {

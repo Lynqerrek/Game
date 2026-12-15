@@ -318,7 +318,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
     }
   });
 
-  it('hides in chest from the top, opens lid, peeks out with W, ducks back in, and exits cleanly', () => {
+  it('hides in chest from the top without lid peeking and exits hiding spots with W', () => {
     const rig = createFullSceneRig();
     try {
       const chest = rig.built.chests[0];
@@ -350,48 +350,18 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       assert.equal(chest.lidCollider.disabled, true, 'Lid collider must disable while inside chest');
       assert.ok(peakCamY > chest.boxTopY + 0.55, `Enter must climb over chest top, peakCamY=${peakCamY}`);
       assert.ok(minLidRotX < -1.0, `Lid must swing open during top entry, minRotX=${minLidRotX}`);
-      assert.ok(Math.abs(chest.lidPivot.rotation.x) < 0.02, 'Lid must close once tucked inside');
+      assert.ok(Math.abs(chest.lidPivot.rotation.x) < 0.02, 'Lid must stay closed once tucked inside');
 
-      const tuckedEyeY = rig.camera.position.y;
-      assert.ok(tuckedEyeY < chest.boxTopY, `Tucked eye must be inside chest below rim, y=${tuckedEyeY}`);
-
-      // Hold W to peek out over the top of the chest
-      rig.keyDown('KeyW');
-      for (let i = 0; i < 45; i++) {
-        ps = rig.step(1, 1 / 60);
-        assertAllFinite(rig, `chest peek out ${i}`);
-      }
-      assert.equal(ps.isChestHiding, true);
-      assert.equal(ps.isCrouched, false, 'Peeking out with W should raise out of crouch');
-      assert.ok(
-        rig.camera.position.y > chest.boxTopY + 0.08,
-        `Peeking eye must rise above chest rim (${chest.boxTopY}), got ${rig.camera.position.y}`,
-      );
-      assert.ok(
-        chest.lidPivot.rotation.x < -0.45,
-        `Chest lid must lift open while peeking with W, got ${chest.lidPivot.rotation.x}`,
-      );
-
-      // Look around while peeking out and verify bounds
+      // Look around while inside -> stays clamped inside chest
       rig.look(8000, -8000);
       rig.step(5, 1 / 60);
-      assert.ok(rig.state.pitch <= CONTROLLER_CONSTANTS.CHEST_PEEK_OUT_MAX_PITCH + 0.02);
+      assert.ok(rig.state.pitch <= CONTROLLER_CONSTANTS.CHEST_PEEK_MAX_PITCH + 0.02);
 
-      // Release W -> duck back into the chest and close lid
-      rig.keyUp('KeyW');
-      for (let i = 0; i < 45; i++) {
-        ps = rig.step(1, 1 / 60);
-        assertAllFinite(rig, `chest duck back ${i}`);
-      }
-      assert.equal(ps.isCrouched, true, 'Releasing W should tuck back inside chest');
-      assert.ok(rig.camera.position.y < chest.boxTopY, 'Camera must return below chest rim');
-      assert.ok(Math.abs(chest.lidPivot.rotation.x) < 0.02, 'Lid must close when ducking back in');
-
-      // Peek out again and exit mid-peek -> must seamlessly climb out the top
-      rig.keyDown('KeyW');
-      rig.step(20, 1 / 60);
-      rig.keyUp('KeyW');
-      rig.tapKey('Space');
+      // Press W inside chest -> immediately begins exiting (no lid peeking)
+      rig.tapKey('KeyW');
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isChestAnimating, true, 'Pressing W inside chest should trigger exit');
+      assert.equal(ps.isHiding, false, 'Exit should begin immediately on W');
 
       let exitPeakY = 0;
       for (let i = 0; i < 160; i++) {
@@ -409,6 +379,31 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         rig.state.posZ > chest.centerZ + chest.halfD,
         `Should exit in front of chest, z=${rig.state.posZ}`,
       );
+
+      // Also verify W exits locker hiding spot
+      const locker = rig.built.lockers[0];
+      rig.teleport(
+        locker.centerX + locker.outX * 1.4,
+        0,
+        locker.centerZ + locker.outZ * 1.4,
+        locker.intoYaw,
+        0,
+      );
+      rig.step(2, 1 / 60);
+      rig.tapKey('Space');
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isLockerAnimating) break;
+      }
+      assert.equal(ps.isHiding, true);
+      rig.tapKey('KeyW');
+      ps = rig.step(1, 1 / 60);
+      assert.equal(ps.isLockerAnimating, true, 'Pressing W inside locker should trigger exit');
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isLockerAnimating && !ps.isHiding) break;
+      }
+      assert.equal(ps.isHiding, false);
     } finally {
       rig.dispose();
     }

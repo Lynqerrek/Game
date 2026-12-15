@@ -114,25 +114,26 @@ export class IceScreamController {
     this.syncCamera();
   }
 
-  // Note: F (KeyF) is the interact / pickup key (doors, pickups, etc.); Space handles vault/climb/hide/exit; Click triggers any action.
+  // Note: F (KeyF) is the interact / pickup key (doors, pickups, etc.); Space handles vault/climb/hide/exit; W exits hiding spots; Click triggers any action.
   private handleInteract(trigger: InteractTrigger): void {
+    const canExitHiding = trigger === 'space' || trigger === 'click' || trigger === 'w';
     const canExitOrTraverse = trigger === 'space' || trigger === 'click';
     const canDoorOrPickup = trigger === 'f' || trigger === 'click';
 
     if (this.locker.phase === 'hidden') {
-      if (canExitOrTraverse) this.locker.tryExit(this.state);
+      if (canExitHiding) this.locker.tryExit(this.state);
       return;
     }
     if (this.cabinet.phase === 'hidden') {
-      if (canExitOrTraverse) this.cabinet.tryExit(this.state);
+      if (canExitHiding) this.cabinet.tryExit(this.state);
       return;
     }
     if (this.bed.phase === 'hidden') {
-      if (canExitOrTraverse) this.bed.tryExit(this.state);
+      if (canExitHiding) this.bed.tryExit(this.state);
       return;
     }
     if (this.chest.phase === 'hidden') {
-      if (canExitOrTraverse) this.chest.tryExit(this.state);
+      if (canExitHiding) this.chest.tryExit(this.state);
       return;
     }
 
@@ -393,13 +394,10 @@ export class IceScreamController {
     }
 
     if (this.chest.phase === 'hidden') {
-      const keys = this.input.keys;
-      const wantPeek = keys.has('KeyW') || keys.has('ArrowUp');
-      const wantDuck = keys.has('KeyS') || keys.has('ArrowDown');
-      this.chest.updateHidden(dt, this.camera, s, wantPeek, wantDuck);
+      this.chest.updateHidden(dt, this.camera, s);
       this.syncCamera();
       const ps = this.resetPublicState();
-      ps.isCrouched = !this.chest.isPeekingOut();
+      ps.isCrouched = true;
       ps.isHiding = true;
       ps.isChestHiding = true;
       return ps;

@@ -1,4 +1,4 @@
-export type InteractTrigger = 'space' | 'f' | 'click';
+export type InteractTrigger = 'space' | 'f' | 'w' | 'click';
 
 export interface InputCallbacks {
   canToggleCrouch: () => boolean;
@@ -99,9 +99,15 @@ export class ControllerInputHandler {
     ) {
       this.callbacks.onToggleCrouch();
     }
-    if ((e.code === 'Space' || e.code === 'KeyF') && !e.repeat && this.callbacks.canInteract()) {
+    if (
+      (e.code === 'Space' || e.code === 'KeyF' || e.code === 'KeyW') &&
+      !e.repeat &&
+      this.callbacks.canInteract()
+    ) {
       if (e.code === 'Space') e.preventDefault();
-      this.callbacks.onInteract(e.code === 'KeyF' ? 'f' : 'space');
+      this.callbacks.onInteract(
+        e.code === 'KeyF' ? 'f' : e.code === 'KeyW' ? 'w' : 'space',
+      );
     }
   }
 

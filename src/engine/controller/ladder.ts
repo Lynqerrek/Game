@@ -11,6 +11,7 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
+  dampPoseActionLook,
   hasRayHit,
   randomizeAnimVariation,
   RaySyncState,
@@ -127,6 +128,7 @@ export class LadderHandler {
     }
 
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const uNorm = Math.min(1, this.timer / (CONTROLLER_CONSTANTS.LADDER_DURATION * v.durScale));
     const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;

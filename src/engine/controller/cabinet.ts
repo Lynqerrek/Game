@@ -31,6 +31,7 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
+  dampPoseActionLook,
   hasRayHit,
   randomizeAnimVariation,
   RaySyncState,
@@ -197,6 +198,7 @@ export class CabinetHandler {
     }
 
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const isDouble = c.variant === 'double';
     const baseDur = CONTROLLER_CONSTANTS.CABINET_ENTER_DURATION;
@@ -256,6 +258,7 @@ export class CabinetHandler {
     }
 
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const isDouble = c.variant === 'double';
     const baseDur = CONTROLLER_CONSTANTS.CABINET_EXIT_DURATION;

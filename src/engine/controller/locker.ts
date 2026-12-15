@@ -28,6 +28,7 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
+  dampPoseActionLook,
   DEG2RAD,
   hasRayHit,
   moveTowards,
@@ -191,6 +192,7 @@ export class LockerHandler {
     }
 
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const baseDur = CONTROLLER_CONSTANTS.LOCKER_ENTER_DURATION;
     const evalT = Math.min(baseDur, this.timer / v.durScale);
@@ -242,6 +244,7 @@ export class LockerHandler {
     }
 
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const baseDur = CONTROLLER_CONSTANTS.LOCKER_EXIT_DURATION;
     const evalT = Math.min(baseDur, this.timer / v.durScale);

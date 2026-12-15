@@ -28,6 +28,7 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
+  dampPoseActionLook,
   hasRayHit,
   moveTowards,
   randomizeAnimVariation,
@@ -203,6 +204,7 @@ export class BedHandler {
     }
 
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const baseDur = CONTROLLER_CONSTANTS.BED_ENTER_DURATION;
     const evalT = Math.min(baseDur, this.timer / v.durScale);
@@ -255,6 +257,7 @@ export class BedHandler {
     }
 
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const baseDur = CONTROLLER_CONSTANTS.BED_EXIT_DURATION;
     const evalT = Math.min(baseDur, this.timer / v.durScale);

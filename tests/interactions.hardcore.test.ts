@@ -381,10 +381,10 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
     }
   });
 
-  it('allows slight bounded camera look during vault, ladder climb, and hide animations without snapping', () => {
+  it('allows slight bounded camera look during vault, ladder climb, and hide animations and pulls it back toward center', () => {
     const rig = createFullSceneRig();
     try {
-      // 1) Vault look: mouse sensitivity is heavily weighted and extreme deltas stay tightly capped
+      // 1) Vault look: mouse sensitivity is heavily weighted, bounded, and pulled back toward center
       rig.teleport(0, 0, 2.98, 0, -0.15);
       rig.step(2, 1 / 60);
       rig.tapKey('Space');
@@ -402,13 +402,15 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
 
       rig.look(-5000, -5000);
       ps = rig.step(1, 1 / 60);
+      const peakVaultYaw = rig.camera.rotation.y;
+      const peakVaultPitch = rig.camera.rotation.x;
       assert.ok(
-        rig.camera.rotation.y > 0.06 && rig.camera.rotation.y <= CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_YAW + 0.08,
-        `Expected tightly bounded vault yaw, got ${rig.camera.rotation.y}`,
+        peakVaultYaw > 0.06 && peakVaultYaw <= CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_YAW + 0.08,
+        `Expected tightly bounded vault yaw, got ${peakVaultYaw}`,
       );
       assert.ok(
-        rig.camera.rotation.x > 0.02 && rig.camera.rotation.x <= CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_PITCH + 0.12,
-        `Expected tightly bounded vault pitch, got ${rig.camera.rotation.x}`,
+        peakVaultPitch > 0.02 && peakVaultPitch <= CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_PITCH + 0.12,
+        `Expected tightly bounded vault pitch, got ${peakVaultPitch}`,
       );
 
       for (let i = 0; i < 120; i++) {
@@ -418,15 +420,15 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       }
       assert.equal(ps.isVaulting, false);
       assert.ok(
-        Math.abs(rig.state.yaw - CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_YAW) < 0.02,
-        `Expected vault look offset to commit into state.yaw, got ${rig.state.yaw}`,
+        Math.abs(rig.state.yaw) < 0.02,
+        `Expected vault look offset to pull back toward center yaw (0), got ${rig.state.yaw}`,
       );
       assert.ok(
-        Math.abs(rig.state.pitch - CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_PITCH) < 0.02,
-        `Expected vault look offset to commit into state.pitch, got ${rig.state.pitch}`,
+        Math.abs(rig.state.pitch) < 0.02,
+        `Expected vault look offset to pull back toward center pitch (0), got ${rig.state.pitch}`,
       );
 
-      // 2) Ladder look: extreme mouse delta stays bounded near LADDER_LOOK_MAX_* and commits cleanly
+      // 2) Ladder look: extreme mouse delta stays bounded near LADDER_LOOK_MAX_* and pulls back toward center
       const ladder = rig.built.ladders[0];
       rig.teleport(ladder.bottomX, ladder.bottomY, ladder.bottomZ, ladder.intoYaw, 0.2);
       rig.step(2, 1 / 60);
@@ -441,7 +443,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         Math.cos(rig.camera.rotation.y - ladder.intoYaw),
       );
       assert.ok(
-        ladderYawDelta < -0.08 && Math.abs(ladderYawDelta) <= CONTROLLER_CONSTANTS.LADDER_LOOK_MAX_YAW + 0.08,
+        ladderYawDelta < -0.06 && Math.abs(ladderYawDelta) <= CONTROLLER_CONSTANTS.LADDER_LOOK_MAX_YAW + 0.08,
         `Expected tightly bounded ladder yaw delta, got ${ladderYawDelta}`,
       );
 
@@ -456,11 +458,11 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         Math.cos(rig.state.yaw - ladder.intoYaw),
       );
       assert.ok(
-        Math.abs(finalLadderYawDelta + CONTROLLER_CONSTANTS.LADDER_LOOK_MAX_YAW) < 0.02,
-        `Expected ladder look offset to commit seamlessly, got ${finalLadderYawDelta}`,
+        Math.abs(finalLadderYawDelta) < 0.02,
+        `Expected ladder look offset to pull back toward center, got ${finalLadderYawDelta}`,
       );
 
-      // 3) Locker enter animation look: bounded near HIDE_ANIM_LOOK_MAX_* and preserved entering hidden state
+      // 3) Locker enter animation look: bounded near HIDE_ANIM_LOOK_MAX_* and pulled back cleanly before hidden state
       const locker = rig.built.lockers[0];
       rig.teleport(
         locker.centerX + locker.outX * 1.4,
@@ -483,8 +485,8 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       }
       assert.equal(ps.isHiding, true);
       assert.ok(
-        Math.abs(rig.state.pitch - CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_PITCH) < 0.02,
-        `Expected locker enter pitch offset preserved into hidden state, got ${rig.state.pitch}`,
+        Math.abs(rig.state.pitch) < 0.02,
+        `Expected locker enter pitch offset to pull back toward 0, got ${rig.state.pitch}`,
       );
     } finally {
       rig.dispose();

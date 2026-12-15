@@ -103,6 +103,15 @@ export function applyPoseActionLook(
   );
 }
 
+export function dampPoseActionLook(pose: CameraOffsetPose, dt: number): void {
+  if (dt <= 0) return;
+  const rate = CONTROLLER_CONSTANTS.ACTION_LOOK_RETURN_SPEED;
+  pose.lookYawOffset = THREE.MathUtils.damp(pose.lookYawOffset, 0, rate, dt);
+  pose.lookPitchOffset = THREE.MathUtils.damp(pose.lookPitchOffset, 0, rate, dt);
+  if (Math.abs(pose.lookYawOffset) < 1e-5) pose.lookYawOffset = 0;
+  if (Math.abs(pose.lookPitchOffset) < 1e-5) pose.lookPitchOffset = 0;
+}
+
 export function commitPoseLook(state: PlayerMotionState, pose: CameraOffsetPose): void {
   state.yaw += pose.lookYawOffset;
   state.pitch = THREE.MathUtils.clamp(

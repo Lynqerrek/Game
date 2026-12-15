@@ -132,8 +132,8 @@ export function buildMovementTestScene(
     track,
     materials,
     colliders,
-    cx: 2.3,
-    cz: 5.1,
+    cx: 0,
+    cz: 11.4,
     rotY: 0,
   });
 

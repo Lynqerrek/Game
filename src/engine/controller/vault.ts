@@ -10,6 +10,7 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
+  dampPoseActionLook,
   hasRayHit,
   randomizeAnimVariation,
   RaySyncState,
@@ -99,6 +100,7 @@ export class VaultHandler {
 
   public update(dt: number, camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
     this.timer += dt;
+    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const t = Math.min(1, this.timer / (CONTROLLER_CONSTANTS.VAULT_DURATION * v.durScale));
     const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;

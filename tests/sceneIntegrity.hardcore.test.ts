@@ -95,9 +95,13 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
       }
 
       const metricWallCollider = built.colliders.find(
-        (b) => b.minX < 2.3 && b.maxX > 2.3 && b.minZ < 5.1 && b.maxZ > 5.1 && b.maxY >= 2.0,
+        (b) => b.minX < 0 && b.maxX > 0 && b.minZ < 11.4 && b.maxZ > 11.4 && b.maxY >= 2.0,
       );
-      assert.ok(metricWallCollider, 'Expected metric height wall collider at (2.3, 5.1)');
+      assert.ok(metricWallCollider, 'Expected metric height wall collider at (0, 11.4)');
+      assert.ok(
+        metricWallCollider.minZ > 8,
+        `Expected metric height wall to be behind spawn (z=8, yaw=0), got minZ=${metricWallCollider.minZ}`,
+      );
     } finally {
       rig.dispose();
     }

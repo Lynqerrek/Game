@@ -13,17 +13,56 @@ export interface SharedSceneMaterials {
   cabinetHardware: THREE.MeshStandardMaterial;
 }
 
+export type LocalColliderAdder = (
+  lx: number,
+  ly: number,
+  lz: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  disabled?: boolean,
+) => ColliderBox;
+
+export function makeStandardMat(
+  track: ResourceTracker,
+  color: number,
+  roughness: number,
+  metalness = 0,
+): THREE.MeshStandardMaterial {
+  return track(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+}
+
 export function createSharedSceneMaterials(track: ResourceTracker): SharedSceneMaterials {
   return {
-    wall: track(new THREE.MeshStandardMaterial({ color: 0x384152, roughness: 0.78 })),
+    wall: makeStandardMat(track, 0x384152, 0.78),
     hit: track(new THREE.MeshBasicMaterial({ visible: false })),
-    cabinetInside: track(new THREE.MeshStandardMaterial({ color: 0x24211e, roughness: 0.9 })),
-    cabinetCounter: track(new THREE.MeshStandardMaterial({ color: 0x9b9286, roughness: 0.65 })),
-    cabinetTrim: track(new THREE.MeshStandardMaterial({ color: 0x3b332b, roughness: 0.76 })),
-    cabinetHardware: track(
-      new THREE.MeshStandardMaterial({ color: 0xc4a464, roughness: 0.36, metalness: 0.72 }),
-    ),
+    cabinetInside: makeStandardMat(track, 0x24211e, 0.9),
+    cabinetCounter: makeStandardMat(track, 0x9b9286, 0.65),
+    cabinetTrim: makeStandardMat(track, 0x3b332b, 0.76),
+    cabinetHardware: makeStandardMat(track, 0xc4a464, 0.36, 0.72),
   };
+}
+
+export function createStaticPropGroup(
+  scene: THREE.Scene,
+  colliders: ColliderBox[],
+  cx: number,
+  cz: number,
+  rotY: number,
+): { group: THREE.Group; addCollider: LocalColliderAdder; cosR: number; sinR: number } {
+  const group = new THREE.Group();
+  group.position.set(cx, 0, cz);
+  group.rotation.y = rotY;
+  group.matrixAutoUpdate = false;
+  group.updateMatrix();
+  scene.add(group);
+
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const addCollider: LocalColliderAdder = (lx, ly, lz, sx, sy, sz, disabled = false) =>
+    pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
+
+  return { group, addCollider, cosR, sinR };
 }
 
 export function pushLocalCollider(

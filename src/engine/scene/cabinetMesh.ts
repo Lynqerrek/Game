@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { CabinetVariant, ColliderBox, HidingCabinet } from '../types';
 import {
   attachInvisibleHitBox,
+  createStaticPropGroup,
   makeBoxPart,
+  makeStandardMat,
   mergeStaticParts,
-  pushLocalCollider,
   ResourceTracker,
   SharedSceneMaterials,
 } from './meshHelpers';
@@ -46,37 +47,10 @@ export function buildHidingCabinet({
   const innerW = W - wallT * 2;
   const wallCenterY = floorT + innerH * 0.5;
 
-  const matBody = track(
-    new THREE.MeshStandardMaterial({
-      color: isDouble ? 0x627065 : 0x706558,
-      roughness: 0.78,
-    }),
-  );
-  const matDoor = track(
-    new THREE.MeshStandardMaterial({
-      color: isDouble ? 0x718074 : 0x827566,
-      roughness: 0.7,
-    }),
-  );
+  const matBody = makeStandardMat(track, isDouble ? 0x627065 : 0x706558, 0.78);
+  const matDoor = makeStandardMat(track, isDouble ? 0x718074 : 0x827566, 0.7);
 
-  const group = new THREE.Group();
-  group.position.set(cx, 0, cz);
-  group.rotation.y = rotY;
-  group.matrixAutoUpdate = false;
-  group.updateMatrix();
-  scene.add(group);
-
-  const cosR = Math.cos(rotY);
-  const sinR = Math.sin(rotY);
-  const addCollider = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-    disabled = false,
-  ) => pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
+  const { group, addCollider, cosR, sinR } = createStaticPropGroup(scene, colliders, cx, cz, rotY);
 
   // Interior floor + back wall
   mergeStaticParts(

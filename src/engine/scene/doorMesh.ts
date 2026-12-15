@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { ColliderBox, SceneDoor } from '../types';
 import {
+  createStaticPropGroup,
   makeBoxPart,
+  makeStandardMat,
   mergeStaticParts,
-  pushLocalCollider,
   ResourceTracker,
   SharedSceneMaterials,
 } from './meshHelpers';
@@ -38,30 +39,11 @@ export function buildDoorWithWalls({
   const doorH = openingH - jambT; // 2.11m leaf height
   const doorT = 0.055;
 
-  const matFrame = track(new THREE.MeshStandardMaterial({ color: 0x3a281d, roughness: 0.74 }));
-  const matDoor = track(new THREE.MeshStandardMaterial({ color: 0x6b472f, roughness: 0.72 }));
-  const matHandle = track(
-    new THREE.MeshStandardMaterial({ color: 0xb89b5e, roughness: 0.38, metalness: 0.65 }),
-  );
+  const matFrame = makeStandardMat(track, 0x3a281d, 0.74);
+  const matDoor = makeStandardMat(track, 0x6b472f, 0.72);
+  const matHandle = makeStandardMat(track, 0xb89b5e, 0.38, 0.65);
 
-  const group = new THREE.Group();
-  group.position.set(cx, 0, cz);
-  group.rotation.y = rotY;
-  group.matrixAutoUpdate = false;
-  group.updateMatrix();
-  scene.add(group);
-
-  const cosR = Math.cos(rotY);
-  const sinR = Math.sin(rotY);
-  const addCollider = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-    disabled = false,
-  ) => pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
+  const { group, addCollider, cosR, sinR } = createStaticPropGroup(scene, colliders, cx, cz, rotY);
 
   // Flanking walls, doorway header, and left corner return wall
   const halfOpenW = openingW * 0.5;

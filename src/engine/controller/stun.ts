@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
-  createAnimVariation,
   createHermiteCursor,
-  dampCameraFov,
-  DEG2RAD,
   evalMonotoneCol,
   prepareHermiteCursor,
+} from './curves';
+import {
+  createAnimVariation,
+  dampCameraFov,
+  DEG2RAD,
   randomizeAnimVariation,
   syncCameraPose,
 } from './math';

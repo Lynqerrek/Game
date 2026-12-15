@@ -3,17 +3,34 @@ import { ColliderBox, HidingBed } from '../types';
 import { canFitAtHeight } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
+  BED_ENTER_TURN_ROLL,
+  BED_EXIT_TURN_ROLL,
+  BED_MICRO_ROLL,
+  BedFrame,
+  createBedEnterFrames,
+  createBedExitFrames,
+  updateBedSlideBob,
+} from './bedFrames';
+import { createHermiteCursor, evalHermiteCol, prepareHermiteCursor } from './curves';
+import {
+  applyClampedHideLook,
+  applyHideSplitYaw,
+  computeHideEnterPathX,
+  computeHideEnterPathZ,
+  createHideAnchors,
+  HidePhase,
+} from './hideCommon';
+import {
+  captureTransitionOrigin,
+  clearPoseOffsets,
   createAnimVariation,
-  createHermiteCursor,
+  createCameraOffsetPose,
   dampCameraFov,
-  DEG2RAD,
-  ensureCameraRay,
-  evalHermiteCol,
+  hasRayHit,
   moveTowards,
-  prepareHermiteCursor,
   randomizeAnimVariation,
   RaySyncState,
-  syncCameraPose,
+  syncPoseCamera,
   wrapAngleDiff,
 } from './math';
 import {
@@ -23,45 +40,8 @@ import {
   settleStandingState,
 } from './state';
 
-const BED_ENTER_TURN_ROLL = 2.1 * DEG2RAD;
-const BED_EXIT_TURN_ROLL = 1.6 * DEG2RAD;
-const BED_MICRO_ROLL = 0.45 * DEG2RAD;
-
-// [t, pathAlpha (0->0.26 side anchor, 0.26->1.0 under bed), yawAlpha (0->0.22 face bed, 0.22->1.0 turn out), eyeY, pitchRad, rollRad, yawRad, fwdSlip, fovOffset]
-type BedFrame = [number, number, number, number, number, number, number, number, number];
-
-function createBedEnterFrames(): BedFrame[] {
-  const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
-  const lowEye = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-  return [
-    [0.00, 0.00, 0.00, standEye,       0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,  0.0],
-    [0.18, 0.16, 0.18, standEye * 0.72, -10.0 * DEG2RAD, -2.5 * DEG2RAD,  1.8 * DEG2RAD,  0.025, -1.2],
-    [0.34, 0.26, 0.22, 0.48,          -14.5 * DEG2RAD, -5.2 * DEG2RAD,  3.2 * DEG2RAD,  0.042, -2.4],
-    [0.56, 0.58, 0.22, 0.23,          -11.0 * DEG2RAD,  5.5 * DEG2RAD, -3.5 * DEG2RAD, -0.032, -3.6],
-    [0.78, 0.88, 0.48, 0.23,           -7.5 * DEG2RAD, -5.0 * DEG2RAD,  3.0 * DEG2RAD,  0.028, -4.6],
-    [1.00, 1.00, 0.84, 0.24,           -4.0 * DEG2RAD,  4.8 * DEG2RAD, -2.4 * DEG2RAD, -0.015, -5.3],
-    [1.18, 1.00, 0.98, lowEye - 0.015, -1.8 * DEG2RAD, -1.6 * DEG2RAD,  0.6 * DEG2RAD,  0.000, -5.6],
-    [1.32, 1.00, 1.00, lowEye,          0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000, -5.5],
-  ];
-}
-
-function createBedExitFrames(): BedFrame[] {
-  const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
-  const lowEye = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-  return [
-    [0.00, 0.00, 0.00, lowEye,          0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000, -5.5],
-    [0.18, 0.10, 0.65, lowEye - 0.025, -8.5 * DEG2RAD, -3.6 * DEG2RAD,  2.2 * DEG2RAD,  0.025, -4.5],
-    [0.40, 0.46, 1.00, 0.23,          -11.5 * DEG2RAD,  5.2 * DEG2RAD, -3.2 * DEG2RAD, -0.030, -3.2],
-    [0.64, 0.86, 1.00, 0.36,           -9.0 * DEG2RAD, -4.2 * DEG2RAD,  2.4 * DEG2RAD,  0.024, -1.8],
-    [0.88, 1.00, 1.00, standEye * 0.78, -4.0 * DEG2RAD,  1.8 * DEG2RAD, -0.8 * DEG2RAD,  0.000, -0.6],
-    [1.12, 1.00, 1.00, standEye,        0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,  0.0],
-  ];
-}
-
-export type BedPhase = 'none' | 'entering' | 'hidden' | 'exiting';
-
 export class BedHandler {
-  public phase: BedPhase = 'none';
+  public phase: HidePhase = 'none';
   public activeBed: HidingBed | null = null;
   public activeCandidate: HidingBed | null = null;
 
@@ -70,27 +50,12 @@ export class BedHandler {
   private readonly enterFrames: BedFrame[] = createBedEnterFrames();
   private readonly exitFrames: BedFrame[] = createBedExitFrames();
   private readonly animVar = createAnimVariation();
+  private readonly pose = createCameraOffsetPose();
+  private readonly anchors = createHideAnchors();
   private timer = 0;
-  private originX = 0;
-  private originY = 1.4;
-  private originZ = 0;
-  private startYaw = 0;
-  private startPitch = 0;
-  private frontX = 0;
-  private frontZ = 0;
-  private insideX = 0;
-  private insideZ = 0;
   private sideSign = 1;
   private localZ = 0;
   private slideVel = 0;
-  private intoYaw = 0;
-  private outYaw = 0;
-  private camX = 0;
-  private camY = 0;
-  private camZ = 0;
-  private pitchOffset = 0;
-  private yawOffset = 0;
-  private rollOffset = 0;
 
   public isAnimating(): boolean {
     return this.phase === 'entering' || this.phase === 'exiting';
@@ -104,32 +69,27 @@ export class BedHandler {
     raySync?: RaySyncState,
   ): HidingBed | null {
     if (this.phase !== 'none' || !state.isGrounded) return null;
-
     for (let i = 0; i < beds.length; i++) {
       const b = beds[i];
       const dx = state.posX - b.centerX;
       const dz = state.posZ - b.centerZ;
       const localX = Math.abs(dx * b.sideX + dz * b.sideZ);
       const localZ = Math.abs(dx * b.fwdX + dz * b.fwdZ);
-      if (localX < b.halfW - 0.05 || localX > b.halfW + 1.45 || localZ > b.halfL - 0.05) {
-        continue;
+      if (localX < b.halfW - 0.05 || localX > b.halfW + 1.45 || localZ > b.halfL - 0.05) continue;
+      if (hasRayHit(camera, raycaster, CONTROLLER_CONSTANTS.HIDE_RAY_RANGE, b.interactMeshes, this.rayHits, raySync)) {
+        return b;
       }
-
-      ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.HIDE_RAY_RANGE, raySync);
-      this.rayHits.length = 0;
-      raycaster.intersectObjects(b.interactMeshes, false, this.rayHits);
-      if (this.rayHits.length > 0) return b;
     }
     return null;
   }
 
   public applyHiddenLookDelta(dx: number, dy: number, state: PlayerMotionState): void {
-    const relYaw = wrapAngleDiff(state.yaw - dx * CONTROLLER_CONSTANTS.MOUSE_SENS, this.outYaw);
-    state.yaw =
-      this.outYaw +
-      THREE.MathUtils.clamp(relYaw, -CONTROLLER_CONSTANTS.BED_PEEK_MAX_YAW, CONTROLLER_CONSTANTS.BED_PEEK_MAX_YAW);
-    state.pitch = THREE.MathUtils.clamp(
-      state.pitch - dy * CONTROLLER_CONSTANTS.MOUSE_SENS,
+    applyClampedHideLook(
+      state,
+      this.anchors.outYaw,
+      dx,
+      dy,
+      CONTROLLER_CONSTANTS.BED_PEEK_MAX_YAW,
       CONTROLLER_CONSTANTS.BED_PEEK_MIN_PITCH,
       CONTROLLER_CONSTANTS.BED_PEEK_MAX_PITCH,
     );
@@ -151,45 +111,33 @@ export class BedHandler {
     const localZ = THREE.MathUtils.clamp(dx * b.fwdX + dz * b.fwdZ, -maxSlide, maxSlide);
     const sideSign = localX >= 0 ? 1 : -1;
 
-    this.originX = state.posX + Math.cos(state.yaw) * state.bobOffsetX;
-    this.originY =
-      state.feetY + state.currentEyeHeight + state.stepSmoothOffset + state.bobOffset + state.landingDip;
-    this.originZ = state.posZ - Math.sin(state.yaw) * state.bobOffsetX;
-
+    captureTransitionOrigin(state, this.pose);
     randomizeAnimVariation(this.animVar, 0.16, 0.06, 2.4, 0.018);
 
     const lowEye = b.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-    this.enterFrames[0][3] = this.originY;
-    this.enterFrames[1][3] = Math.min(this.originY * 0.72, 0.96);
+    this.enterFrames[0][3] = this.pose.originY;
+    this.enterFrames[1][3] = Math.min(this.pose.originY * 0.72, 0.96);
     this.enterFrames[3][3] = lowEye - 0.03;
     this.enterFrames[4][3] = lowEye - 0.03;
     this.enterFrames[5][3] = lowEye - 0.02;
     this.enterFrames[6][3] = lowEye - 0.015;
     this.enterFrames[7][3] = lowEye;
 
+    const a = this.anchors;
     const targetIntoYaw = b.rotY + (sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
-    this.startYaw = state.yaw;
-    this.intoYaw = state.yaw + wrapAngleDiff(targetIntoYaw, state.yaw);
-    this.outYaw = this.intoYaw + this.animVar.sign * Math.PI;
-    this.startPitch = state.pitch;
+    a.startYaw = state.yaw;
+    a.intoYaw = state.yaw + wrapAngleDiff(targetIntoYaw, state.yaw);
+    a.outYaw = a.intoYaw + this.animVar.sign * Math.PI;
+    a.startPitch = state.pitch;
+    a.frontX = b.centerX + b.sideX * (sideSign * b.frontOffset) + b.fwdX * localZ;
+    a.frontZ = b.centerZ + b.sideZ * (sideSign * b.frontOffset) + b.fwdZ * localZ;
+    a.insideX = b.centerX + b.fwdX * localZ;
+    a.insideZ = b.centerZ + b.fwdZ * localZ;
 
     prepareTransitionStart(state);
-
     this.sideSign = sideSign;
     this.localZ = localZ;
     this.slideVel = 0;
-    this.frontX = b.centerX + b.sideX * (sideSign * b.frontOffset) + b.fwdX * localZ;
-    this.frontZ = b.centerZ + b.sideZ * (sideSign * b.frontOffset) + b.fwdZ * localZ;
-    this.insideX = b.centerX + b.fwdX * localZ;
-    this.insideZ = b.centerZ + b.fwdZ * localZ;
-
-    this.camX = this.originX;
-    this.camY = this.originY;
-    this.camZ = this.originZ;
-    this.pitchOffset = 0;
-    this.yawOffset = 0;
-    this.rollOffset = 0;
-
     this.activeBed = b;
     this.activeCandidate = null;
     this.phase = 'entering';
@@ -203,24 +151,26 @@ export class BedHandler {
 
     randomizeAnimVariation(this.animVar, 0.14, 0.05, 2.0, 0.016);
 
+    const a = this.anchors;
     const targetOutYaw = b.rotY + (
-      (this.frontX - b.centerX) * b.sideX + (this.frontZ - b.centerZ) * b.sideZ >= 0
+      (a.frontX - b.centerX) * b.sideX + (a.frontZ - b.centerZ) * b.sideZ >= 0
         ? -Math.PI * 0.5
         : Math.PI * 0.5
     );
-    this.startYaw = state.yaw;
-    this.outYaw = state.yaw + wrapAngleDiff(targetOutYaw, state.yaw);
-    this.startPitch = state.pitch;
-    this.originY = b.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT + state.bobOffset;
-    this.exitFrames[0][3] = this.originY;
+    a.startYaw = state.yaw;
+    a.outYaw = state.yaw + wrapAngleDiff(targetOutYaw, state.yaw);
+    a.startPitch = state.pitch;
+
+    const originY = b.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT + state.bobOffset;
+    this.exitFrames[0][3] = originY;
 
     this.slideVel = 0;
-    this.camX = this.insideX;
-    this.camY = this.originY;
-    this.camZ = this.insideZ;
-    this.pitchOffset = state.bobPitch;
-    this.yawOffset = 0;
-    this.rollOffset = 0;
+    this.pose.camX = a.insideX;
+    this.pose.camY = originY;
+    this.pose.camZ = a.insideZ;
+    this.pose.pitchOffset = state.bobPitch;
+    this.pose.yawOffset = 0;
+    this.pose.rollOffset = 0;
 
     state.wantCrouch = false;
     state.isCrouchBlocked = false;
@@ -253,52 +203,32 @@ export class BedHandler {
 
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
     const yawAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
-
-    let baseX: number;
-    let baseZ: number;
-    if (pathAlpha <= 0.26) {
-      const p = pathAlpha / 0.26;
-      baseX = THREE.MathUtils.lerp(this.originX, this.frontX, p);
-      baseZ = THREE.MathUtils.lerp(this.originZ, this.frontZ, p);
-    } else {
-      const p = (pathAlpha - 0.26) / 0.74;
-      baseX = THREE.MathUtils.lerp(this.frontX, this.insideX, p);
-      baseZ = THREE.MathUtils.lerp(this.frontZ, this.insideZ, p);
-    }
-
-    if (yawAlpha <= 0.22) {
-      const p = yawAlpha / 0.22;
-      state.yaw = THREE.MathUtils.lerp(this.startYaw, this.intoYaw, p);
-      state.pitch = THREE.MathUtils.lerp(this.startPitch, 0, p);
-    } else {
-      state.yaw = THREE.MathUtils.lerp(this.intoYaw, this.outYaw, (yawAlpha - 0.22) / 0.78);
-      state.pitch = 0;
-    }
+    const baseX = computeHideEnterPathX(this.pose, this.anchors, pathAlpha, 0.26);
+    const baseZ = computeHideEnterPathZ(this.pose, this.anchors, pathAlpha, 0.26);
+    applyHideSplitYaw(state, this.anchors, yawAlpha, 0.22);
 
     const fwdSlip = evalHermiteCol(frames, c, 7) * v.sway * v.sign;
-    this.camX = baseX + b.fwdX * fwdSlip;
-    this.camY = Math.max(0.14, evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003);
-    this.camZ = baseZ + b.fwdZ * fwdSlip;
-    this.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
-    this.rollOffset =
+    this.pose.camX = baseX + b.fwdX * fwdSlip;
+    this.pose.camY = Math.max(0.14, evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003);
+    this.pose.camZ = baseZ + b.fwdZ * fwdSlip;
+    this.pose.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
+    this.pose.rollOffset =
       evalHermiteCol(frames, c, 5) * v.sway * v.sign +
       v.sign * BED_ENTER_TURN_ROLL * turnBias +
       micro * BED_MICRO_ROLL;
-    this.yawOffset = evalHermiteCol(frames, c, 6) * v.sway * v.sign;
+    this.pose.yawOffset = evalHermiteCol(frames, c, 6) * v.sway * v.sign;
 
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 8), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
       this.slideVel = 0;
-      settleStandingState(state, this.insideX, b.floorY, this.insideZ);
+      settleStandingState(state, this.anchors.insideX, b.floorY, this.anchors.insideZ);
       state.currentHeight = 0.42;
       state.currentEyeHeight = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-      state.yaw = this.outYaw;
+      state.yaw = this.anchors.outYaw;
       state.pitch = 0;
-      this.pitchOffset = 0;
-      this.rollOffset = 0;
-      this.yawOffset = 0;
+      clearPoseOffsets(this.pose);
     }
   }
 
@@ -322,20 +252,21 @@ export class BedHandler {
     const micro = Math.sin(uNorm * 16 + v.phase) * env;
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
     const lookAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
+    const a = this.anchors;
 
-    state.yaw = THREE.MathUtils.lerp(this.startYaw, this.outYaw, lookAlpha);
-    state.pitch = THREE.MathUtils.lerp(this.startPitch, 0, lookAlpha);
+    state.yaw = THREE.MathUtils.lerp(a.startYaw, a.outYaw, lookAlpha);
+    state.pitch = THREE.MathUtils.lerp(a.startPitch, 0, lookAlpha);
 
     const fwdSlip = evalHermiteCol(frames, c, 7) * v.sway * v.sign;
-    this.camX = THREE.MathUtils.lerp(this.insideX, this.frontX, pathAlpha) + b.fwdX * fwdSlip;
-    this.camY = Math.max(0.14, evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003);
-    this.camZ = THREE.MathUtils.lerp(this.insideZ, this.frontZ, pathAlpha) + b.fwdZ * fwdSlip;
-    this.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
-    this.rollOffset =
+    this.pose.camX = THREE.MathUtils.lerp(a.insideX, a.frontX, pathAlpha) + b.fwdX * fwdSlip;
+    this.pose.camY = Math.max(0.14, evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003);
+    this.pose.camZ = THREE.MathUtils.lerp(a.insideZ, a.frontZ, pathAlpha) + b.fwdZ * fwdSlip;
+    this.pose.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
+    this.pose.rollOffset =
       evalHermiteCol(frames, c, 5) * v.sway * v.sign +
       v.sign * BED_EXIT_TURN_ROLL * env +
       micro * BED_MICRO_ROLL;
-    this.yawOffset = evalHermiteCol(frames, c, 6) * v.sway * v.sign;
+    this.pose.yawOffset = evalHermiteCol(frames, c, 6) * v.sway * v.sign;
 
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 8), 16, dt);
 
@@ -343,10 +274,8 @@ export class BedHandler {
       this.phase = 'none';
       this.activeBed = null;
       this.slideVel = 0;
-      settleStandingState(state, this.frontX, b.floorY, this.frontZ);
-      this.pitchOffset = 0;
-      this.rollOffset = 0;
-      this.yawOffset = 0;
+      settleStandingState(state, a.frontX, b.floorY, a.frontZ);
+      clearPoseOffsets(this.pose);
     }
   }
 
@@ -358,18 +287,13 @@ export class BedHandler {
     colliders: ColliderBox[],
   ): void {
     const b = this.activeBed;
+    const a = this.anchors;
     let actualSpeed = 0;
 
     if (b) {
-      const rightDotFwd = Math.cos(this.outYaw) * b.fwdX - Math.sin(this.outYaw) * b.fwdZ;
-      const slideAxisSign = rightDotFwd >= 0 ? 1 : -1;
-      const wishVel = inX * slideAxisSign * CONTROLLER_CONSTANTS.BED_SLIDE_SPEED;
-
-      if (inX !== 0) {
-        this.slideVel = moveTowards(this.slideVel, wishVel, CONTROLLER_CONSTANTS.BED_SLIDE_ACCEL * dt);
-      } else {
-        this.slideVel = 0;
-      }
+      const rightDotFwd = Math.cos(a.outYaw) * b.fwdX - Math.sin(a.outYaw) * b.fwdZ;
+      const wishVel = inX * (rightDotFwd >= 0 ? 1 : -1) * CONTROLLER_CONSTANTS.BED_SLIDE_SPEED;
+      this.slideVel = inX !== 0 ? moveTowards(this.slideVel, wishVel, CONTROLLER_CONSTANTS.BED_SLIDE_ACCEL * dt) : 0;
 
       const maxSlide = Math.max(0, b.halfL - CONTROLLER_CONSTANTS.BED_SLIDE_EDGE_MARGIN);
       const prevLocalZ = this.localZ;
@@ -379,10 +303,10 @@ export class BedHandler {
         const nextZ = b.centerZ + b.fwdZ * nextLocalZ;
         if (canFitAtHeight(nextX, b.floorY, nextZ, 0.40, colliders)) {
           this.localZ = nextLocalZ;
-          this.insideX = nextX;
-          this.insideZ = nextZ;
-          this.frontX = b.centerX + b.sideX * (this.sideSign * b.frontOffset) + b.fwdX * nextLocalZ;
-          this.frontZ = b.centerZ + b.sideZ * (this.sideSign * b.frontOffset) + b.fwdZ * nextLocalZ;
+          a.insideX = nextX;
+          a.insideZ = nextZ;
+          a.frontX = b.centerX + b.sideX * (this.sideSign * b.frontOffset) + b.fwdX * nextLocalZ;
+          a.frontZ = b.centerZ + b.sideZ * (this.sideSign * b.frontOffset) + b.fwdZ * nextLocalZ;
           state.posX = nextX;
           state.posZ = nextZ;
           actualSpeed = dt > 1e-4 ? Math.abs(nextLocalZ - prevLocalZ) / dt : 0;
@@ -392,46 +316,11 @@ export class BedHandler {
       }
     }
 
-    state.idleBreathPhase += dt * 1.35;
-    if (actualSpeed > 0.05) {
-      const speedRatio = Math.min(1, actualSpeed / CONTROLLER_CONSTANTS.BED_SLIDE_SPEED);
-      state.bobPhase += dt * 4.2 * (0.4 + 0.6 * speedRatio);
-      const vertTarget =
-        (Math.sin(state.bobPhase * 2) - 0.15 * Math.sin(state.bobPhase * 4)) * 0.0085 * speedRatio;
-      const horizTarget = Math.sin(state.bobPhase) * 0.009 * speedRatio;
-      const rollTarget = Math.sin(state.bobPhase - 0.3) * 0.009 * speedRatio;
-      const pitchTarget = Math.cos(state.bobPhase * 2 + 0.2) * 0.0045 * speedRatio;
-
-      state.bobOffset = THREE.MathUtils.damp(state.bobOffset, vertTarget, 22, dt);
-      state.bobOffsetX = THREE.MathUtils.damp(state.bobOffsetX, horizTarget, 22, dt);
-      state.bobRoll = THREE.MathUtils.damp(state.bobRoll, rollTarget, 20, dt);
-      state.bobPitch = THREE.MathUtils.damp(state.bobPitch, pitchTarget, 20, dt);
-      state.strafeRoll = THREE.MathUtils.damp(state.strafeRoll, -inX * 0.016 * speedRatio, 16, dt);
-    } else {
-      state.bobPhase = 0;
-      state.bobOffset = THREE.MathUtils.damp(state.bobOffset, Math.sin(state.idleBreathPhase) * 0.0022, 14, dt);
-      state.bobOffsetX = THREE.MathUtils.damp(state.bobOffsetX, 0, 18, dt);
-      state.bobRoll = THREE.MathUtils.damp(state.bobRoll, 0, 18, dt);
-      state.bobPitch = THREE.MathUtils.damp(
-        state.bobPitch,
-        Math.cos(state.idleBreathPhase - 0.35) * 0.0014,
-        14,
-        dt,
-      );
-      state.strafeRoll = THREE.MathUtils.damp(state.strafeRoll, 0, 16, dt);
-    }
+    updateBedSlideBob(state, dt, inX, actualSpeed);
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + CONTROLLER_CONSTANTS.BED_FOV_SHIFT, 16, dt);
   }
 
   public syncAnimatingCamera(camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
-    syncCameraPose(
-      camera,
-      this.camX,
-      this.camY,
-      this.camZ,
-      state.pitch + this.pitchOffset,
-      state.yaw + this.yawOffset,
-      this.rollOffset,
-    );
+    syncPoseCamera(camera, state, this.pose);
   }
 }

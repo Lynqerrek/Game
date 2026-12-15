@@ -3,9 +3,10 @@ import { ColliderBox, HidingLocker } from '../types';
 import {
   attachInvisibleHitBox,
   attachStaticMesh,
+  createStaticPropGroup,
   makeBoxPart,
+  makeStandardMat,
   mergeStaticParts,
-  pushLocalCollider,
   ResourceTracker,
   SharedSceneMaterials,
 } from './meshHelpers';
@@ -43,29 +44,12 @@ export function buildHidingLocker({
   const innerW = W - wallT * 2;
   const wallCenterY = floorT + innerH * 0.5;
 
-  const matBody = track(new THREE.MeshStandardMaterial({ color: 0x454f5e, roughness: 0.80 }));
-  const matInside = track(new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.88 }));
-  const matDoor = track(new THREE.MeshStandardMaterial({ color: 0x586578, roughness: 0.72 }));
-  const matHandle = track(new THREE.MeshStandardMaterial({ color: 0xa4b0c2, roughness: 0.45 }));
+  const matBody = makeStandardMat(track, 0x454f5e, 0.80);
+  const matInside = makeStandardMat(track, 0x262c36, 0.88);
+  const matDoor = makeStandardMat(track, 0x586578, 0.72);
+  const matHandle = makeStandardMat(track, 0xa4b0c2, 0.45);
 
-  const group = new THREE.Group();
-  group.position.set(cx, 0, cz);
-  group.rotation.y = rotY;
-  group.matrixAutoUpdate = false;
-  group.updateMatrix();
-  scene.add(group);
-
-  const cosR = Math.cos(rotY);
-  const sinR = Math.sin(rotY);
-  const addCollider = (
-    lx: number,
-    ly: number,
-    lz: number,
-    sx: number,
-    sy: number,
-    sz: number,
-    disabled = false,
-  ) => pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
+  const { group, addCollider, cosR, sinR } = createStaticPropGroup(scene, colliders, cx, cz, rotY);
 
   // Interior parts
   mergeStaticParts(

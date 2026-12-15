@@ -1,37 +1,21 @@
 import * as THREE from 'three';
 import { VaultWall } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
+import { catmullRom, findFrameIndex } from './curves';
 import {
-  catmullRom,
+  captureTransitionOrigin,
+  clearPoseOffsets,
   createAnimVariation,
+  createCameraOffsetPose,
   dampCameraFov,
-  DEG2RAD,
-  ensureCameraRay,
-  findFrameIndex,
+  hasRayHit,
   randomizeAnimVariation,
   RaySyncState,
-  syncCameraPose,
+  syncPoseCamera,
   wrapAngleDiff,
 } from './math';
 import { PlayerMotionState, prepareTransitionStart } from './state';
-
-const VAULT_ALIGN_PITCH = -4 * DEG2RAD;
-const VAULT_MICRO_ROLL = 0.35 * DEG2RAD;
-
-// [t, zProgress, yOffset, useTopYFlag (0 = standEye, 1 = topY), pitchRad, rollRad, yawRad, xOff]
-const VAULT_FRAMES: ReadonlyArray<readonly [number, number, number, 0 | 1, number, number, number, number]> = [
-  [0.00, 0.00,  0.00, 0,  -4.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.00],
-  [0.10, 0.05, -0.18, 0, -16.0 * DEG2RAD, -3.5 * DEG2RAD,  2.5 * DEG2RAD, -0.03],
-  [0.22, 0.18,  0.30, 1, -21.0 * DEG2RAD, -7.0 * DEG2RAD,  4.5 * DEG2RAD, -0.06],
-  [0.34, 0.34,  0.56, 1, -19.0 * DEG2RAD, -8.5 * DEG2RAD,  3.0 * DEG2RAD, -0.08],
-  [0.48, 0.52,  0.62, 1, -13.0 * DEG2RAD,  1.0 * DEG2RAD, -3.5 * DEG2RAD,  0.02],
-  [0.60, 0.68,  0.54, 1,  -9.0 * DEG2RAD,  7.5 * DEG2RAD, -5.0 * DEG2RAD,  0.07],
-  [0.72, 0.86,  0.28, 1, -12.0 * DEG2RAD,  4.0 * DEG2RAD, -2.0 * DEG2RAD,  0.04],
-  [0.84, 0.98, -0.04, 0,  -4.0 * DEG2RAD,  1.0 * DEG2RAD,  0.0 * DEG2RAD,  0.01],
-  [0.90, 1.00, -0.19, 0,   5.5 * DEG2RAD, -2.5 * DEG2RAD,  0.0 * DEG2RAD, -0.01],
-  [0.95, 1.00, -0.06, 0,   1.5 * DEG2RAD, -0.8 * DEG2RAD,  0.0 * DEG2RAD,  0.00],
-  [1.00, 1.00,  0.00, 0,   0.0,            0.0,            0.0,            0.00],
-];
+import { VAULT_ALIGN_PITCH, VAULT_FRAMES, VAULT_MICRO_ROLL } from './vaultFrames';
 
 export class VaultHandler {
   public isVaulting = false;
@@ -39,11 +23,9 @@ export class VaultHandler {
 
   private readonly rayHits: THREE.Intersection[] = [];
   private readonly animVar = createAnimVariation();
+  private readonly pose = createCameraOffsetPose();
   private timer = 0;
   private bodyRelocated = false;
-  private originX = 0;
-  private originY = 1.4;
-  private originZ = 0;
   private startYaw = 0;
   private targetYaw = 0;
   private startPitch = 0;
@@ -51,12 +33,6 @@ export class VaultHandler {
   private startZ = 0;
   private endZ = 0;
   private topY = 1.02;
-  private camX = 0;
-  private camY = 0;
-  private camZ = 0;
-  private pitchOffset = 0;
-  private yawOffset = 0;
-  private rollOffset = 0;
 
   public findCandidate(
     camera: THREE.PerspectiveCamera,
@@ -66,18 +42,15 @@ export class VaultHandler {
     raySync?: RaySyncState,
   ): VaultWall | null {
     if (!state.isGrounded) return null;
-
     for (let i = 0; i < vaultWalls.length; i++) {
       const w = vaultWalls[i];
       if (state.posX < w.minX - 0.2 || state.posX > w.maxX + 0.2) continue;
       const centerZ = (w.minZ + w.maxZ) * 0.5;
       const distOutside = state.posZ > centerZ ? state.posZ - w.maxZ : w.minZ - state.posZ;
       if (distOutside < 0 || distOutside > 0.85) continue;
-
-      ensureCameraRay(camera, raycaster, CONTROLLER_CONSTANTS.VAULT_RAY_RANGE, raySync);
-      this.rayHits.length = 0;
-      raycaster.intersectObjects(w.meshes, false, this.rayHits);
-      if (this.rayHits.length > 0) return w;
+      if (hasRayHit(camera, raycaster, CONTROLLER_CONSTANTS.VAULT_RAY_RANGE, w.meshes, this.rayHits, raySync)) {
+        return w;
+      }
     }
     return null;
   }
@@ -94,28 +67,16 @@ export class VaultHandler {
     const fromSouth = state.posZ > (w.minZ + w.maxZ) * 0.5;
     const anchorOffset = 0.54;
 
-    this.originX = state.posX + Math.cos(state.yaw) * state.bobOffsetX;
-    this.originY =
-      state.feetY + state.currentEyeHeight + state.stepSmoothOffset + state.bobOffset + state.landingDip;
-    this.originZ = state.posZ - Math.sin(state.yaw) * state.bobOffsetX;
-
+    captureTransitionOrigin(state, this.pose);
     this.startYaw = state.yaw;
     this.targetYaw = state.yaw + wrapAngleDiff(fromSouth ? 0 : Math.PI, state.yaw);
     this.startPitch = state.pitch;
 
     prepareTransitionStart(state);
-
     this.anchorX = w.centerX;
     this.startZ = fromSouth ? w.maxZ + anchorOffset : w.minZ - anchorOffset;
     this.endZ = fromSouth ? w.minZ - anchorOffset : w.maxZ + anchorOffset;
     this.topY = w.topY;
-
-    this.camX = this.originX;
-    this.camY = this.originY;
-    this.camZ = this.originZ;
-    this.pitchOffset = 0;
-    this.yawOffset = 0;
-    this.rollOffset = 0;
 
     randomizeAnimVariation(this.animVar, 0.14, 0.05, 2.6, 0.05);
     this.bodyRelocated = false;
@@ -136,15 +97,15 @@ export class VaultHandler {
       const smooth = p * p * (3 - 2 * p);
       state.yaw = THREE.MathUtils.lerp(this.startYaw, this.targetYaw, smooth);
       state.pitch = THREE.MathUtils.lerp(this.startPitch, 0, smooth);
-      state.posX = THREE.MathUtils.lerp(this.originX, this.anchorX, smooth);
-      state.posZ = THREE.MathUtils.lerp(this.originZ, this.startZ, smooth);
+      state.posX = THREE.MathUtils.lerp(this.pose.originX, this.anchorX, smooth);
+      state.posZ = THREE.MathUtils.lerp(this.pose.originZ, this.startZ, smooth);
       state.feetY = 0;
-      this.camX = state.posX;
-      this.camZ = state.posZ;
-      this.camY = THREE.MathUtils.lerp(this.originY, standEye, smooth);
-      this.pitchOffset = THREE.MathUtils.lerp(0, VAULT_ALIGN_PITCH, smooth);
-      this.yawOffset = 0;
-      this.rollOffset = 0;
+      this.pose.camX = state.posX;
+      this.pose.camZ = state.posZ;
+      this.pose.camY = THREE.MathUtils.lerp(this.pose.originY, standEye, smooth);
+      this.pose.pitchOffset = THREE.MathUtils.lerp(0, VAULT_ALIGN_PITCH, smooth);
+      this.pose.yawOffset = 0;
+      this.pose.rollOffset = 0;
       return;
     }
 
@@ -179,32 +140,22 @@ export class VaultHandler {
     const y2 = (f2[3] ? this.topY : standEye) + f2[2];
     const y3 = (f3[3] ? this.topY : standEye) + f3[2];
 
-    this.camX = this.anchorX + catmullRom(f0[7], f1[7], f2[7], f3[7], u) * swayMult * xSign;
-    this.camZ = THREE.MathUtils.lerp(this.startZ, this.endZ, zProgress);
-    this.camY = catmullRom(y0, y1, y2, y3, u) + v.dipBias * env + micro * 0.004;
-    this.pitchOffset = catmullRom(f0[4], f1[4], f2[4], f3[4], u) + v.pitchBias * env;
-    this.rollOffset = catmullRom(f0[5], f1[5], f2[5], f3[5], u) * swayMult + micro * VAULT_MICRO_ROLL;
-    this.yawOffset = catmullRom(f0[6], f1[6], f2[6], f3[6], u) * swayMult;
+    this.pose.camX = this.anchorX + catmullRom(f0[7], f1[7], f2[7], f3[7], u) * swayMult * xSign;
+    this.pose.camZ = THREE.MathUtils.lerp(this.startZ, this.endZ, zProgress);
+    this.pose.camY = catmullRom(y0, y1, y2, y3, u) + v.dipBias * env + micro * 0.004;
+    this.pose.pitchOffset = catmullRom(f0[4], f1[4], f2[4], f3[4], u) + v.pitchBias * env;
+    this.pose.rollOffset = catmullRom(f0[5], f1[5], f2[5], f3[5], u) * swayMult + micro * VAULT_MICRO_ROLL;
+    this.pose.yawOffset = catmullRom(f0[6], f1[6], f2[6], f3[6], u) * swayMult;
 
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV - 2.4 * env, 14, dt);
 
     if (t >= 1) {
       this.isVaulting = false;
-      this.pitchOffset = 0;
-      this.yawOffset = 0;
-      this.rollOffset = 0;
+      clearPoseOffsets(this.pose);
     }
   }
 
   public syncCamera(camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
-    syncCameraPose(
-      camera,
-      this.camX,
-      this.camY,
-      this.camZ,
-      state.pitch + this.pitchOffset,
-      state.yaw + this.yawOffset,
-      this.rollOffset,
-    );
+    syncPoseCamera(camera, state, this.pose);
   }
 }

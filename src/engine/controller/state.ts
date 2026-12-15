@@ -1,3 +1,4 @@
+import { ControllerState } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 
 export interface PlayerMotionState {
@@ -77,6 +78,29 @@ export function createInitialMotionState(): PlayerMotionState {
     fallVarScale: 1,
     fallRollBias: 1,
     fallAirSwayPhase: 0,
+  };
+}
+
+export function createDefaultControllerState(): ControllerState {
+  return {
+    isCrouched: false,
+    isFalling: false,
+    isHardLanding: false,
+    isCrouchBlocked: false,
+    isPointerLocked: false,
+    canVault: false,
+    isVaulting: false,
+    canClimb: false,
+    isClimbing: false,
+    canHide: false,
+    isHiding: false,
+    isBedHiding: false,
+    isLockerAnimating: false,
+    isCabinetAnimating: false,
+    isBedAnimating: false,
+    canDoorOpen: false,
+    canDoorClose: false,
+    isDoorAnimating: false,
   };
 }
 

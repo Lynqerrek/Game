@@ -1,9 +1,31 @@
 import * as THREE from 'three';
 import { IceScreamController } from '../controller/IceScreamController';
+import { createDefaultControllerState } from '../controller/state';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ControllerState } from '../types';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
 import { setupSceneLighting } from './lighting';
+
+const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
+  'isPointerLocked',
+  'isCrouched',
+  'isFalling',
+  'isHardLanding',
+  'isCrouchBlocked',
+  'canVault',
+  'isVaulting',
+  'canClimb',
+  'isClimbing',
+  'canHide',
+  'isHiding',
+  'isBedHiding',
+  'isLockerAnimating',
+  'isCabinetAnimating',
+  'isBedAnimating',
+  'canDoorOpen',
+  'canDoorClose',
+  'isDoorAnimating',
+];
 
 export interface WorldEngineHandle {
   dispose: () => void;
@@ -85,46 +107,15 @@ export function createWorldEngine(
   let lastTime = performance.now();
   let frameId = 0;
   let disposed = false;
-  const prevState: ControllerState = {
-    isCrouched: false,
-    isFalling: false,
-    isHardLanding: false,
-    isCrouchBlocked: false,
-    isPointerLocked: false,
-    canVault: false,
-    isVaulting: false,
-    canClimb: false,
-    isClimbing: false,
-    canHide: false,
-    isHiding: false,
-    isBedHiding: false,
-    isLockerAnimating: false,
-    isCabinetAnimating: false,
-    isBedAnimating: false,
-    canDoorOpen: false,
-    canDoorClose: false,
-    isDoorAnimating: false,
-  };
+  const prevState = createDefaultControllerState();
 
-  const hasStateChanged = (a: ControllerState, b: ControllerState): boolean =>
-    a.isPointerLocked !== b.isPointerLocked ||
-    a.isCrouched !== b.isCrouched ||
-    a.isFalling !== b.isFalling ||
-    a.isHardLanding !== b.isHardLanding ||
-    a.isCrouchBlocked !== b.isCrouchBlocked ||
-    a.canVault !== b.canVault ||
-    a.isVaulting !== b.isVaulting ||
-    a.canClimb !== b.canClimb ||
-    a.isClimbing !== b.isClimbing ||
-    a.canHide !== b.canHide ||
-    a.isHiding !== b.isHiding ||
-    a.isBedHiding !== b.isBedHiding ||
-    a.isLockerAnimating !== b.isLockerAnimating ||
-    a.isCabinetAnimating !== b.isCabinetAnimating ||
-    a.isBedAnimating !== b.isBedAnimating ||
-    a.canDoorOpen !== b.canDoorOpen ||
-    a.canDoorClose !== b.canDoorClose ||
-    a.isDoorAnimating !== b.isDoorAnimating;
+  const hasStateChanged = (a: ControllerState, b: ControllerState): boolean => {
+    for (let i = 0; i < STATE_KEYS.length; i++) {
+      const k = STATE_KEYS[i];
+      if (a[k] !== b[k]) return true;
+    }
+    return false;
+  };
 
   const isDisposed = () => disposed;
   const setTimer = (id: number) => {

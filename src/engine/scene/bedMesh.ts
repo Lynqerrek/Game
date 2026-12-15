@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { ColliderBox, HidingBed } from '../types';
 import {
   attachInvisibleHitBox,
+  createStaticPropGroup,
   makeBoxPart,
+  makeStandardMat,
   mergeStaticParts,
-  pushLocalCollider,
   ResourceTracker,
   SharedSceneMaterials,
 } from './meshHelpers';
@@ -41,25 +42,13 @@ export function buildHidingBed({
   const mattressY = 0.62;
   const mattressH = 0.18;
 
-  const matWood = track(new THREE.MeshStandardMaterial({ color: 0x4b3527, roughness: 0.78 }));
-  const matMetal = track(
-    new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.42, metalness: 0.65 }),
-  );
-  const matMattress = track(new THREE.MeshStandardMaterial({ color: 0x9c9588, roughness: 0.92 }));
-  const matBlanket = track(new THREE.MeshStandardMaterial({ color: 0x3f4e45, roughness: 0.90 }));
-  const matPillow = track(new THREE.MeshStandardMaterial({ color: 0xb5afa3, roughness: 0.88 }));
+  const matWood = makeStandardMat(track, 0x4b3527, 0.78);
+  const matMetal = makeStandardMat(track, 0x2a2e35, 0.42, 0.65);
+  const matMattress = makeStandardMat(track, 0x9c9588, 0.92);
+  const matBlanket = makeStandardMat(track, 0x3f4e45, 0.90);
+  const matPillow = makeStandardMat(track, 0xb5afa3, 0.88);
 
-  const group = new THREE.Group();
-  group.position.set(cx, 0, cz);
-  group.rotation.y = rotY;
-  group.matrixAutoUpdate = false;
-  group.updateMatrix();
-  scene.add(group);
-
-  const cosR = Math.cos(rotY);
-  const sinR = Math.sin(rotY);
-  const addCollider = (lx: number, ly: number, lz: number, sx: number, sy: number, sz: number) =>
-    pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz);
+  const { group, addCollider, cosR, sinR } = createStaticPropGroup(scene, colliders, cx, cz, rotY);
 
   const postX = halfW - legW * 0.5;
   const postZ = halfL - legW * 0.5;

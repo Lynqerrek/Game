@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { ClimbLadder } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { createHermiteCursor, evalHermiteCol, prepareHermiteCursor } from './curves';
-import { LADDER_DOWN_FRAMES, LADDER_FRAMES, LADDER_MICRO_ROLL } from './ladderFrames';
+import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
+import { LADDER_DOWN_FRAMES, LADDER_FRAMES, LADDER_MICRO_ROLL, LadderBaseFrame } from './ladderFrames';
 import {
   captureTransitionOrigin,
   clearPoseOffsets,
@@ -124,7 +124,7 @@ export class LadderHandler {
     const rightX = -l.outZ;
     const rightZ = l.outX;
     const isUp = this.activeDir === 'up';
-    const frames = isUp ? LADDER_FRAMES : LADDER_DOWN_FRAMES;
+    const frames: ReadonlyArray<LadderBaseFrame> = isUp ? LADDER_FRAMES : LADDER_DOWN_FRAMES;
     const c = this.cursor;
     prepareHermiteCursor(frames, uNorm, c);
 
@@ -136,10 +136,10 @@ export class LadderHandler {
     let baseX: number;
     let baseZ: number;
     let endY: number;
-    const yAlpha = evalHermiteCol(frames, c, 1);
+    const yAlpha = evalHermiteField(frames, c, 'climbY');
 
     if (isUp) {
-      const ledgeAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
+      const ledgeAlpha = THREE.MathUtils.clamp(evalHermiteField(LADDER_FRAMES, c, 'ledgeZ'), 0, 1);
       const climbHoriz = THREE.MathUtils.clamp(yAlpha, 0, 1) * 0.48;
       const climbPosX = THREE.MathUtils.lerp(l.climbX, l.topX, climbHoriz);
       const climbPosZ = THREE.MathUtils.lerp(l.climbZ, l.topZ, climbHoriz);
@@ -151,8 +151,8 @@ export class LadderHandler {
         : THREE.MathUtils.lerp(climbPosZ, l.topZ, ledgeAlpha);
       endY = l.topY + standEye;
     } else {
-      const mountAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
-      const exitAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 3), 0, 1);
+      const mountAlpha = THREE.MathUtils.clamp(evalHermiteField(LADDER_DOWN_FRAMES, c, 'mount'), 0, 1);
+      const exitAlpha = THREE.MathUtils.clamp(evalHermiteField(LADDER_DOWN_FRAMES, c, 'exit'), 0, 1);
       const downHoriz = THREE.MathUtils.clamp(yAlpha, 0, 1);
       const ladderPosX = THREE.MathUtils.lerp(THREE.MathUtils.lerp(l.climbX, l.topX, 0.48), l.climbX, downHoriz);
       const ladderPosZ = THREE.MathUtils.lerp(THREE.MathUtils.lerp(l.climbZ, l.topZ, 0.48), l.climbZ, downHoriz);
@@ -165,16 +165,15 @@ export class LadderHandler {
       endY = l.bottomY + standEye;
     }
 
-    const colOff = isUp ? 0 : 1;
-    const sideOff = evalHermiteCol(frames, c, 6 + colOff) * swayMult;
+    const sideOff = evalHermiteField(frames, c, 'sideOff') * swayMult;
     this.pose.camX = baseX + rightX * sideOff;
     this.pose.camZ = baseZ + rightZ * sideOff;
     this.pose.camY = THREE.MathUtils.lerp(this.pose.originY, endY, yAlpha) + v.dipBias * env + micro * 0.003;
-    this.pose.pitchOffset = evalHermiteCol(frames, c, 3 + colOff) + v.pitchBias * env;
-    this.pose.rollOffset = evalHermiteCol(frames, c, 4 + colOff) * swayMult + micro * LADDER_MICRO_ROLL;
-    this.pose.yawOffset = evalHermiteCol(frames, c, 5 + colOff) * swayMult;
+    this.pose.pitchOffset = evalHermiteField(frames, c, 'pitch') + v.pitchBias * env;
+    this.pose.rollOffset = evalHermiteField(frames, c, 'roll') * swayMult + micro * LADDER_MICRO_ROLL;
+    this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * swayMult;
 
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 7 + colOff), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
     if (uNorm >= 1) {
       this.isClimbing = false;

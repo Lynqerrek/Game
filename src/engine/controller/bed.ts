@@ -11,7 +11,7 @@ import {
   createBedExitFrames,
   updateBedSlideBob,
 } from './bedFrames';
-import { createHermiteCursor, evalHermiteCol, prepareHermiteCursor } from './curves';
+import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
 import {
   applyClampedHideLook,
   applyHideSplitYaw,
@@ -115,13 +115,13 @@ export class BedHandler {
     randomizeAnimVariation(this.animVar, 0.16, 0.06, 2.4, 0.018);
 
     const lowEye = b.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-    this.enterFrames[0][3] = this.pose.originY;
-    this.enterFrames[1][3] = Math.min(this.pose.originY * 0.72, 0.96);
-    this.enterFrames[3][3] = lowEye - 0.03;
-    this.enterFrames[4][3] = lowEye - 0.03;
-    this.enterFrames[5][3] = lowEye - 0.02;
-    this.enterFrames[6][3] = lowEye - 0.015;
-    this.enterFrames[7][3] = lowEye;
+    this.enterFrames[0].eyeY = this.pose.originY;
+    this.enterFrames[1].eyeY = Math.min(this.pose.originY * 0.72, 0.96);
+    this.enterFrames[3].eyeY = lowEye - 0.03;
+    this.enterFrames[4].eyeY = lowEye - 0.03;
+    this.enterFrames[5].eyeY = lowEye - 0.02;
+    this.enterFrames[6].eyeY = lowEye - 0.015;
+    this.enterFrames[7].eyeY = lowEye;
 
     const a = this.anchors;
     const targetIntoYaw = b.rotY + (sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
@@ -162,7 +162,7 @@ export class BedHandler {
     a.startPitch = state.pitch;
 
     const originY = b.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT + state.bobOffset;
-    this.exitFrames[0][3] = originY;
+    this.exitFrames[0].eyeY = originY;
 
     this.slideVel = 0;
     this.pose.camX = a.insideX;
@@ -201,24 +201,24 @@ export class BedHandler {
     const micro = Math.sin(uNorm * 18 + v.phase) * env;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.38) / 0.62, 0, 1) * Math.PI);
 
-    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
-    const yawAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
+    const yawAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'yawAlpha'), 0, 1);
     const baseX = computeHideEnterPathX(this.pose, this.anchors, pathAlpha, 0.26);
     const baseZ = computeHideEnterPathZ(this.pose, this.anchors, pathAlpha, 0.26);
     applyHideSplitYaw(state, this.anchors, yawAlpha, 0.22);
 
-    const fwdSlip = evalHermiteCol(frames, c, 7) * v.sway * v.sign;
+    const fwdSlip = evalHermiteField(frames, c, 'fwdSlip') * v.sway * v.sign;
     this.pose.camX = baseX + b.fwdX * fwdSlip;
-    this.pose.camY = Math.max(0.14, evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(0.14, evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = baseZ + b.fwdZ * fwdSlip;
-    this.pose.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
+    this.pose.pitchOffset = evalHermiteField(frames, c, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
-      evalHermiteCol(frames, c, 5) * v.sway * v.sign +
+      evalHermiteField(frames, c, 'roll') * v.sway * v.sign +
       v.sign * BED_ENTER_TURN_ROLL * turnBias +
       micro * BED_MICRO_ROLL;
-    this.pose.yawOffset = evalHermiteCol(frames, c, 6) * v.sway * v.sign;
+    this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway * v.sign;
 
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 8), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
@@ -250,25 +250,25 @@ export class BedHandler {
 
     const env = Math.sin(uNorm * Math.PI);
     const micro = Math.sin(uNorm * 16 + v.phase) * env;
-    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
-    const lookAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
+    const lookAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'yawAlpha'), 0, 1);
     const a = this.anchors;
 
     state.yaw = THREE.MathUtils.lerp(a.startYaw, a.outYaw, lookAlpha);
     state.pitch = THREE.MathUtils.lerp(a.startPitch, 0, lookAlpha);
 
-    const fwdSlip = evalHermiteCol(frames, c, 7) * v.sway * v.sign;
+    const fwdSlip = evalHermiteField(frames, c, 'fwdSlip') * v.sway * v.sign;
     this.pose.camX = THREE.MathUtils.lerp(a.insideX, a.frontX, pathAlpha) + b.fwdX * fwdSlip;
-    this.pose.camY = Math.max(0.14, evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(0.14, evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = THREE.MathUtils.lerp(a.insideZ, a.frontZ, pathAlpha) + b.fwdZ * fwdSlip;
-    this.pose.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
+    this.pose.pitchOffset = evalHermiteField(frames, c, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
-      evalHermiteCol(frames, c, 5) * v.sway * v.sign +
+      evalHermiteField(frames, c, 'roll') * v.sway * v.sign +
       v.sign * BED_EXIT_TURN_ROLL * env +
       micro * BED_MICRO_ROLL;
-    this.pose.yawOffset = evalHermiteCol(frames, c, 6) * v.sway * v.sign;
+    this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway * v.sign;
 
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 8), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'none';

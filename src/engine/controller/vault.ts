@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VaultWall } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { catmullRom, findFrameIndex } from './curves';
+import { catmullRom, evalCatmullField, findFrameIndex } from './curves';
 import {
   captureTransitionOrigin,
   clearPoseOffsets,
@@ -128,24 +128,24 @@ export class VaultHandler {
     const f1 = VAULT_FRAMES[idx];
     const f2 = VAULT_FRAMES[idx + 1];
     const f3 = VAULT_FRAMES[idx + 2 < VAULT_FRAMES.length ? idx + 2 : VAULT_FRAMES.length - 1];
-    const u = THREE.MathUtils.clamp((ct - f1[0]) / Math.max(0.0001, f2[0] - f1[0]), 0, 1);
+    const u = THREE.MathUtils.clamp((ct - f1.t) / Math.max(0.0001, f2.t - f1.t), 0, 1);
 
     const env = Math.sin(ct * Math.PI);
     const micro = Math.sin(ct * 19 + v.phase) * env;
     const swayMult = v.sign * v.sway;
 
-    const zProgress = THREE.MathUtils.clamp(catmullRom(f0[1], f1[1], f2[1], f3[1], u), 0, 1.01);
-    const y0 = (f0[3] ? this.topY : standEye) + f0[2];
-    const y1 = (f1[3] ? this.topY : standEye) + f1[2];
-    const y2 = (f2[3] ? this.topY : standEye) + f2[2];
-    const y3 = (f3[3] ? this.topY : standEye) + f3[2];
+    const zProgress = THREE.MathUtils.clamp(evalCatmullField(f0, f1, f2, f3, 'zProgress', u), 0, 1.01);
+    const y0 = (f0.useTopY ? this.topY : standEye) + f0.yOffset;
+    const y1 = (f1.useTopY ? this.topY : standEye) + f1.yOffset;
+    const y2 = (f2.useTopY ? this.topY : standEye) + f2.yOffset;
+    const y3 = (f3.useTopY ? this.topY : standEye) + f3.yOffset;
 
-    this.pose.camX = this.anchorX + catmullRom(f0[7], f1[7], f2[7], f3[7], u) * swayMult * xSign;
+    this.pose.camX = this.anchorX + evalCatmullField(f0, f1, f2, f3, 'xOff', u) * swayMult * xSign;
     this.pose.camZ = THREE.MathUtils.lerp(this.startZ, this.endZ, zProgress);
     this.pose.camY = catmullRom(y0, y1, y2, y3, u) + v.dipBias * env + micro * 0.004;
-    this.pose.pitchOffset = catmullRom(f0[4], f1[4], f2[4], f3[4], u) + v.pitchBias * env;
-    this.pose.rollOffset = catmullRom(f0[5], f1[5], f2[5], f3[5], u) * swayMult + micro * VAULT_MICRO_ROLL;
-    this.pose.yawOffset = catmullRom(f0[6], f1[6], f2[6], f3[6], u) * swayMult;
+    this.pose.pitchOffset = evalCatmullField(f0, f1, f2, f3, 'pitch', u) + v.pitchBias * env;
+    this.pose.rollOffset = evalCatmullField(f0, f1, f2, f3, 'roll', u) * swayMult + micro * VAULT_MICRO_ROLL;
+    this.pose.yawOffset = evalCatmullField(f0, f1, f2, f3, 'yaw', u) * swayMult;
 
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV - 2.4 * env, 14, dt);
 

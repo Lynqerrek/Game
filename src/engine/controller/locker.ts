@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { HidingLocker } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { createHermiteCursor, evalHermiteCol, prepareHermiteCursor } from './curves';
+import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
 import {
   applyClampedHideLook,
   applyHideSplitYaw,
@@ -106,12 +106,12 @@ export class LockerHandler {
     randomizeAnimVariation(this.animVar, 0.15, 0.06, 2.6, 0.032);
 
     const insideEye = l.floorY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
-    this.enterFrames[0][3] = this.pose.originY;
-    this.enterFrames[3][3] = insideEye - 0.08;
-    this.enterFrames[4][3] = insideEye - 0.03;
-    this.enterFrames[5][3] = insideEye - 0.06;
-    this.enterFrames[6][3] = insideEye - 0.02;
-    this.enterFrames[7][3] = insideEye;
+    this.enterFrames[0].eyeY = this.pose.originY;
+    this.enterFrames[3].eyeY = insideEye - 0.08;
+    this.enterFrames[4].eyeY = insideEye - 0.03;
+    this.enterFrames[5].eyeY = insideEye - 0.06;
+    this.enterFrames[6].eyeY = insideEye - 0.02;
+    this.enterFrames[7].eyeY = insideEye;
 
     const a = this.anchors;
     a.startYaw = state.yaw;
@@ -145,12 +145,12 @@ export class LockerHandler {
 
     const originY = l.floorY + state.currentEyeHeight + state.bobOffset;
     const insideEye = l.floorY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
-    this.exitFrames[0][3] = originY;
-    this.exitFrames[0][9] =
+    this.exitFrames[0].eyeY = originY;
+    this.exitFrames[0].fov =
       CONTROLLER_CONSTANTS.LOCKER_FOV_SHIFT +
       (originY < insideEye - 0.1 ? CONTROLLER_CONSTANTS.FOV_CROUCH_SHIFT : 0);
-    this.exitFrames[1][3] = insideEye - 0.03;
-    this.exitFrames[2][3] = insideEye - 0.07;
+    this.exitFrames[1].eyeY = insideEye - 0.03;
+    this.exitFrames[2].eyeY = insideEye - 0.07;
 
     this.pose.camX = a.insideX;
     this.pose.camY = originY;
@@ -189,25 +189,25 @@ export class LockerHandler {
     const micro = Math.sin(uNorm * 16 + v.phase) * env;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.32) / 0.68, 0, 1) * Math.PI);
 
-    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
-    const yawAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
+    const yawAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'yawAlpha'), 0, 1);
     const baseX = computeHideEnterPathX(this.pose, this.anchors, pathAlpha, 0.2);
     const baseZ = computeHideEnterPathZ(this.pose, this.anchors, pathAlpha, 0.2);
     applyHideSplitYaw(state, this.anchors, yawAlpha, 0.25);
 
-    const sideOff = evalHermiteCol(frames, c, 7) * v.sway;
+    const sideOff = evalHermiteField(frames, c, 'sideOff') * v.sway;
     this.pose.camX = baseX - l.outZ * sideOff;
-    this.pose.camY = evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.004;
+    this.pose.camY = evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.004;
     this.pose.camZ = baseZ + l.outX * sideOff;
-    this.pose.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
+    this.pose.pitchOffset = evalHermiteField(frames, c, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
-      evalHermiteCol(frames, c, 5) * v.sway +
+      evalHermiteField(frames, c, 'roll') * v.sway +
       v.sign * LOCKER_ENTER_TURN_ROLL * turnBias +
       micro * LOCKER_MICRO_ROLL_ENTER;
-    this.pose.yawOffset = evalHermiteCol(frames, c, 6) * v.sway;
+    this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway;
 
-    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteCol(frames, c, 8), 0, 108) * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 9), 16, dt);
+    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteField(frames, c, 'doorDeg'), 0, 108) * DEG2RAD;
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
@@ -237,26 +237,26 @@ export class LockerHandler {
 
     const env = Math.sin(uNorm * Math.PI);
     const micro = Math.sin(uNorm * 14 + v.phase) * env;
-    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 1), 0, 1);
-    const lookAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, c, 2), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
+    const lookAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'yawAlpha'), 0, 1);
     const a = this.anchors;
 
     state.yaw = THREE.MathUtils.lerp(a.startYaw, a.outYaw, lookAlpha);
     state.pitch = THREE.MathUtils.lerp(a.startPitch, 0, lookAlpha);
 
-    const sideOff = evalHermiteCol(frames, c, 7) * v.sway;
+    const sideOff = evalHermiteField(frames, c, 'sideOff') * v.sway;
     this.pose.camX = THREE.MathUtils.lerp(a.insideX, a.frontX, pathAlpha) - l.outZ * sideOff;
-    this.pose.camY = evalHermiteCol(frames, c, 3) + v.dipBias * env + micro * 0.003;
+    this.pose.camY = evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.003;
     this.pose.camZ = THREE.MathUtils.lerp(a.insideZ, a.frontZ, pathAlpha) + l.outX * sideOff;
-    this.pose.pitchOffset = evalHermiteCol(frames, c, 4) + v.pitchBias * env;
+    this.pose.pitchOffset = evalHermiteField(frames, c, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
-      evalHermiteCol(frames, c, 5) * v.sway +
+      evalHermiteField(frames, c, 'roll') * v.sway +
       v.sign * LOCKER_EXIT_TURN_ROLL * env +
       micro * LOCKER_MICRO_ROLL_EXIT;
-    this.pose.yawOffset = evalHermiteCol(frames, c, 6) * v.sway;
+    this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway;
 
-    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteCol(frames, c, 8), 0, 108) * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, c, 9), 16, dt);
+    l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteField(frames, c, 'doorDeg'), 0, 108) * DEG2RAD;
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       l.doorPivot.rotation.y = 0;

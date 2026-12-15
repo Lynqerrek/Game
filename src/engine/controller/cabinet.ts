@@ -13,7 +13,7 @@ import {
   createSingleExitFrames,
   setCabinetDoorAngles,
 } from './cabinetFrames';
-import { createHermiteCursor, evalHermiteCol, prepareHermiteCursor } from './curves';
+import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
 import {
   applyClampedHideLook,
   applyHideSplitYaw,
@@ -110,13 +110,13 @@ export class CabinetHandler {
 
     const lowEye = c.floorY + CONTROLLER_CONSTANTS.CABINET_EYE_HEIGHT;
     const frames = c.variant === 'double' ? this.doubleEnterFrames : this.singleEnterFrames;
-    frames[0][3] = this.pose.originY;
-    frames[1][3] = Math.min(this.pose.originY * 0.76, 1.08);
-    frames[3][3] = lowEye - 0.045;
-    frames[4][3] = lowEye - 0.015;
-    frames[5][3] = lowEye - 0.035;
-    frames[6][3] = lowEye - 0.012;
-    frames[7][3] = lowEye;
+    frames[0].eyeY = this.pose.originY;
+    frames[1].eyeY = Math.min(this.pose.originY * 0.76, 1.08);
+    frames[3].eyeY = lowEye - 0.045;
+    frames[4].eyeY = lowEye - 0.015;
+    frames[5].eyeY = lowEye - 0.035;
+    frames[6].eyeY = lowEye - 0.012;
+    frames[7].eyeY = lowEye;
 
     const a = this.anchors;
     a.startYaw = state.yaw;
@@ -150,8 +150,8 @@ export class CabinetHandler {
 
     const originY = c.floorY + CONTROLLER_CONSTANTS.CABINET_EYE_HEIGHT + state.bobOffset;
     const frames = c.variant === 'double' ? this.doubleExitFrames : this.singleExitFrames;
-    frames[0][3] = originY;
-    frames[1][3] = originY - 0.025;
+    frames[0].eyeY = originY;
+    frames[1].eyeY = originY - 0.025;
 
     this.pose.camX = a.insideX;
     this.pose.camY = originY;
@@ -192,25 +192,29 @@ export class CabinetHandler {
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.34) / 0.66, 0, 1) * Math.PI);
     const swayMult = isDouble ? v.sign * v.sway : v.sway;
 
-    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 1), 0, 1);
-    const yawAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 2), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'path'), 0, 1);
+    const yawAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'yawAlpha'), 0, 1);
     const baseX = computeHideEnterPathX(this.pose, this.anchors, pathAlpha, 0.2);
     const baseZ = computeHideEnterPathZ(this.pose, this.anchors, pathAlpha, 0.2);
     applyHideSplitYaw(state, this.anchors, yawAlpha, 0.24);
 
-    const sideOff = evalHermiteCol(frames, cur, 7) * swayMult;
+    const sideOff = evalHermiteField(frames, cur, 'sideOff') * swayMult;
     this.pose.camX = baseX - c.outZ * sideOff;
-    this.pose.camY = Math.max(0.24, evalHermiteCol(frames, cur, 3) + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = baseZ + c.outX * sideOff;
-    this.pose.pitchOffset = evalHermiteCol(frames, cur, 4) + v.pitchBias * env;
+    this.pose.pitchOffset = evalHermiteField(frames, cur, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
-      evalHermiteCol(frames, cur, 5) * v.sway * v.sign +
+      evalHermiteField(frames, cur, 'roll') * v.sway * v.sign +
       v.sign * CABINET_ENTER_TURN_ROLL * turnBias +
       micro * CABINET_MICRO_ROLL_ENTER;
-    this.pose.yawOffset = evalHermiteCol(frames, cur, 6) * v.sway * v.sign;
+    this.pose.yawOffset = evalHermiteField(frames, cur, 'yaw') * v.sway * v.sign;
 
-    setCabinetDoorAngles(c, evalHermiteCol(frames, cur, 8), evalHermiteCol(frames, cur, 9));
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, cur, 10), 16, dt);
+    setCabinetDoorAngles(
+      c,
+      evalHermiteField(frames, cur, 'leftDoorDeg'),
+      evalHermiteField(frames, cur, 'rightDoorDeg'),
+    );
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
@@ -244,26 +248,30 @@ export class CabinetHandler {
     const env = Math.sin(uNorm * Math.PI);
     const micro = Math.sin(uNorm * 15 + v.phase) * env;
     const swayMult = isDouble ? v.sign * v.sway : v.sway;
-    const pathAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 1), 0, 1);
-    const lookAlpha = THREE.MathUtils.clamp(evalHermiteCol(frames, cur, 2), 0, 1);
+    const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'path'), 0, 1);
+    const lookAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'yawAlpha'), 0, 1);
     const a = this.anchors;
 
     state.yaw = THREE.MathUtils.lerp(a.startYaw, a.outYaw, lookAlpha);
     state.pitch = THREE.MathUtils.lerp(a.startPitch, 0, lookAlpha);
 
-    const sideOff = evalHermiteCol(frames, cur, 7) * swayMult;
+    const sideOff = evalHermiteField(frames, cur, 'sideOff') * swayMult;
     this.pose.camX = THREE.MathUtils.lerp(a.insideX, a.frontX, pathAlpha) - c.outZ * sideOff;
-    this.pose.camY = Math.max(0.24, evalHermiteCol(frames, cur, 3) + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = THREE.MathUtils.lerp(a.insideZ, a.frontZ, pathAlpha) + c.outX * sideOff;
-    this.pose.pitchOffset = evalHermiteCol(frames, cur, 4) + v.pitchBias * env;
+    this.pose.pitchOffset = evalHermiteField(frames, cur, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
-      evalHermiteCol(frames, cur, 5) * v.sway * v.sign +
+      evalHermiteField(frames, cur, 'roll') * v.sway * v.sign +
       v.sign * CABINET_EXIT_TURN_ROLL * env +
       micro * CABINET_MICRO_ROLL_EXIT;
-    this.pose.yawOffset = evalHermiteCol(frames, cur, 6) * v.sway * v.sign;
+    this.pose.yawOffset = evalHermiteField(frames, cur, 'yaw') * v.sway * v.sign;
 
-    setCabinetDoorAngles(c, evalHermiteCol(frames, cur, 8), evalHermiteCol(frames, cur, 9));
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteCol(frames, cur, 10), 16, dt);
+    setCabinetDoorAngles(
+      c,
+      evalHermiteField(frames, cur, 'leftDoorDeg'),
+      evalHermiteField(frames, cur, 'rightDoorDeg'),
+    );
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
       setCabinetDoorAngles(c, 0, 0);

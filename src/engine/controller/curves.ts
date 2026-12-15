@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+export interface TimedFrame {
+  readonly t: number;
+}
+
 export interface HermiteCursor {
   idx: number;
   hasPrev: boolean;
@@ -13,10 +17,10 @@ export interface HermiteCursor {
   h11: number;
 }
 
-export function findFrameIndex(frames: ReadonlyArray<readonly number[]>, t: number): number {
+export function findFrameIndex<T extends TimedFrame>(frames: ReadonlyArray<T>, t: number): number {
   let idx = 0;
   const last = frames.length - 2;
-  while (idx < last && t > frames[idx + 1][0]) idx++;
+  while (idx < last && t > frames[idx + 1].t) idx++;
   return idx;
 }
 
@@ -29,6 +33,17 @@ export function catmullRom(p0: number, p1: number, p2: number, p3: number, t: nu
       (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
       (-p0 + 3 * p1 - 3 * p2 + p3) * t2 * t)
   );
+}
+
+export function evalCatmullField<T extends TimedFrame & Record<K, number>, K extends keyof T>(
+  f0: T,
+  f1: T,
+  f2: T,
+  f3: T,
+  field: K,
+  u: number,
+): number {
+  return catmullRom(f0[field], f1[field], f2[field], f3[field], u);
 }
 
 export function createHermiteCursor(): HermiteCursor {
@@ -46,58 +61,58 @@ export function createHermiteCursor(): HermiteCursor {
   };
 }
 
-export function prepareHermiteCursor(
-  frames: ReadonlyArray<readonly number[]>,
+export function prepareHermiteCursor<T extends TimedFrame>(
+  frames: ReadonlyArray<T>,
   ct: number,
   out: HermiteCursor,
 ): void {
   const idx = findFrameIndex(frames, ct);
   const f1 = frames[idx];
   const f2 = frames[idx + 1];
-  const dt12 = Math.max(0.0001, f2[0] - f1[0]);
-  const u = THREE.MathUtils.clamp((ct - f1[0]) / dt12, 0, 1);
+  const dt12 = Math.max(0.0001, f2.t - f1.t);
+  const u = THREE.MathUtils.clamp((ct - f1.t) / dt12, 0, 1);
   const u2 = u * u;
   const u3 = u2 * u;
 
   out.idx = idx;
   out.invDt12 = 1 / dt12;
   out.hasPrev = idx > 0;
-  out.invDt01 = idx > 0 ? 1 / Math.max(0.0001, f1[0] - frames[idx - 1][0]) : 0;
+  out.invDt01 = idx > 0 ? 1 / Math.max(0.0001, f1.t - frames[idx - 1].t) : 0;
   out.hasNext = idx < frames.length - 2;
-  out.invDt23 = idx < frames.length - 2 ? 1 / Math.max(0.0001, frames[idx + 2][0] - f2[0]) : 0;
+  out.invDt23 = idx < frames.length - 2 ? 1 / Math.max(0.0001, frames[idx + 2].t - f2.t) : 0;
   out.h00 = 2 * u3 - 3 * u2 + 1;
   out.h01 = -2 * u3 + 3 * u2;
   out.h10 = (u3 - 2 * u2 + u) * dt12;
   out.h11 = (u3 - u2) * dt12;
 }
 
-export function evalHermiteCol(
-  frames: ReadonlyArray<readonly number[]>,
+export function evalHermiteField<T extends TimedFrame & Record<K, number>, K extends keyof T>(
+  frames: ReadonlyArray<T>,
   c: HermiteCursor,
-  col: number,
+  field: K,
 ): number {
   const idx = c.idx;
-  const v1 = frames[idx][col];
-  const v2 = frames[idx + 1][col];
+  const v1: number = frames[idx][field];
+  const v2: number = frames[idx + 1][field];
   const sec12 = (v2 - v1) * c.invDt12;
-  const s1 = c.hasPrev ? 0.5 * ((v1 - frames[idx - 1][col]) * c.invDt01 + sec12) : sec12;
-  const s2 = c.hasNext ? 0.5 * (sec12 + (frames[idx + 2][col] - v2) * c.invDt23) : sec12;
+  const s1 = c.hasPrev ? 0.5 * ((v1 - frames[idx - 1][field]) * c.invDt01 + sec12) : sec12;
+  const s2 = c.hasNext ? 0.5 * (sec12 + (frames[idx + 2][field] - v2) * c.invDt23) : sec12;
   return c.h00 * v1 + c.h10 * s1 + c.h01 * v2 + c.h11 * s2;
 }
 
-export function evalMonotoneCol(
-  frames: ReadonlyArray<readonly number[]>,
+export function evalMonotoneField<T extends TimedFrame & Record<K, number>, K extends keyof T>(
+  frames: ReadonlyArray<T>,
   c: HermiteCursor,
-  col: number,
+  field: K,
 ): number {
   const idx = c.idx;
-  const v1 = frames[idx][col];
-  const v2 = frames[idx + 1][col];
+  const v1: number = frames[idx][field];
+  const v2: number = frames[idx + 1][field];
   const sec12 = (v2 - v1) * c.invDt12;
 
   let s1 = sec12;
   if (c.hasPrev) {
-    const sec01 = (v1 - frames[idx - 1][col]) * c.invDt01;
+    const sec01 = (v1 - frames[idx - 1][field]) * c.invDt01;
     if (sec01 * sec12 <= 0) {
       s1 = 0;
     } else {
@@ -109,7 +124,7 @@ export function evalMonotoneCol(
 
   let s2 = sec12;
   if (c.hasNext) {
-    const sec23 = (frames[idx + 2][col] - v2) * c.invDt23;
+    const sec23 = (frames[idx + 2][field] - v2) * c.invDt23;
     if (sec12 * sec23 <= 0) {
       s2 = 0;
     } else {

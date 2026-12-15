@@ -8,20 +8,54 @@ export const BED_ENTER_TURN_ROLL = 2.1 * DEG2RAD;
 export const BED_EXIT_TURN_ROLL = 1.6 * DEG2RAD;
 export const BED_MICRO_ROLL = 0.45 * DEG2RAD;
 
-export type BedFrame = [number, number, number, number, number, number, number, number, number];
+export interface BedFrame {
+  readonly t: number;
+  readonly path: number;
+  readonly yawAlpha: number;
+  eyeY: number;
+  readonly pitch: number;
+  readonly roll: number;
+  readonly yaw: number;
+  readonly fwdSlip: number;
+  readonly fov: number;
+}
+
+function bf(
+  t: number,
+  path: number,
+  yawAlpha: number,
+  eyeY: number,
+  pitchDeg: number,
+  rollDeg: number,
+  yawDeg: number,
+  fwdSlip: number,
+  fov: number,
+): BedFrame {
+  return {
+    t,
+    path,
+    yawAlpha,
+    eyeY,
+    pitch: pitchDeg * DEG2RAD,
+    roll: rollDeg * DEG2RAD,
+    yaw: yawDeg * DEG2RAD,
+    fwdSlip,
+    fov,
+  };
+}
 
 export function createBedEnterFrames(): BedFrame[] {
   const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
   const lowEye = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
   return [
-    [0.00, 0.00, 0.00, standEye,       0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,  0.0],
-    [0.18, 0.16, 0.18, standEye * 0.72, -10.0 * DEG2RAD, -2.5 * DEG2RAD,  1.8 * DEG2RAD,  0.025, -1.2],
-    [0.34, 0.26, 0.22, 0.48,          -14.5 * DEG2RAD, -5.2 * DEG2RAD,  3.2 * DEG2RAD,  0.042, -2.4],
-    [0.56, 0.58, 0.22, 0.23,          -11.0 * DEG2RAD,  5.5 * DEG2RAD, -3.5 * DEG2RAD, -0.032, -3.6],
-    [0.78, 0.88, 0.48, 0.23,           -7.5 * DEG2RAD, -5.0 * DEG2RAD,  3.0 * DEG2RAD,  0.028, -4.6],
-    [1.00, 1.00, 0.84, 0.24,           -4.0 * DEG2RAD,  4.8 * DEG2RAD, -2.4 * DEG2RAD, -0.015, -5.3],
-    [1.18, 1.00, 0.98, lowEye - 0.015, -1.8 * DEG2RAD, -1.6 * DEG2RAD,  0.6 * DEG2RAD,  0.000, -5.6],
-    [1.32, 1.00, 1.00, lowEye,          0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000, -5.5],
+    bf(0.00, 0.00, 0.00, standEye,         0.0,  0.0,  0.0,  0.000,  0.0),
+    bf(0.18, 0.16, 0.18, standEye * 0.72,-10.0, -2.5,  1.8,  0.025, -1.2),
+    bf(0.34, 0.26, 0.22, 0.48,           -14.5, -5.2,  3.2,  0.042, -2.4),
+    bf(0.56, 0.58, 0.22, 0.23,           -11.0,  5.5, -3.5, -0.032, -3.6),
+    bf(0.78, 0.88, 0.48, 0.23,            -7.5, -5.0,  3.0,  0.028, -4.6),
+    bf(1.00, 1.00, 0.84, 0.24,            -4.0,  4.8, -2.4, -0.015, -5.3),
+    bf(1.18, 1.00, 0.98, lowEye - 0.015,  -1.8, -1.6,  0.6,  0.000, -5.6),
+    bf(1.32, 1.00, 1.00, lowEye,           0.0,  0.0,  0.0,  0.000, -5.5),
   ];
 }
 
@@ -29,12 +63,12 @@ export function createBedExitFrames(): BedFrame[] {
   const standEye = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
   const lowEye = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
   return [
-    [0.00, 0.00, 0.00, lowEye,          0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000, -5.5],
-    [0.18, 0.10, 0.65, lowEye - 0.025, -8.5 * DEG2RAD, -3.6 * DEG2RAD,  2.2 * DEG2RAD,  0.025, -4.5],
-    [0.40, 0.46, 1.00, 0.23,          -11.5 * DEG2RAD,  5.2 * DEG2RAD, -3.2 * DEG2RAD, -0.030, -3.2],
-    [0.64, 0.86, 1.00, 0.36,           -9.0 * DEG2RAD, -4.2 * DEG2RAD,  2.4 * DEG2RAD,  0.024, -1.8],
-    [0.88, 1.00, 1.00, standEye * 0.78, -4.0 * DEG2RAD,  1.8 * DEG2RAD, -0.8 * DEG2RAD,  0.000, -0.6],
-    [1.12, 1.00, 1.00, standEye,        0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.0 * DEG2RAD,  0.000,  0.0],
+    bf(0.00, 0.00, 0.00, lowEye,           0.0,  0.0,  0.0,  0.000, -5.5),
+    bf(0.18, 0.10, 0.65, lowEye - 0.025,  -8.5, -3.6,  2.2,  0.025, -4.5),
+    bf(0.40, 0.46, 1.00, 0.23,           -11.5,  5.2, -3.2, -0.030, -3.2),
+    bf(0.64, 0.86, 1.00, 0.36,            -9.0, -4.2,  2.4,  0.024, -1.8),
+    bf(0.88, 1.00, 1.00, standEye * 0.78, -4.0,  1.8, -0.8,  0.000, -0.6),
+    bf(1.12, 1.00, 1.00, standEye,         0.0,  0.0,  0.0,  0.000,  0.0),
   ];
 }
 

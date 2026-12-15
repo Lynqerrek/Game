@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
   createHermiteCursor,
-  evalMonotoneCol,
+  evalMonotoneField,
   prepareHermiteCursor,
 } from './curves';
 import {
@@ -23,15 +23,45 @@ const STUN_BRACE_PITCH = 2.4 * DEG2RAD;
 const STUN_BRACE_ROLL = 1.5 * DEG2RAD;
 const STUN_MICRO_ROLL = 0.35 * DEG2RAD;
 
-const STUN_FRAMES: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
-  [0.12, -0.90, -33.0 * DEG2RAD, -17.5 * DEG2RAD,  6.6 * DEG2RAD, -0.092, -5.8],
-  [0.34, -0.90, -32.0 * DEG2RAD, -16.8 * DEG2RAD,  6.5 * DEG2RAD, -0.090, -4.8],
-  [0.68, -0.70, -16.5 * DEG2RAD,  -9.0 * DEG2RAD, -3.6 * DEG2RAD, -0.045, -3.0],
-  [1.04, -0.54, -19.5 * DEG2RAD,   5.2 * DEG2RAD, -4.8 * DEG2RAD,  0.042, -2.2],
-  [1.38, -0.40, -10.5 * DEG2RAD,   5.6 * DEG2RAD,  1.8 * DEG2RAD,  0.030, -1.2],
-  [1.68, -0.30,  -7.0 * DEG2RAD,   1.8 * DEG2RAD,  0.6 * DEG2RAD,  0.010, -0.6],
+interface StunFrame {
+  readonly t: number;
+  readonly eyeY: number;
+  readonly pitch: number;
+  readonly roll: number;
+  readonly yaw: number;
+  readonly sideOff: number;
+  readonly fov: number;
+}
+
+function sf(
+  t: number,
+  eyeY: number,
+  pitchDeg: number,
+  rollDeg: number,
+  yawDeg: number,
+  sideOff: number,
+  fov: number,
+): StunFrame {
+  return {
+    t,
+    eyeY,
+    pitch: pitchDeg * DEG2RAD,
+    roll: rollDeg * DEG2RAD,
+    yaw: yawDeg * DEG2RAD,
+    sideOff,
+    fov,
+  };
+}
+
+const STUN_FRAMES: ReadonlyArray<StunFrame> = [
+  sf(0.12, -0.90, -33.0, -17.5,  6.6, -0.092, -5.8),
+  sf(0.34, -0.90, -32.0, -16.8,  6.5, -0.090, -4.8),
+  sf(0.68, -0.70, -16.5,  -9.0, -3.6, -0.045, -3.0),
+  sf(1.04, -0.54, -19.5,   5.2, -4.8,  0.042, -2.2),
+  sf(1.38, -0.40, -10.5,   5.6,  1.8,  0.030, -1.2),
+  sf(1.68, -0.30,  -7.0,   1.8,  0.6,  0.010, -0.6),
 ];
-const STUN_FRAMES_END = STUN_FRAMES[STUN_FRAMES.length - 1][0];
+const STUN_FRAMES_END = STUN_FRAMES[STUN_FRAMES.length - 1].t;
 
 export class StunHandler {
   public isStunned = false;
@@ -115,12 +145,12 @@ export class StunHandler {
         const holdU = Math.min(1, sinceSlam / Math.max(0.2, recoveryStart - slamTime));
         const microRoll = Math.sin(holdU * Math.PI) * Math.sin(sinceSlam * 9 + v.phase) * STUN_MICRO_ROLL;
 
-        this.eyeOffset = evalMonotoneCol(STUN_FRAMES, c, 1) * this.dropScale;
-        this.pitchOffset = evalMonotoneCol(STUN_FRAMES, c, 2) + v.pitchBias * (1 - holdU * 0.7) + shakePitch;
-        this.rollOffset = evalMonotoneCol(STUN_FRAMES, c, 3) * swayMult + shakeRoll + microRoll;
-        this.yawOffset = evalMonotoneCol(STUN_FRAMES, c, 4) * swayMult;
-        this.sideOffset = evalMonotoneCol(STUN_FRAMES, c, 5) * swayMult;
-        this.fovOffset = evalMonotoneCol(STUN_FRAMES, c, 6);
+        this.eyeOffset = evalMonotoneField(STUN_FRAMES, c, 'eyeY') * this.dropScale;
+        this.pitchOffset = evalMonotoneField(STUN_FRAMES, c, 'pitch') + v.pitchBias * (1 - holdU * 0.7) + shakePitch;
+        this.rollOffset = evalMonotoneField(STUN_FRAMES, c, 'roll') * swayMult + shakeRoll + microRoll;
+        this.yawOffset = evalMonotoneField(STUN_FRAMES, c, 'yaw') * swayMult;
+        this.sideOffset = evalMonotoneField(STUN_FRAMES, c, 'sideOff') * swayMult;
+        this.fovOffset = evalMonotoneField(STUN_FRAMES, c, 'fov');
       }
     } else {
       if (!this.recovering) {

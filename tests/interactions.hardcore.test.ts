@@ -380,4 +380,114 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       rig.dispose();
     }
   });
+
+  it('allows slight bounded camera look during vault, ladder climb, and hide animations without snapping', () => {
+    const rig = createFullSceneRig();
+    try {
+      // 1) Vault look: mouse sensitivity is heavily weighted and extreme deltas stay tightly capped
+      rig.teleport(0, 0, 2.98, 0, -0.15);
+      rig.step(2, 1 / 60);
+      rig.tapKey('Space');
+      let ps = rig.step(10, 1 / 60);
+      assert.equal(ps.isVaulting, true);
+
+      const yawBeforeNudge = rig.camera.rotation.y;
+      rig.look(-60, 0);
+      ps = rig.step(1, 1 / 60);
+      const smallNudgeDelta = Math.abs(rig.camera.rotation.y - yawBeforeNudge);
+      assert.ok(
+        smallNudgeDelta > 0.005 && smallNudgeDelta < 60 * CONTROLLER_CONSTANTS.MOUSE_SENS * 0.4,
+        `Expected heavily damped mouse response during vault, got ${smallNudgeDelta}`,
+      );
+
+      rig.look(-5000, -5000);
+      ps = rig.step(1, 1 / 60);
+      assert.ok(
+        rig.camera.rotation.y > 0.06 && rig.camera.rotation.y <= CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_YAW + 0.08,
+        `Expected tightly bounded vault yaw, got ${rig.camera.rotation.y}`,
+      );
+      assert.ok(
+        rig.camera.rotation.x > 0.02 && rig.camera.rotation.x <= CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_PITCH + 0.12,
+        `Expected tightly bounded vault pitch, got ${rig.camera.rotation.x}`,
+      );
+
+      for (let i = 0; i < 120; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `vault look frame ${i}`);
+        if (!ps.isVaulting) break;
+      }
+      assert.equal(ps.isVaulting, false);
+      assert.ok(
+        Math.abs(rig.state.yaw - CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_YAW) < 0.02,
+        `Expected vault look offset to commit into state.yaw, got ${rig.state.yaw}`,
+      );
+      assert.ok(
+        Math.abs(rig.state.pitch - CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_PITCH) < 0.02,
+        `Expected vault look offset to commit into state.pitch, got ${rig.state.pitch}`,
+      );
+
+      // 2) Ladder look: extreme mouse delta stays bounded near LADDER_LOOK_MAX_* and commits cleanly
+      const ladder = rig.built.ladders[0];
+      rig.teleport(ladder.bottomX, ladder.bottomY, ladder.bottomZ, ladder.intoYaw, 0.2);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      ps = rig.step(25, 1 / 60);
+      assert.equal(ps.isClimbing, true);
+
+      rig.look(5000, 5000);
+      ps = rig.step(1, 1 / 60);
+      const ladderYawDelta = Math.atan2(
+        Math.sin(rig.camera.rotation.y - ladder.intoYaw),
+        Math.cos(rig.camera.rotation.y - ladder.intoYaw),
+      );
+      assert.ok(
+        ladderYawDelta < -0.08 && Math.abs(ladderYawDelta) <= CONTROLLER_CONSTANTS.LADDER_LOOK_MAX_YAW + 0.08,
+        `Expected tightly bounded ladder yaw delta, got ${ladderYawDelta}`,
+      );
+
+      for (let i = 0; i < 200; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `ladder look frame ${i}`);
+        if (!ps.isClimbing) break;
+      }
+      assert.equal(ps.isClimbing, false);
+      const finalLadderYawDelta = Math.atan2(
+        Math.sin(rig.state.yaw - ladder.intoYaw),
+        Math.cos(rig.state.yaw - ladder.intoYaw),
+      );
+      assert.ok(
+        Math.abs(finalLadderYawDelta + CONTROLLER_CONSTANTS.LADDER_LOOK_MAX_YAW) < 0.02,
+        `Expected ladder look offset to commit seamlessly, got ${finalLadderYawDelta}`,
+      );
+
+      // 3) Locker enter animation look: bounded near HIDE_ANIM_LOOK_MAX_* and preserved entering hidden state
+      const locker = rig.built.lockers[0];
+      rig.teleport(
+        locker.centerX + locker.outX * 1.4,
+        0,
+        locker.centerZ + locker.outZ * 1.4,
+        locker.intoYaw,
+        0,
+      );
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      ps = rig.step(15, 1 / 60);
+      assert.equal(ps.isLockerAnimating, true);
+
+      rig.look(-5000, -5000);
+      ps = rig.step(1, 1 / 60);
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `locker anim look frame ${i}`);
+        if (!ps.isLockerAnimating) break;
+      }
+      assert.equal(ps.isHiding, true);
+      assert.ok(
+        Math.abs(rig.state.pitch - CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_PITCH) < 0.02,
+        `Expected locker enter pitch offset preserved into hidden state, got ${rig.state.pitch}`,
+      );
+    } finally {
+      rig.dispose();
+    }
+  });
 });

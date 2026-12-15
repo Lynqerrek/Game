@@ -24,8 +24,10 @@ import {
   updateHiddenIdleBreath,
 } from './hideCommon';
 import {
+  applyPoseActionLook,
   captureTransitionOrigin,
   clearPoseOffsets,
+  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -101,6 +103,16 @@ export class CabinetHandler {
     );
   }
 
+  public applyActionLookDelta(dx: number, dy: number): void {
+    applyPoseActionLook(
+      this.pose,
+      dx,
+      dy,
+      CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_YAW,
+      CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_PITCH,
+    );
+  }
+
   public tryEnter(
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
@@ -164,6 +176,8 @@ export class CabinetHandler {
     this.pose.pitchOffset = state.bobPitch;
     this.pose.yawOffset = 0;
     this.pose.rollOffset = 0;
+    this.pose.lookYawOffset = 0;
+    this.pose.lookPitchOffset = 0;
 
     state.wantCrouch = false;
     state.isCrouchBlocked = false;
@@ -228,6 +242,7 @@ export class CabinetHandler {
       state.currentEyeHeight = CONTROLLER_CONSTANTS.CABINET_EYE_HEIGHT;
       state.yaw = this.anchors.outYaw;
       state.pitch = 0;
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
       setCabinetDoorAngles(c, 0, 0);
     }
@@ -284,6 +299,7 @@ export class CabinetHandler {
       this.phase = 'none';
       this.activeCabinet = null;
       settleStandingState(state, a.frontX, 0, a.frontZ);
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
     }
   }

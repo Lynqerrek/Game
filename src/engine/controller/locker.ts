@@ -21,8 +21,10 @@ import {
   LockerFrame,
 } from './lockerFrames';
 import {
+  applyPoseActionLook,
   captureTransitionOrigin,
   clearPoseOffsets,
+  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -93,6 +95,16 @@ export class LockerHandler {
     );
   }
 
+  public applyActionLookDelta(dx: number, dy: number): void {
+    applyPoseActionLook(
+      this.pose,
+      dx,
+      dy,
+      CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_YAW,
+      CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_PITCH,
+    );
+  }
+
   public tryEnter(
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
@@ -158,6 +170,8 @@ export class LockerHandler {
     this.pose.pitchOffset = state.bobPitch;
     this.pose.yawOffset = 0;
     this.pose.rollOffset = 0;
+    this.pose.lookYawOffset = 0;
+    this.pose.lookPitchOffset = 0;
 
     state.wantCrouch = false;
     state.isCrouchBlocked = false;
@@ -214,6 +228,7 @@ export class LockerHandler {
       settleStandingState(state, this.anchors.insideX, l.floorY, this.anchors.insideZ);
       state.yaw = this.anchors.outYaw;
       state.pitch = 0;
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
       l.doorPivot.rotation.y = 0;
     }
@@ -264,6 +279,7 @@ export class LockerHandler {
       this.phase = 'none';
       this.activeLocker = null;
       settleStandingState(state, a.frontX, 0, a.frontZ);
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
     }
   }

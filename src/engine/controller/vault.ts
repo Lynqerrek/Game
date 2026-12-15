@@ -3,8 +3,10 @@ import { VaultWall } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { catmullRom, evalCatmullField, findFrameIndex } from './curves';
 import {
+  applyPoseActionLook,
   captureTransitionOrigin,
   clearPoseOffsets,
+  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -85,6 +87,16 @@ export class VaultHandler {
     return true;
   }
 
+  public applyActionLookDelta(dx: number, dy: number): void {
+    applyPoseActionLook(
+      this.pose,
+      dx,
+      dy,
+      CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_YAW,
+      CONTROLLER_CONSTANTS.VAULT_LOOK_MAX_PITCH,
+    );
+  }
+
   public update(dt: number, camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
     this.timer += dt;
     const v = this.animVar;
@@ -151,6 +163,7 @@ export class VaultHandler {
 
     if (t >= 1) {
       this.isVaulting = false;
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
     }
   }

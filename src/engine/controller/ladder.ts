@@ -4,8 +4,10 @@ import { CONTROLLER_CONSTANTS } from './constants';
 import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
 import { LADDER_DOWN_FRAMES, LADDER_FRAMES, LADDER_MICRO_ROLL, LadderBaseFrame } from './ladderFrames';
 import {
+  applyPoseActionLook,
   captureTransitionOrigin,
   clearPoseOffsets,
+  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -107,6 +109,16 @@ export class LadderHandler {
     return true;
   }
 
+  public applyActionLookDelta(dx: number, dy: number): void {
+    applyPoseActionLook(
+      this.pose,
+      dx,
+      dy,
+      CONTROLLER_CONSTANTS.LADDER_LOOK_MAX_YAW,
+      CONTROLLER_CONSTANTS.LADDER_LOOK_MAX_PITCH,
+    );
+  }
+
   public update(dt: number, camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
     const l = this.activeLadder;
     if (!l) {
@@ -181,6 +193,7 @@ export class LadderHandler {
       settleStandingState(state, isUp ? l.topX : l.bottomX, isUp ? l.topY : l.bottomY, isUp ? l.topZ : l.bottomZ);
       state.yaw = this.targetYaw;
       state.pitch = 0;
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
     }
   }

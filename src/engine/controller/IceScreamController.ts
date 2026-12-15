@@ -99,7 +99,7 @@ export class IceScreamController {
       },
       canInteract: canActFree,
       onInteract: (isEKey) => this.handleInteract(isEKey),
-      canLook: canActFree,
+      canLook: () => !this.stun.isStunned,
       onLookDelta: (dx, dy) => this.applyLookDelta(dx, dy),
     });
 
@@ -171,6 +171,26 @@ export class IceScreamController {
     }
     if (this.bed.phase === 'hidden' && this.bed.activeBed) {
       this.bed.applyHiddenLookDelta(dx, dy, this.state);
+      return;
+    }
+    if (this.vault.isVaulting) {
+      this.vault.applyActionLookDelta(dx, dy);
+      return;
+    }
+    if (this.ladder.isClimbing) {
+      this.ladder.applyActionLookDelta(dx, dy);
+      return;
+    }
+    if (this.locker.isAnimating()) {
+      this.locker.applyActionLookDelta(dx, dy);
+      return;
+    }
+    if (this.cabinet.isAnimating()) {
+      this.cabinet.applyActionLookDelta(dx, dy);
+      return;
+    }
+    if (this.bed.isAnimating()) {
+      this.bed.applyActionLookDelta(dx, dy);
       return;
     }
     const s = this.state;

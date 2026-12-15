@@ -21,8 +21,10 @@ import {
   HidePhase,
 } from './hideCommon';
 import {
+  applyPoseActionLook,
   captureTransitionOrigin,
   clearPoseOffsets,
+  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -92,6 +94,16 @@ export class BedHandler {
       CONTROLLER_CONSTANTS.BED_PEEK_MAX_YAW,
       CONTROLLER_CONSTANTS.BED_PEEK_MIN_PITCH,
       CONTROLLER_CONSTANTS.BED_PEEK_MAX_PITCH,
+    );
+  }
+
+  public applyActionLookDelta(dx: number, dy: number): void {
+    applyPoseActionLook(
+      this.pose,
+      dx,
+      dy,
+      CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_YAW,
+      CONTROLLER_CONSTANTS.HIDE_ANIM_LOOK_MAX_PITCH,
     );
   }
 
@@ -171,6 +183,8 @@ export class BedHandler {
     this.pose.pitchOffset = state.bobPitch;
     this.pose.yawOffset = 0;
     this.pose.rollOffset = 0;
+    this.pose.lookYawOffset = 0;
+    this.pose.lookPitchOffset = 0;
 
     state.wantCrouch = false;
     state.isCrouchBlocked = false;
@@ -228,6 +242,7 @@ export class BedHandler {
       state.currentEyeHeight = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
       state.yaw = this.anchors.outYaw;
       state.pitch = 0;
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
     }
   }
@@ -275,6 +290,7 @@ export class BedHandler {
       this.activeBed = null;
       this.slideVel = 0;
       settleStandingState(state, a.frontX, b.floorY, a.frontZ);
+      commitPoseLook(state, this.pose);
       clearPoseOffsets(this.pose);
     }
   }

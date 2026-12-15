@@ -30,6 +30,8 @@ export interface CameraOffsetPose {
   pitchOffset: number;
   yawOffset: number;
   rollOffset: number;
+  lookYawOffset: number;
+  lookPitchOffset: number;
 }
 
 export function createAnimVariation(): AnimVariation {
@@ -47,6 +49,8 @@ export function createCameraOffsetPose(): CameraOffsetPose {
     pitchOffset: 0,
     yawOffset: 0,
     rollOffset: 0,
+    lookYawOffset: 0,
+    lookPitchOffset: 0,
   };
 }
 
@@ -61,12 +65,53 @@ export function captureTransitionOrigin(state: PlayerMotionState, pose: CameraOf
   pose.pitchOffset = 0;
   pose.yawOffset = 0;
   pose.rollOffset = 0;
+  pose.lookYawOffset = 0;
+  pose.lookPitchOffset = 0;
 }
 
 export function clearPoseOffsets(pose: CameraOffsetPose): void {
   pose.pitchOffset = 0;
   pose.yawOffset = 0;
   pose.rollOffset = 0;
+  pose.lookYawOffset = 0;
+  pose.lookPitchOffset = 0;
+}
+
+export function applyPoseActionLook(
+  pose: CameraOffsetPose,
+  dx: number,
+  dy: number,
+  maxYaw: number,
+  maxPitch: number,
+): void {
+  const step = CONTROLLER_CONSTANTS.MOUSE_SENS * CONTROLLER_CONSTANTS.ACTION_LOOK_SENS_SCALE;
+  const rawYawDelta = -dx * step;
+  const rawPitchDelta = -dy * step;
+  const yawResist =
+    maxYaw > 0 && rawYawDelta * pose.lookYawOffset > 0
+      ? 1 - 0.55 * Math.min(1, Math.abs(pose.lookYawOffset) / maxYaw)
+      : 1;
+  const pitchResist =
+    maxPitch > 0 && rawPitchDelta * pose.lookPitchOffset > 0
+      ? 1 - 0.55 * Math.min(1, Math.abs(pose.lookPitchOffset) / maxPitch)
+      : 1;
+  pose.lookYawOffset = THREE.MathUtils.clamp(pose.lookYawOffset + rawYawDelta * yawResist, -maxYaw, maxYaw);
+  pose.lookPitchOffset = THREE.MathUtils.clamp(
+    pose.lookPitchOffset + rawPitchDelta * pitchResist,
+    -maxPitch,
+    maxPitch,
+  );
+}
+
+export function commitPoseLook(state: PlayerMotionState, pose: CameraOffsetPose): void {
+  state.yaw += pose.lookYawOffset;
+  state.pitch = THREE.MathUtils.clamp(
+    state.pitch + pose.lookPitchOffset,
+    -CONTROLLER_CONSTANTS.MAX_PITCH,
+    CONTROLLER_CONSTANTS.MAX_PITCH,
+  );
+  pose.lookYawOffset = 0;
+  pose.lookPitchOffset = 0;
 }
 
 export function syncPoseCamera(
@@ -79,8 +124,8 @@ export function syncPoseCamera(
     pose.camX,
     pose.camY,
     pose.camZ,
-    state.pitch + pose.pitchOffset,
-    state.yaw + pose.yawOffset,
+    state.pitch + pose.pitchOffset + pose.lookPitchOffset,
+    state.yaw + pose.yawOffset + pose.lookYawOffset,
     pose.rollOffset,
   );
 }

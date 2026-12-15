@@ -1,6 +1,16 @@
 import * as THREE from 'three';
-import { ClimbLadder, ColliderBox, ControllerState, HidingBed, HidingLocker, SceneDoor, VaultWall } from '../types';
+import {
+  ClimbLadder,
+  ColliderBox,
+  ControllerState,
+  HidingBed,
+  HidingCabinet,
+  HidingLocker,
+  SceneDoor,
+  VaultWall,
+} from '../types';
 import { BedHandler } from './bed';
+import { CabinetHandler } from './cabinet';
 import {
   checkOverheadBlocked,
   collectNearbyColliders,
@@ -67,6 +77,7 @@ export class IceScreamController {
   private readonly nearbyColliders: ColliderBox[] = [];
   private readonly vaultWalls: VaultWall[];
   private readonly lockers: HidingLocker[];
+  private readonly cabinets: HidingCabinet[];
   private readonly beds: HidingBed[];
   private readonly ladders: ClimbLadder[];
   private readonly doors: SceneDoor[];
@@ -85,7 +96,9 @@ export class IceScreamController {
     isClimbing: false,
     canHide: false,
     isHiding: false,
+    isBedHiding: false,
     isLockerAnimating: false,
+    isCabinetAnimating: false,
     isBedAnimating: false,
     canDoorOpen: false,
     canDoorClose: false,
@@ -94,6 +107,7 @@ export class IceScreamController {
   private readonly vault = new VaultHandler();
   private readonly stun = new StunHandler();
   private readonly locker = new LockerHandler();
+  private readonly cabinet = new CabinetHandler();
   private readonly bed = new BedHandler();
   private readonly ladder = new LadderHandler();
   private readonly door = new DoorHandler();
@@ -105,6 +119,7 @@ export class IceScreamController {
     colliders: ColliderBox[],
     vaultWalls: VaultWall[],
     lockers: HidingLocker[],
+    cabinets: HidingCabinet[],
     beds: HidingBed[],
     ladders: ClimbLadder[],
     doors: SceneDoor[],
@@ -113,6 +128,7 @@ export class IceScreamController {
     this.colliders = colliders;
     this.vaultWalls = vaultWalls;
     this.lockers = lockers;
+    this.cabinets = cabinets;
     this.beds = beds;
     this.ladders = ladders;
     this.doors = doors;
@@ -126,6 +142,7 @@ export class IceScreamController {
       !this.ladder.isClimbing &&
       !this.stun.isStunned &&
       !this.isLockerAnimating() &&
+      !this.cabinet.isAnimating() &&
       !this.bed.isAnimating();
 
     this.input = new ControllerInputHandler(domElement, {
@@ -133,6 +150,7 @@ export class IceScreamController {
         !this.vault.isVaulting &&
         !this.ladder.isClimbing &&
         !this.stun.isStunned &&
+        this.cabinet.phase === 'none' &&
         this.bed.phase === 'none' &&
         (this.locker.phase === 'none' || this.locker.phase === 'hidden'),
       onToggleCrouch: () => {
@@ -142,13 +160,16 @@ export class IceScreamController {
       onInteract: (isEKey) => {
         if (this.locker.phase === 'hidden') {
           this.locker.tryExit(this.state);
+        } else if (this.cabinet.phase === 'hidden') {
+          this.cabinet.tryExit(this.state);
         } else if (this.bed.phase === 'hidden') {
           this.bed.tryExit(this.state);
         } else if (
           (!isEKey || !this.door.tryToggle(this.camera, this.raycaster, this.doors)) &&
           !this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls) &&
           !this.ladder.tryStart(this.camera, this.raycaster, this.state, this.ladders) &&
-          !this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers)
+          !this.locker.tryEnter(this.camera, this.raycaster, this.state, this.lockers) &&
+          !this.cabinet.tryEnter(this.camera, this.raycaster, this.state, this.cabinets)
         ) {
           this.bed.tryEnter(this.camera, this.raycaster, this.state, this.beds);
         }
@@ -172,6 +193,7 @@ export class IceScreamController {
     canHide: boolean,
     isHiding: boolean,
     isLockerAnimating: boolean,
+    isCabinetAnimating = false,
     isBedAnimating = false,
     isFalling = false,
     canClimb = false,
@@ -179,6 +201,7 @@ export class IceScreamController {
     canDoorOpen = false,
     canDoorClose = false,
     isHardLanding = false,
+    isBedHiding = false,
   ): ControllerState {
     const ps = this.publicState;
     ps.isCrouched = isCrouched;
@@ -192,7 +215,9 @@ export class IceScreamController {
     ps.isClimbing = isClimbing;
     ps.canHide = canHide;
     ps.isHiding = isHiding;
+    ps.isBedHiding = isBedHiding;
     ps.isLockerAnimating = isLockerAnimating;
+    ps.isCabinetAnimating = isCabinetAnimating;
     ps.isBedAnimating = isBedAnimating;
     ps.canDoorOpen = canDoorOpen;
     ps.canDoorClose = canDoorClose;
@@ -213,6 +238,10 @@ export class IceScreamController {
       this.locker.applyHiddenLookDelta(dx, dy, this.state);
       return;
     }
+    if (this.cabinet.phase === 'hidden' && this.cabinet.activeCabinet) {
+      this.cabinet.applyHiddenLookDelta(dx, dy, this.state);
+      return;
+    }
     if (this.bed.phase === 'hidden' && this.bed.activeBed) {
       this.bed.applyHiddenLookDelta(dx, dy, this.state);
       return;
@@ -230,6 +259,10 @@ export class IceScreamController {
   private syncCamera(): void {
     if (this.isLockerAnimating()) {
       this.locker.syncAnimatingCamera(this.camera, this.state);
+      return;
+    }
+    if (this.cabinet.isAnimating()) {
+      this.cabinet.syncAnimatingCamera(this.camera, this.state);
       return;
     }
     if (this.bed.isAnimating()) {
@@ -282,12 +315,26 @@ export class IceScreamController {
       return this.setPublicState(s.wantCrouch, false, false, false, false, true, false);
     }
 
+    if (this.cabinet.isAnimating()) {
+      const entering = this.cabinet.phase === 'entering';
+      if (entering) this.cabinet.updateEnter(dt, this.camera, s);
+      else this.cabinet.updateExit(dt, this.camera, s);
+      this.syncCamera();
+      return this.setPublicState(entering, false, false, false, false, entering, false, true);
+    }
+
+    if (this.cabinet.phase === 'hidden') {
+      this.cabinet.updateHidden(dt, this.camera, s);
+      this.syncCamera();
+      return this.setPublicState(true, false, false, false, false, true, false, false);
+    }
+
     if (this.bed.isAnimating()) {
       const entering = this.bed.phase === 'entering';
       if (entering) this.bed.updateEnter(dt, this.camera, s);
       else this.bed.updateExit(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(true, false, false, false, false, entering, false, true);
+      return this.setPublicState(true, false, false, false, false, entering, false, false, true);
     }
 
     if (this.bed.phase === 'hidden') {
@@ -297,7 +344,7 @@ export class IceScreamController {
         (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
       this.bed.updateHidden(dt, this.camera, s, bedInX, this.colliders);
       this.syncCamera();
-      return this.setPublicState(true, false, false, false, false, true, false, false);
+      return this.setPublicState(true, false, false, false, false, true, false, false, false, false, false, false, false, false, false, true);
     }
 
     if (this.vault.isVaulting) {
@@ -309,7 +356,7 @@ export class IceScreamController {
     if (this.ladder.isClimbing) {
       this.ladder.update(dt, this.camera, s);
       this.syncCamera();
-      return this.setPublicState(false, false, false, false, false, false, false, false, false, false, true);
+      return this.setPublicState(false, false, false, false, false, false, false, false, false, false, false, true);
     }
 
     if (this.stun.isStunned) {
@@ -318,6 +365,7 @@ export class IceScreamController {
       return this.setPublicState(
         s.wantCrouch || s.isCrouchBlocked,
         s.isCrouchBlocked,
+        false,
         false,
         false,
         false,
@@ -577,11 +625,19 @@ export class IceScreamController {
       this.vault.activeCandidate || this.door.activeCandidate || this.ladder.activeCandidate
         ? null
         : this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers);
-    this.bed.activeCandidate =
+    this.cabinet.activeCandidate =
       this.vault.activeCandidate ||
       this.door.activeCandidate ||
       this.ladder.activeCandidate ||
       this.locker.activeCandidate
+        ? null
+        : this.cabinet.findCandidate(this.camera, this.raycaster, s, this.cabinets);
+    this.bed.activeCandidate =
+      this.vault.activeCandidate ||
+      this.door.activeCandidate ||
+      this.ladder.activeCandidate ||
+      this.locker.activeCandidate ||
+      this.cabinet.activeCandidate
         ? null
         : this.bed.findCandidate(this.camera, this.raycaster, s, this.beds);
 
@@ -596,7 +652,10 @@ export class IceScreamController {
       s.isCrouchBlocked,
       this.vault.activeCandidate !== null,
       false,
-      this.locker.activeCandidate !== null || this.bed.activeCandidate !== null,
+      this.locker.activeCandidate !== null ||
+        this.cabinet.activeCandidate !== null ||
+        this.bed.activeCandidate !== null,
+      false,
       false,
       false,
       false,

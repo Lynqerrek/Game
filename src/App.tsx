@@ -18,7 +18,9 @@ export default function App() {
     isClimbing: false,
     canHide: false,
     isHiding: false,
+    isBedHiding: false,
     isLockerAnimating: false,
+    isCabinetAnimating: false,
     isBedAnimating: false,
     canDoorOpen: false,
     canDoorClose: false,
@@ -41,12 +43,7 @@ export default function App() {
         isCrouched={state.isCrouched}
         isFalling={state.isFalling}
         isHardLanding={state.isHardLanding}
-        isHidden={
-          state.isHiding ||
-          state.isLockerAnimating ||
-          state.isBedAnimating ||
-          state.isVaulting
-        }
+        isHidden={state.isBedHiding || state.isBedAnimating || state.isVaulting}
       />
     </main>
   );

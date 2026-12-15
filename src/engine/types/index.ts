@@ -35,6 +35,25 @@ export interface HidingLocker {
   doorCollider: ColliderBox;
 }
 
+export type CabinetVariant = 'single' | 'double';
+
+export interface HidingCabinet {
+  variant: CabinetVariant;
+  centerX: number;
+  centerZ: number;
+  outX: number;
+  outZ: number;
+  intoYaw: number;
+  outYaw: number;
+  floorY: number;
+  frontAnchorDist: number;
+  insideDist: number;
+  leftDoorPivot: THREE.Object3D;
+  rightDoorPivot: THREE.Object3D | null;
+  interactMeshes: THREE.Object3D[];
+  doorCollider: ColliderBox;
+}
+
 export interface HidingBed {
   centerX: number;
   centerZ: number;
@@ -93,7 +112,9 @@ export interface ControllerState {
   isClimbing: boolean;
   canHide: boolean;
   isHiding: boolean;
+  isBedHiding: boolean;
   isLockerAnimating: boolean;
+  isCabinetAnimating: boolean;
   isBedAnimating: boolean;
   canDoorOpen: boolean;
   canDoorClose: boolean;

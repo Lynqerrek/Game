@@ -40,6 +40,7 @@ export function ReticleOverlay({ state }: ReticleOverlayProps) {
         {state.canHide &&
           !state.isHiding &&
           !state.isLockerAnimating &&
+          !state.isCabinetAnimating &&
           !state.isBedAnimating &&
           !state.isVaulting &&
           !state.isClimbing && (
@@ -49,7 +50,10 @@ export function ReticleOverlay({ state }: ReticleOverlayProps) {
         )}
       </div>
 
-      {state.isHiding && !state.isLockerAnimating && !state.isBedAnimating && (
+      {state.isHiding &&
+        !state.isLockerAnimating &&
+        !state.isCabinetAnimating &&
+        !state.isBedAnimating && (
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
             Space / E · Exit

@@ -58,6 +58,7 @@ export function createWorldEngine(
     built.colliders,
     built.vaultWalls,
     built.lockers,
+    built.cabinets,
     built.beds,
     built.ladders,
     built.doors,
@@ -96,7 +97,9 @@ export function createWorldEngine(
     isClimbing: false,
     canHide: false,
     isHiding: false,
+    isBedHiding: false,
     isLockerAnimating: false,
+    isCabinetAnimating: false,
     isBedAnimating: false,
     canDoorOpen: false,
     canDoorClose: false,
@@ -114,6 +117,8 @@ export function createWorldEngine(
       !isSoftwareGl &&
       (state.isLockerAnimating ||
         prevState.isLockerAnimating ||
+        state.isCabinetAnimating ||
+        prevState.isCabinetAnimating ||
         state.isDoorAnimating ||
         prevState.isDoorAnimating)
     ) {
@@ -133,7 +138,9 @@ export function createWorldEngine(
       state.isClimbing !== prevState.isClimbing ||
       state.canHide !== prevState.canHide ||
       state.isHiding !== prevState.isHiding ||
+      state.isBedHiding !== prevState.isBedHiding ||
       state.isLockerAnimating !== prevState.isLockerAnimating ||
+      state.isCabinetAnimating !== prevState.isCabinetAnimating ||
       state.isBedAnimating !== prevState.isBedAnimating ||
       state.canDoorOpen !== prevState.canDoorOpen ||
       state.canDoorClose !== prevState.canDoorClose ||

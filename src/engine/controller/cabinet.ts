@@ -62,6 +62,11 @@ export class CabinetHandler {
     return this.phase === 'entering' || this.phase === 'exiting';
   }
 
+  public isExitCrouched(): boolean {
+    if (this.phase !== 'exiting' || !this.activeCabinet) return false;
+    return this.pose.camY - this.activeCabinet.floorY < CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT - 0.22;
+  }
+
   public findCandidate(
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,

@@ -271,7 +271,7 @@ export class IceScreamController {
       else this.cabinet.updateExit(dt, this.camera, s);
       this.syncCamera();
       const ps = this.resetPublicState();
-      ps.isCrouched = entering;
+      ps.isCrouched = entering || this.cabinet.isExitCrouched();
       ps.isHiding = entering;
       ps.isCabinetAnimating = true;
       return ps;

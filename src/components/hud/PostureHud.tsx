@@ -53,7 +53,9 @@ export const PostureHud = memo(function PostureHud({
 
   return (
     <div
-      className="pointer-events-none fixed top-[2.2vh] left-[2.2vh] z-20 select-none transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      className={`pointer-events-none fixed top-[2.2vh] left-[2.2vh] z-20 select-none transition-[opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isHidden ? 'duration-[800ms] delay-100' : 'duration-200 delay-0'
+      }`}
       style={{
         transformOrigin: '30% 65%',
         opacity: isHidden ? 0 : 1,

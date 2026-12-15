@@ -241,12 +241,19 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         assert.ok(Math.abs(rig.state.pitch) <= CONTROLLER_CONSTANTS.CABINET_PEEK_MAX_PITCH + 0.01);
 
         rig.tapKey('KeyE');
+        let exitedWhileStillLow = false;
         for (let i = 0; i < 160; i++) {
           ps = rig.step(1, 1 / 60);
           assertAllFinite(rig, `${cab.variant} cab exit ${i}`);
+          if (i < 25 && ps.isCabinetAnimating) {
+            assert.equal(ps.isCrouched, true, `${cab.variant} cab exit frame ${i} should keep crouch posture before standing up`);
+            exitedWhileStillLow = true;
+          }
           if (!ps.isCabinetAnimating && !ps.isHiding) break;
         }
+        assert.equal(exitedWhileStillLow, true);
         assert.equal(ps.isHiding, false);
+        assert.equal(ps.isCrouched, false);
         assert.equal(cab.doorCollider.disabled, false);
       }
     } finally {

@@ -73,7 +73,7 @@ describe('Hardcore Collision, Step-Up, Crouch & Grounding', () => {
     const lowCeiling: ColliderBox = {
       minX: -1,
       maxX: 1,
-      minY: 1.05,
+      minY: 0.86,
       maxY: 2.0,
       minZ: -2,
       maxZ: 1,

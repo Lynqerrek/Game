@@ -41,12 +41,17 @@ function createNoopCanvasContext(): Record<string, unknown> {
     fillStyle: '',
     strokeStyle: '',
     lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
     fillRect: () => {},
     strokeRect: () => {},
     beginPath: () => {},
     moveTo: () => {},
     lineTo: () => {},
     stroke: () => {},
+    fillText: () => {},
+    setLineDash: () => {},
   };
 }
 

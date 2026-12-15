@@ -15,6 +15,7 @@ import { buildDoorWithWalls } from './doorMesh';
 import { buildClimbLadder } from './ladderMesh';
 import { buildHidingLocker } from './lockerMesh';
 import { createSharedSceneMaterials } from './meshHelpers';
+import { buildMetricHeightWall } from './metricWallMesh';
 
 export interface BuiltScene {
   colliders: ColliderBox[];
@@ -122,6 +123,17 @@ export function buildMovementTestScene(
     doors,
     cx: 0,
     cz: -4.0,
+    rotY: 0,
+  });
+
+  buildMetricHeightWall({
+    scene,
+    maxAnisotropy,
+    track,
+    materials,
+    colliders,
+    cx: 2.3,
+    cz: 5.1,
     rotY: 0,
   });
 

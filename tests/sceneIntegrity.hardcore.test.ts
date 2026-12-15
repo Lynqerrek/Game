@@ -93,6 +93,11 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
         raycaster.intersectObjects(g.meshes, false, hitList);
         assert.ok(hitList.length > 0, `${g.name} interactMeshes failed raycast check`);
       }
+
+      const metricWallCollider = built.colliders.find(
+        (b) => b.minX < 2.3 && b.maxX > 2.3 && b.minZ < 5.1 && b.maxZ > 5.1 && b.maxY >= 2.0,
+      );
+      assert.ok(metricWallCollider, 'Expected metric height wall collider at (2.3, 5.1)');
     } finally {
       rig.dispose();
     }

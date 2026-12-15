@@ -6,7 +6,15 @@ interface ReticleOverlayProps {
 }
 
 function getCenterPrompt(s: ControllerState): string | null {
-  if (s.isVaulting || s.isClimbing || s.isHiding || s.isLockerAnimating || s.isCabinetAnimating || s.isBedAnimating) {
+  if (
+    s.isVaulting ||
+    s.isClimbing ||
+    s.isHiding ||
+    s.isLockerAnimating ||
+    s.isCabinetAnimating ||
+    s.isBedAnimating ||
+    s.isChestAnimating
+  ) {
     return null;
   }
   if (s.canVault) return 'Space / Click · Vault';
@@ -23,7 +31,8 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
     state.isHiding &&
     !state.isLockerAnimating &&
     !state.isCabinetAnimating &&
-    !state.isBedAnimating;
+    !state.isBedAnimating &&
+    !state.isChestAnimating;
 
   return (
     <>
@@ -47,7 +56,12 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       </div>
 
       {showExitPrompt && (
-        <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
+        <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+          {state.isChestHiding && (
+            <div className="font-fell-sc readable-center-text text-[22px] leading-none tracking-wide opacity-90">
+              W · Peek
+            </div>
+          )}
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
             Space / Click · Exit
           </div>

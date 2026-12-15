@@ -69,6 +69,26 @@ export interface HidingBed {
   interactMeshes: THREE.Object3D[];
 }
 
+export interface HidingChest {
+  centerX: number;
+  centerZ: number;
+  sideX: number;
+  sideZ: number;
+  outX: number;
+  outZ: number;
+  intoYaw: number;
+  outYaw: number;
+  halfW: number;
+  halfD: number;
+  floorY: number;
+  insideFloorY: number;
+  boxTopY: number;
+  frontAnchorDist: number;
+  lidPivot: THREE.Object3D;
+  interactMeshes: THREE.Object3D[];
+  lidCollider: ColliderBox;
+}
+
 export interface ClimbLadder {
   bottomX: number;
   bottomZ: number;
@@ -118,9 +138,11 @@ export interface ControllerState {
   canHide: boolean;
   isHiding: boolean;
   isBedHiding: boolean;
+  isChestHiding: boolean;
   isLockerAnimating: boolean;
   isCabinetAnimating: boolean;
   isBedAnimating: boolean;
+  isChestAnimating: boolean;
   canDoorOpen: boolean;
   canDoorClose: boolean;
   isDoorAnimating: boolean;

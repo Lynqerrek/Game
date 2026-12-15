@@ -19,9 +19,11 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'canHide',
   'isHiding',
   'isBedHiding',
+  'isChestHiding',
   'isLockerAnimating',
   'isCabinetAnimating',
   'isBedAnimating',
+  'isChestAnimating',
   'canDoorOpen',
   'canDoorClose',
   'isDoorAnimating',
@@ -84,6 +86,7 @@ export function createWorldEngine(
     built.beds,
     built.ladders,
     built.doors,
+    built.chests,
   );
 
   if (!isSoftwareGl) {
@@ -135,6 +138,10 @@ export function createWorldEngine(
         prevState.isLockerAnimating ||
         state.isCabinetAnimating ||
         prevState.isCabinetAnimating ||
+        state.isChestAnimating ||
+        prevState.isChestAnimating ||
+        state.isChestHiding ||
+        prevState.isChestHiding ||
         state.isDoorAnimating ||
         prevState.isDoorAnimating)
     ) {

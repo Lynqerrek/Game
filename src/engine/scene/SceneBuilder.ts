@@ -4,6 +4,7 @@ import {
   ColliderBox,
   HidingBed,
   HidingCabinet,
+  HidingChest,
   HidingLocker,
   SceneDoor,
   VaultWall,
@@ -11,6 +12,7 @@ import {
 import { buildArenaGeometry } from './arena';
 import { buildHidingBed } from './bedMesh';
 import { buildHidingCabinet } from './cabinetMesh';
+import { buildHidingChest } from './chestMesh';
 import { buildDoorWithWalls } from './doorMesh';
 import { buildClimbLadder } from './ladderMesh';
 import { buildHidingLocker } from './lockerMesh';
@@ -23,6 +25,7 @@ export interface BuiltScene {
   lockers: HidingLocker[];
   cabinets: HidingCabinet[];
   beds: HidingBed[];
+  chests: HidingChest[];
   ladders: ClimbLadder[];
   doors: SceneDoor[];
   dispose: () => void;
@@ -39,6 +42,7 @@ export function buildMovementTestScene(
   const lockers: HidingLocker[] = [];
   const cabinets: HidingCabinet[] = [];
   const beds: HidingBed[] = [];
+  const chests: HidingChest[] = [];
   const ladders: ClimbLadder[] = [];
   const doors: SceneDoor[] = [];
 
@@ -103,6 +107,17 @@ export function buildMovementTestScene(
     rotY: 0,
   });
 
+  buildHidingChest({
+    scene,
+    track,
+    materials,
+    colliders,
+    chests,
+    cx: 2.6,
+    cz: 5.2,
+    rotY: 0,
+  });
+
   buildClimbLadder({
     scene,
     track,
@@ -143,6 +158,7 @@ export function buildMovementTestScene(
     lockers,
     cabinets,
     beds,
+    chests,
     ladders,
     doors,
     dispose: () => {

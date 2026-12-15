@@ -13,6 +13,7 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
       assert.equal(built.lockers.length, 1);
       assert.equal(built.cabinets.length, 2);
       assert.equal(built.beds.length, 1);
+      assert.equal(built.chests.length, 1);
       assert.equal(built.ladders.length, 1);
       assert.equal(built.doors.length, 1);
 
@@ -66,6 +67,12 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
           meshes: built.beds[0].interactMeshes,
           origin: new THREE.Vector3(built.beds[0].centerX + 1.3, 1.4, built.beds[0].centerZ),
           dir: new THREE.Vector3(-1, -0.6, 0).normalize(),
+        },
+        {
+          name: 'chest',
+          meshes: built.chests[0].interactMeshes,
+          origin: new THREE.Vector3(built.chests[0].centerX, 1.4, built.chests[0].centerZ + 1.3),
+          dir: new THREE.Vector3(0, -0.55, -1).normalize(),
         },
         {
           name: 'ladder',

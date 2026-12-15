@@ -157,6 +157,7 @@ export function createFullSceneRig(): ControllerTestRig {
     built.beds,
     built.ladders,
     built.doors,
+    built.chests,
   );
 
   // Enable pointer lock so mouse look deltas work cleanly in simulation

@@ -132,6 +132,7 @@ describe('Hardcore Fall Stun, Extreme Delta Guards & Chaos Fuzzing', () => {
         [-5.5, 0, -5.8], // crouch arch
         [-3.2, 0, 3.6],  // locker & cabinets
         [3.4, 0, 3.6],   // bed
+        [2.6, 0, 6.4],   // chest
         [10.8, 3.36, -1.6], // upper balcony + ladder + big drop
       ];
 
@@ -146,6 +147,7 @@ describe('Hardcore Fall Stun, Extreme Delta Guards & Chaos Fuzzing', () => {
             !rig.lastPublicState.isLockerAnimating &&
             !rig.lastPublicState.isCabinetAnimating &&
             !rig.lastPublicState.isBedAnimating &&
+            !rig.lastPublicState.isChestAnimating &&
             !rig.lastPublicState.isHardLanding
           ) {
             rig.releaseAllKeys();
@@ -201,7 +203,8 @@ describe('Hardcore Fall Stun, Extreme Delta Guards & Chaos Fuzzing', () => {
           ps.isHiding ||
           ps.isLockerAnimating ||
           ps.isCabinetAnimating ||
-          ps.isBedAnimating;
+          ps.isBedAnimating ||
+          ps.isChestAnimating;
         if (!inScripted) {
           const pen = maxHorizontalPenetration(
             rig.state.posX,

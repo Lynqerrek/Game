@@ -318,6 +318,102 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
     }
   });
 
+  it('hides in chest from the top, opens lid, peeks out with W, ducks back in, and exits cleanly', () => {
+    const rig = createFullSceneRig();
+    try {
+      const chest = rig.built.chests[0];
+      assert.ok(chest, 'Scene must contain a chest');
+
+      // Approach from the side looking down at the chest
+      rig.teleport(
+        chest.centerX - chest.sideX * (chest.halfW + 0.65),
+        0,
+        chest.centerZ - chest.sideZ * (chest.halfW + 0.65),
+        -Math.PI * 0.5,
+        -0.55,
+      );
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canHide, true, 'Should detect chest from side');
+
+      rig.tapKey('Space');
+      let peakCamY = 0;
+      let minLidRotX = 0;
+      for (let i = 0; i < 160; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `chest enter ${i}`);
+        peakCamY = Math.max(peakCamY, rig.camera.position.y);
+        minLidRotX = Math.min(minLidRotX, chest.lidPivot.rotation.x);
+        if (!ps.isChestAnimating) break;
+      }
+      assert.equal(ps.isChestHiding, true, 'Should be hidden inside chest');
+      assert.equal(ps.isCrouched, true, 'Should be tucked inside chest');
+      assert.equal(chest.lidCollider.disabled, true, 'Lid collider must disable while inside chest');
+      assert.ok(peakCamY > chest.boxTopY + 0.55, `Enter must climb over chest top, peakCamY=${peakCamY}`);
+      assert.ok(minLidRotX < -1.0, `Lid must swing open during top entry, minRotX=${minLidRotX}`);
+      assert.ok(Math.abs(chest.lidPivot.rotation.x) < 0.02, 'Lid must close once tucked inside');
+
+      const tuckedEyeY = rig.camera.position.y;
+      assert.ok(tuckedEyeY < chest.boxTopY, `Tucked eye must be inside chest below rim, y=${tuckedEyeY}`);
+
+      // Hold W to peek out over the top of the chest
+      rig.keyDown('KeyW');
+      for (let i = 0; i < 45; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `chest peek out ${i}`);
+      }
+      assert.equal(ps.isChestHiding, true);
+      assert.equal(ps.isCrouched, false, 'Peeking out with W should raise out of crouch');
+      assert.ok(
+        rig.camera.position.y > chest.boxTopY + 0.08,
+        `Peeking eye must rise above chest rim (${chest.boxTopY}), got ${rig.camera.position.y}`,
+      );
+      assert.ok(
+        chest.lidPivot.rotation.x < -0.45,
+        `Chest lid must lift open while peeking with W, got ${chest.lidPivot.rotation.x}`,
+      );
+
+      // Look around while peeking out and verify bounds
+      rig.look(8000, -8000);
+      rig.step(5, 1 / 60);
+      assert.ok(rig.state.pitch <= CONTROLLER_CONSTANTS.CHEST_PEEK_OUT_MAX_PITCH + 0.02);
+
+      // Release W -> duck back into the chest and close lid
+      rig.keyUp('KeyW');
+      for (let i = 0; i < 45; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `chest duck back ${i}`);
+      }
+      assert.equal(ps.isCrouched, true, 'Releasing W should tuck back inside chest');
+      assert.ok(rig.camera.position.y < chest.boxTopY, 'Camera must return below chest rim');
+      assert.ok(Math.abs(chest.lidPivot.rotation.x) < 0.02, 'Lid must close when ducking back in');
+
+      // Peek out again and exit mid-peek -> must seamlessly climb out the top
+      rig.keyDown('KeyW');
+      rig.step(20, 1 / 60);
+      rig.keyUp('KeyW');
+      rig.tapKey('Space');
+
+      let exitPeakY = 0;
+      for (let i = 0; i < 160; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `chest exit ${i}`);
+        exitPeakY = Math.max(exitPeakY, rig.camera.position.y);
+        if (!ps.isChestAnimating && !ps.isHiding) break;
+      }
+      assert.equal(ps.isChestHiding, false);
+      assert.equal(ps.isHiding, false);
+      assert.equal(chest.lidCollider.disabled, false, 'Lid collider must re-enable after exit');
+      assert.ok(Math.abs(chest.lidPivot.rotation.x) < 0.01);
+      assert.ok(exitPeakY > chest.boxTopY + 0.55, `Exit must climb back out top, exitPeakY=${exitPeakY}`);
+      assert.ok(
+        rig.state.posZ > chest.centerZ + chest.halfD,
+        `Should exit in front of chest, z=${rig.state.posZ}`,
+      );
+    } finally {
+      rig.dispose();
+    }
+  });
+
   it('opens door away from player and soft-pushes player out when closed inside doorway', () => {
     const rig = createFullSceneRig();
     try {

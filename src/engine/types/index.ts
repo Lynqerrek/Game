@@ -8,6 +8,7 @@ export interface ColliderBox {
   minZ: number;
   maxZ: number;
   disabled?: boolean;
+  collisionMask?: 'all' | 'player' | 'item';
 }
 
 export interface VaultWall {

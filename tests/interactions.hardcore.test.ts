@@ -1062,4 +1062,141 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       rig.dispose();
     }
   });
+
+  it('enforces precise item-only hitboxes on hiding spots and prevents off-edge floating', () => {
+    const rig = createFullSceneRig();
+    try {
+      const item = rig.built.pickups[0];
+      assert.ok(item);
+      const itemR = item.radius ?? 0.135;
+
+      const pickUpItem = () => {
+        const onTable =
+          item.centerY > 0.5 &&
+          item.centerX > -3.7 &&
+          item.centerX < -1.5 &&
+          item.centerZ > 4.4 &&
+          item.centerZ < 6.0;
+        const camX = item.centerX;
+        const camZ = onTable ? Math.max(item.centerZ + 0.85, 6.26) : item.centerZ + 0.85;
+        const dy = item.centerY - rig.state.currentEyeHeight;
+        rig.teleport(camX, 0, camZ, 0, Math.atan2(dy, camZ - item.centerZ));
+        const ps = rig.step(2, 1 / 60);
+        assert.equal(ps.canPickup, true);
+        rig.tapKey('KeyE');
+        assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
+      };
+
+      const settleDrop = () => {
+        rig.tapKey('KeyQ');
+        for (let i = 0; i < 90; i++) {
+          rig.step(1, 1 / 60);
+          assertAllFinite(rig, `precision drop frame ${i}`);
+          if (!rig.controller.isItemDropping()) break;
+        }
+        assert.equal(rig.controller.isItemDropping(), false);
+      };
+
+      // 1) Throwing directly at the open gap under the bed MUST NOT let the item go under the bed
+      const bed = rig.built.beds[0];
+      pickUpItem();
+      rig.teleport(bed.centerX + bed.halfW + 0.9, 0, bed.centerZ, Math.PI * 0.5, -0.45);
+      rig.tapKey('KeyC');
+      rig.step(25, 1 / 60); // crouch so throw aims directly into under-bed opening (y < 0.44)
+      settleDrop();
+      assert.ok(
+        item.centerX >= bed.centerX + bed.halfW + itemR - 0.015,
+        `Item must not go under bed! bed maxX=${bed.centerX + bed.halfW}, item.centerX=${item.centerX}`,
+      );
+      assert.ok(Math.abs(item.centerY - 0.04) < 0.015);
+
+      // Stand up and verify player can STILL hide under the bed cleanly (item-only collider didn't block player)
+      rig.tapKey('KeyC');
+      rig.step(25, 1 / 60);
+      rig.teleport(bed.centerX + bed.halfW + 0.7, 0, bed.centerZ, Math.PI * 0.5, -0.45);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 160; i++) {
+        const ps = rig.step(1, 1 / 60);
+        if (!ps.isBedAnimating) break;
+      }
+      assert.equal(rig.step(1, 1 / 60).isBedHiding, true, 'Player must still hide under bed normally');
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 160; i++) {
+        const ps = rig.step(1, 1 / 60);
+        if (!ps.isBedAnimating && !ps.isHiding) break;
+      }
+
+      // 2) Throwing ONTO the bed lands accurately on mattress/blanket (~0.71-0.77), NOT floating at headboard (1.12)
+      const aimAtFloorItem = () => {
+        const camZ = item.centerZ + 0.85;
+        rig.teleport(item.centerX, 0, camZ, 0, Math.atan2(item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT, 0.85));
+        rig.step(2, 1 / 60);
+        rig.tapKey('KeyE');
+        assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
+      };
+      aimAtFloorItem();
+      rig.teleport(bed.centerX + bed.halfW + 0.55, 0, bed.centerZ, Math.PI * 0.5, -0.35);
+      rig.step(2, 1 / 60);
+      settleDrop();
+      assert.ok(
+        Math.abs(item.centerX - bed.centerX) < bed.halfW,
+        `Item should land on bed, x=${item.centerX}`,
+      );
+      assert.ok(
+        item.centerY > 0.72 && item.centerY < 0.80,
+        `Item on bed should rest at mattress/blanket height (~0.75-0.77), not float at 1.12! got y=${item.centerY}`,
+      );
+
+      // 3) Throwing onto cabinet countertop lands cleanly on top (0.945 + 0.04 = 0.985) and never enters cabinet
+      const pickFromBed = () => {
+        const camX = bed.centerX + bed.halfW + 0.75;
+        const camZ = item.centerZ;
+        const dx = item.centerX - camX;
+        const dz = item.centerZ - camZ;
+        const dy = item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+        rig.teleport(camX, 0, camZ, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+        rig.step(2, 1 / 60);
+        rig.tapKey('KeyE');
+        assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
+      };
+      pickFromBed();
+      const cab = rig.built.cabinets[0];
+      rig.teleport(cab.centerX, 0, cab.centerZ + 0.95, cab.intoYaw, -0.45);
+      rig.step(2, 1 / 60);
+      settleDrop();
+      assert.ok(
+        Math.abs(item.centerY - 0.985) < 0.02,
+        `Item on cabinet countertop should rest at ~0.985, got y=${item.centerY}`,
+      );
+
+      // 4) Dropping right off the edge of the table MUST fall to floor (0.04), NEVER hover in mid-air off the edge
+      {
+        const camX = item.centerX;
+        const camZ = cab.centerZ + 0.95;
+        const dx = item.centerX - camX;
+        const dz = item.centerZ - camZ;
+        const dy = item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+        rig.teleport(camX, 0, camZ, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+        rig.step(2, 1 / 60);
+        rig.tapKey('KeyE');
+        assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
+      }
+
+      // Stand south of table so item crosses tabletop height (0.80) at z ≈ 5.95 (0.07m outside table edge 5.88): must fall to floor (0.04), NEVER float off edge!
+      rig.teleport(-2.6, 0, 6.60, 0, -0.72);
+      rig.step(2, 1 / 60);
+      settleDrop();
+      assert.ok(
+        item.centerZ > 5.88,
+        `Item should drop outside table south edge (5.88), got z=${item.centerZ}`,
+      );
+      assert.ok(
+        Math.abs(item.centerY - 0.04) < 0.015,
+        `Item whose center is off table edge (z=${item.centerZ}) must fall to floor (0.04), never float! got y=${item.centerY}`,
+      );
+    } finally {
+      rig.dispose();
+    }
+  });
 });

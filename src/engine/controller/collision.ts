@@ -53,7 +53,7 @@ export function checkOverheadBlocked(
   const maxY = state.feetY + CONTROLLER_CONSTANTS.STAND_HEIGHT;
   for (let i = 0; i < len; i++) {
     const b = colliders[i];
-    if (b.disabled || b.maxY <= minY || b.minY >= maxY) continue;
+    if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
     if (circleIntersectsAABBSq(state.posX, state.posZ, OVERHEAD_R_SQ, b)) return true;
   }
   return false;
@@ -72,7 +72,7 @@ export function canFitAtHeight(
   const maxY = y + height;
   for (let i = 0; i < len; i++) {
     const b = colliders[i];
-    if (b.disabled || b.maxY <= minY || b.minY >= maxY) continue;
+    if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
     if (circleIntersectsAABBSq(x, z, FIT_R_SQ, b)) return false;
   }
   return true;
@@ -86,7 +86,7 @@ export function tryStepUp(state: PlayerMotionState, colliders: ColliderBox[]): v
   const maxStepY = state.feetY + CONTROLLER_CONSTANTS.STEP_OFFSET;
   for (let i = 0; i < len; i++) {
     const b = colliders[i];
-    if (b.disabled || b.maxY <= minStepY || b.maxY > maxStepY) continue;
+    if (b.disabled || b.collisionMask === 'item' || b.maxY <= minStepY || b.maxY > maxStepY) continue;
     if (b.maxY > highestStepY && circleIntersectsAABBSq(state.posX, state.posZ, STEP_R_SQ, b)) {
       highestStepY = b.maxY;
     }
@@ -117,7 +117,7 @@ export function resolveHorizontalCollisions(
 
     for (let i = 0; i < len; i++) {
       const b = colliders[i];
-      if (b.disabled || b.maxY <= minY || b.minY >= maxY) continue;
+      if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
 
       const closestX = state.posX < b.minX ? b.minX : state.posX > b.maxX ? b.maxX : state.posX;
       const closestZ = state.posZ < b.minZ ? b.minZ : state.posZ > b.maxZ ? b.maxZ : state.posZ;
@@ -161,7 +161,7 @@ export function probeGroundYAt(
   const maxProbeY = feetY + 0.08;
   for (let i = 0; i < len; i++) {
     const b = colliders[i];
-    if (b.disabled) continue;
+    if (b.disabled || b.collisionMask === 'item') continue;
     if (b.maxY <= maxProbeY && b.maxY > groundY) {
       if (circleIntersectsAABBSq(x, z, FIT_R_SQ, b)) {
         groundY = b.maxY;

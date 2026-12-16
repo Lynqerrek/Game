@@ -296,7 +296,7 @@ export function maxHorizontalPenetration(
 
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
-    if (b.disabled || b.maxY <= minY || b.minY >= maxY) continue;
+    if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
 
     const closestX = Math.max(b.minX, Math.min(x, b.maxX));
     const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));

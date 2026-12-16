@@ -110,12 +110,28 @@ export function buildHidingBed({
     matPillow,
   );
 
-  // Colliders: 4 legs + top bed body (open side clearance from y=0 to railBottomY=0.44)
-  addCollider(-postX, legH * 0.5, -postZ, legW, legH, legW);
-  addCollider(postX, legH * 0.5, -postZ, legW, legH, legW);
-  addCollider(-postX, legH * 0.5, postZ, legW, legH, legW);
-  addCollider(postX, legH * 0.5, postZ, legW, legH, legW);
-  addCollider(0, (railBottomY + headH) * 0.5, 0, W, headH - railBottomY, L);
+  // Player colliders: 4 legs + top bed body (open side clearance from y=0 to railBottomY=0.44)
+  addCollider(-postX, legH * 0.5, -postZ, legW, legH, legW, false, 'player');
+  addCollider(postX, legH * 0.5, -postZ, legW, legH, legW, false, 'player');
+  addCollider(-postX, legH * 0.5, postZ, legW, legH, legW, false, 'player');
+  addCollider(postX, legH * 0.5, postZ, legW, legH, legW, false, 'player');
+  addCollider(0, (railBottomY + headH) * 0.5, 0, W, headH - railBottomY, L, false, 'player');
+
+  // Item colliders: seal under-bed space and match exact mattress, blanket, pillow, rails, and headboard/footboard
+  addCollider(0, 0.265, 0, W, 0.53, L, false, 'item');
+  addCollider(-postX, headH * 0.5, -postZ, legW, headH, legW, false, 'item');
+  addCollider(postX, headH * 0.5, -postZ, legW, headH, legW, false, 'item');
+  addCollider(-postX, footH * 0.5, postZ, legW, footH, legW, false, 'item');
+  addCollider(postX, footH * 0.5, postZ, legW, footH, legW, false, 'item');
+  addCollider(0, 0.80, -postZ, W - legW * 2, 0.54, 0.06, false, 'item');
+  addCollider(0, 0.58, postZ, W - legW * 2, 0.24, 0.06, false, 'item');
+  addCollider(-halfW + 0.03, railBottomY + railH * 0.5, 0, 0.06, railH, L - legW * 2, false, 'item');
+  addCollider(halfW - 0.03, railBottomY + railH * 0.5, 0, 0.06, railH, L - legW * 2, false, 'item');
+  addCollider(0, mattressY, 0.02, W - 0.12, mattressH, L - 0.16, false, 'item');
+  addCollider(0, mattressY + 0.02, 0.34, W - 0.08, mattressH - 0.02, 1.24, false, 'item');
+  addCollider(-halfW + 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20, false, 'item');
+  addCollider(halfW - 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20, false, 'item');
+  addCollider(0, mattressY + mattressH * 0.5 + 0.045, -halfL + 0.34, 0.72, 0.09, 0.38, false, 'item');
 
   // Invisible raycast use box covering bed frame, mattress, and open under-bed hiding space
   const hitMesh = attachInvisibleHitBox(track, group, materials.hit, W + 0.16, headH + 0.06, L + 0.16);

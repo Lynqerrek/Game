@@ -56,7 +56,7 @@ export function buildHidingChest({
     [makeBoxPart(0, floorT * 0.5, 0, W, floorT, D)],
     matInside,
   );
-  addCollider(0, floorT * 0.5, 0, W, floorT, D);
+  addCollider(0, floorT * 0.5, 0, W, floorT, D, false, 'player');
 
   // Front wall with narrow horizontal plank peek slit at inside eye level
   const holeMinY = 0.485;
@@ -84,11 +84,11 @@ export function buildHidingChest({
     matWood,
   );
 
-  // Wall colliders
-  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
-  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
-  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
-  addCollider(0, wallCenterY, frontZ, innerW, innerH, wallT);
+  // Wall colliders (player)
+  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT, false, 'player');
+  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
+  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
+  addCollider(0, wallCenterY, frontZ, innerW, innerH, wallT, false, 'player');
 
   // Iron bands, corner brackets, and side carry handles
   const strapX = 0.36;
@@ -156,7 +156,12 @@ export function buildHidingChest({
   );
 
   // Lid collider (disabled while hiding / animating so player enters & exits from top cleanly)
-  const lidCollider = addCollider(0, boxH + lidH * 0.5, 0, W + 0.04, lidH, D + 0.04, false);
+  const lidCollider = addCollider(0, boxH + lidH * 0.5, 0, W + 0.04, lidH, D + 0.04, false, 'player');
+  // Item colliders: solid sealed chest body + iron rim + stepped lid tiers
+  addCollider(0, boxH * 0.5, 0, W, boxH, D, false, 'item');
+  addCollider(0, 0.04, 0, W + 0.024, 0.07, D + 0.024, false, 'item');
+  addCollider(0, boxH + lidH * 0.32, 0, W + 0.04, lidH * 0.64, D + 0.04, false, 'item');
+  addCollider(0, boxH + lidH * 0.82, 0, W - 0.08, lidH * 0.36, D - 0.12, false, 'item');
 
   // Invisible raycast hitbox covering chest box & lid
   const hitMesh = attachInvisibleHitBox(

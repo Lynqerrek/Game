@@ -21,6 +21,7 @@ export type LocalColliderAdder = (
   sy: number,
   sz: number,
   disabled?: boolean,
+  collisionMask?: ColliderBox['collisionMask'],
 ) => ColliderBox;
 
 export function makeStandardMat(
@@ -59,8 +60,17 @@ export function createStaticPropGroup(
 
   const cosR = Math.cos(rotY);
   const sinR = Math.sin(rotY);
-  const addCollider: LocalColliderAdder = (lx, ly, lz, sx, sy, sz, disabled = false) =>
-    pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled);
+  const addCollider: LocalColliderAdder = (
+    lx,
+    ly,
+    lz,
+    sx,
+    sy,
+    sz,
+    disabled = false,
+    collisionMask,
+  ) =>
+    pushLocalCollider(colliders, cx, cz, cosR, sinR, lx, ly, lz, sx, sy, sz, disabled, collisionMask);
 
   return { group, addCollider, cosR, sinR };
 }
@@ -78,6 +88,7 @@ export function pushLocalCollider(
   sy: number,
   sz: number,
   disabled = false,
+  collisionMask?: ColliderBox['collisionMask'],
 ): ColliderBox {
   const wx = cx + lx * cosR + lz * sinR;
   const wz = cz - lx * sinR + lz * cosR;
@@ -91,6 +102,7 @@ export function pushLocalCollider(
     minZ: wz - worldSz * 0.5,
     maxZ: wz + worldSz * 0.5,
     disabled,
+    ...(collisionMask ? { collisionMask } : {}),
   };
   colliders.push(box);
   return box;

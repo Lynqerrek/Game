@@ -95,26 +95,34 @@ function findSceneRoot(obj: THREE.Object3D): THREE.Scene | null {
 }
 
 function resolveItemHorizontal(
-  drop: { x: number; z: number; vx: number; vz: number },
+  drop: { x: number; y: number; z: number; vx: number; vz: number },
   bottomY: number,
   topY: number,
   itemR: number,
   colliders: ColliderBox[],
 ): boolean {
-  const rSq = itemR * itemR;
   let hitWall = false;
   for (let pass = 0; pass < 3; pass++) {
     let pushed = false;
     for (let i = 0; i < colliders.length; i++) {
       const b = colliders[i];
-      if (b.disabled || b.maxY <= bottomY + 0.02 || b.minY >= topY - 0.01) continue;
+      if (b.disabled || b.collisionMask === 'player' || b.maxY <= bottomY + 0.02 || b.minY >= topY - 0.01) {
+        continue;
+      }
 
       const closestX = drop.x < b.minX ? b.minX : drop.x > b.maxX ? b.maxX : drop.x;
       const closestZ = drop.z < b.minZ ? b.minZ : drop.z > b.maxZ ? b.maxZ : drop.z;
       const dx = drop.x - closestX;
       const dz = drop.z - closestZ;
       const distSq = dx * dx + dz * dz;
-      if (distSq >= rSq) continue;
+
+      // Smooth edge clearance when falling off a surface lip so items slide off edges instead of popping sideways
+      const overlapH = b.maxY - bottomY;
+      const effectiveR =
+        distSq > 1e-8 && drop.y > b.maxY && overlapH < 0.08
+          ? Math.min(itemR, 0.035 + overlapH * 1.25)
+          : itemR;
+      if (distSq >= effectiveR * effectiveR) continue;
 
       pushed = true;
       hitWall = true;
@@ -122,7 +130,7 @@ function resolveItemHorizontal(
         const dist = Math.sqrt(distSq);
         const nx = dx / dist;
         const nz = dz / dist;
-        const push = itemR - dist;
+        const push = effectiveR - dist;
         drop.x += nx * push;
         drop.z += nz * push;
         const vn = drop.vx * nx + drop.vz * nz;
@@ -170,7 +178,9 @@ function probeItemSupportY(
   const maxProbeY = prevBottomY + 0.04;
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
-    if (b.disabled || b.maxY > maxProbeY || b.maxY <= supportY) continue;
+    if (b.disabled || b.collisionMask === 'player' || b.maxY > maxProbeY || b.maxY <= supportY) {
+      continue;
+    }
     if (circleIntersectsAABB(x, z, supportR, b)) {
       supportY = b.maxY;
     }
@@ -189,7 +199,9 @@ function probeItemCeilingY(
   const minProbeY = prevTopY - 0.04;
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
-    if (b.disabled || b.minY < minProbeY || b.minY >= ceilingY) continue;
+    if (b.disabled || b.collisionMask === 'player' || b.minY < minProbeY || b.minY >= ceilingY) {
+      continue;
+    }
     if (circleIntersectsAABB(x, z, supportR, b)) {
       ceilingY = b.minY;
     }
@@ -388,7 +400,9 @@ export class PickupHandler {
       let blocked = false;
       for (let i = 0; i < this.nearbyColliders.length; i++) {
         const b = this.nearbyColliders[i];
-        if (b.disabled || b.maxY <= bandMinY || b.minY >= bandMaxY) continue;
+        if (b.disabled || b.collisionMask === 'player' || b.maxY <= bandMinY || b.minY >= bandMaxY) {
+          continue;
+        }
         if (circleIntersectsAABB(testX, testZ, itemR, b)) {
           blocked = true;
           break;
@@ -456,7 +470,7 @@ export class PickupHandler {
       dropState.x,
       dropState.y - effHalfH,
       dropState.z,
-      itemR * 0.78,
+      0.018,
       this.nearbyColliders,
     );
     if (dropState.y - effHalfH < minSupportY) {
@@ -589,7 +603,7 @@ export class PickupHandler {
           d.x,
           prevBottomY,
           d.z,
-          d.radius * 0.78,
+          0.018,
           this.nearbyColliders,
         );
 

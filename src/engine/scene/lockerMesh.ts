@@ -61,8 +61,8 @@ export function buildHidingLocker({
     ],
     matInside,
   );
-  addCollider(0, floorT * 0.5, 0, W, floorT, D);
-  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
+  addCollider(0, floorT * 0.5, 0, W, floorT, D, false, 'player');
+  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT, false, 'player');
 
   // Exterior body parts
   mergeStaticParts(
@@ -75,9 +75,9 @@ export function buildHidingLocker({
     ],
     matBody,
   );
-  addCollider(0, H - wallT * 0.5, 0, W, wallT, D);
-  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
-  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
+  addCollider(0, H - wallT * 0.5, 0, W, wallT, D, false, 'player');
+  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
+  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
 
   const doorPivot = new THREE.Group();
   doorPivot.position.set(-halfW + wallT, 0, halfD - doorT * 0.5);
@@ -106,7 +106,9 @@ export function buildHidingLocker({
   handleGeom.translate(innerW - 0.10, 1.04, doorT * 0.5 + 0.02);
   attachStaticMesh(doorPivot, handleGeom, matHandle);
 
-  const doorCollider = addCollider(0, wallCenterY, halfD - doorT * 0.5, innerW, innerH, doorT, false);
+  const doorCollider = addCollider(0, wallCenterY, halfD - doorT * 0.5, innerW, innerH, doorT, false, 'player');
+  // Solid sealed outer collider for items so dropped items never enter inside the locker
+  addCollider(0, H * 0.5, 0, W, H, D, false, 'item');
 
   // Invisible raycast use box covering locker body, door, handle, and peek slit
   const hitMesh = attachInvisibleHitBox(track, group, materials.hit, W + 0.14, H + 0.12, D + 0.14);

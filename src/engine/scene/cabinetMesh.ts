@@ -62,8 +62,8 @@ export function buildHidingCabinet({
     ],
     materials.cabinetInside,
   );
-  addCollider(0, floorT * 0.5, 0, W, floorT, D);
-  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT);
+  addCollider(0, floorT * 0.5, 0, W, floorT, D, false, 'player');
+  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT, false, 'player');
 
   // Exterior cabinet body
   mergeStaticParts(
@@ -76,9 +76,9 @@ export function buildHidingCabinet({
     ],
     matBody,
   );
-  addCollider(0, H - wallT * 0.5, 0, W, wallT, D);
-  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
-  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D);
+  addCollider(0, H - wallT * 0.5, 0, W, wallT, D, false, 'player');
+  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
+  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
 
   // Kitchen countertop slab + backsplash strip
   mergeStaticParts(
@@ -90,7 +90,7 @@ export function buildHidingCabinet({
     ],
     materials.cabinetCounter,
   );
-  addCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05);
+  addCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05, false, 'player');
 
   const doorZ = halfD - doorT * 0.5;
   const holeMinY = 0.54;
@@ -159,7 +159,11 @@ export function buildHidingCabinet({
     leftDoorPivot = buildDoorLeaf(-halfW + wallT, 1, innerW, innerW * 0.5, 0.34, innerW - 0.08);
   }
 
-  const doorCollider = addCollider(0, wallCenterY, doorZ, innerW, innerH, doorT, false);
+  const doorCollider = addCollider(0, wallCenterY, doorZ, innerW, innerH, doorT, false, 'player');
+  // Item colliders: solid sealed cabinet base + exact countertop & backsplash geometry
+  addCollider(0, H * 0.5, 0, W, H, D, false, 'item');
+  addCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05, false, 'item');
+  addCollider(0, H + counterH + 0.04, -halfD + 0.02, W + 0.06, 0.08, 0.04, false, 'item');
 
   // Invisible raycast use box covering cabinet body, countertop, doors, and peek slits
   const hitMesh = attachInvisibleHitBox(

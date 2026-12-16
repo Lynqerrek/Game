@@ -136,6 +136,10 @@ export interface PickupItem {
   halfHeight?: number;
   halfDepth?: number;
   radius?: number;
+  spawnX?: number;
+  spawnY?: number;
+  spawnZ?: number;
+  spawnYaw?: number;
   mesh: THREE.Object3D;
   hitMesh: THREE.Object3D;
   interactMeshes: THREE.Object3D[];

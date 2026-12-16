@@ -1129,8 +1129,12 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
 
       // 2) Throwing ONTO the bed lands accurately on mattress/blanket (~0.71-0.77), NOT floating at headboard (1.12)
       const aimAtFloorItem = () => {
-        const camZ = item.centerZ + 0.85;
-        rig.teleport(item.centerX, 0, camZ, 0, Math.atan2(item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT, 0.85));
+        const camX = Math.max(item.centerX, bed.centerX + bed.halfW + 0.72);
+        const camZ = item.centerZ + 0.65;
+        const dx = item.centerX - camX;
+        const dz = item.centerZ - camZ;
+        const dy = item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+        rig.teleport(camX, 0, camZ, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
         rig.step(2, 1 / 60);
         rig.tapKey('KeyE');
         assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
@@ -1199,4 +1203,160 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       rig.dispose();
     }
   });
+
+  it('produces varied non-repetitive Granny-style drops and recovers soft-locked items automatically', () => {
+    const rig = createFullSceneRig();
+    try {
+      const item = rig.built.pickups[0];
+      assert.ok(item);
+
+      const pickUpItem = () => {
+        const onTable =
+          item.centerY > 0.5 &&
+          item.centerX > -3.7 &&
+          item.centerX < -1.5 &&
+          item.centerZ > 4.4 &&
+          item.centerZ < 6.0;
+        const camX = item.centerX;
+        const camZ = onTable ? Math.max(item.centerZ + 0.85, 6.26) : item.centerZ + 0.85;
+        const dy = item.centerY - rig.state.currentEyeHeight;
+        rig.teleport(camX, 0, camZ, 0, Math.atan2(dy, camZ - item.centerZ));
+        const ps = rig.step(2, 1 / 60);
+        assert.equal(ps.canPickup, true, `Should be able to aim at recovered item at (${item.centerX}, ${item.centerY}, ${item.centerZ})`);
+        rig.tapKey('KeyE');
+        assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
+      };
+
+      // 1) Repeated drops from the exact same spot produce varied landing poses & yaw orientations
+      const landings: Array<{ x: number; z: number; yaw: number }> = [];
+      for (let trial = 0; trial < 4; trial++) {
+        pickUpItem();
+        rig.teleport(0, 0, 7.5, 0, -0.08);
+        rig.step(2, 1 / 60);
+        rig.tapKey('KeyQ');
+        for (let f = 0; f < 90; f++) {
+          rig.step(1, 1 / 60);
+          assertAllFinite(rig, `varied drop trial ${trial} frame ${f}`);
+          if (!rig.controller.isItemDropping()) break;
+        }
+        assert.equal(rig.controller.isItemDropping(), false);
+        landings.push({ x: item.centerX, z: item.centerZ, yaw: item.mesh.rotation.y });
+      }
+      const maxYawDelta = Math.max(
+        ...landings.map((l) => Math.abs(l.yaw - landings[0].yaw)),
+      );
+      const maxZDelta = Math.max(
+        ...landings.map((l) => Math.abs(l.z - landings[0].z)),
+      );
+      assert.ok(
+        maxYawDelta > 0.08 || maxZDelta > 0.03,
+        `Consecutive throws from same pose should vary naturally (maxYawDelta=${maxYawDelta}, maxZDelta=${maxZDelta})`,
+      );
+
+      // Walk slightly to record a grounded safeAnchor
+      rig.teleport(-1.2, 0, 3.6, 0, 0);
+      rig.step(4, 1 / 60);
+      const beforeRecoveries = rig.controller.getItemRecoveryCount();
+
+      // 2a) Soft-lock recovery: item placed/landed atop 2.08m locker roof -> recovered cleanly near safeAnchor
+      const locker = rig.built.lockers[0];
+      item.centerX = locker.centerX;
+      item.centerY = 2.12;
+      item.centerZ = locker.centerZ;
+      item.mesh.position.set(item.centerX, item.centerY, item.centerZ);
+      item.mesh.updateMatrixWorld(true);
+      rig.step(2, 1 / 60);
+      assert.equal(
+        rig.controller.getItemRecoveryCount(),
+        beforeRecoveries + 1,
+        'Item atop 2.08m locker roof must trigger soft-lock recovery',
+      );
+      assert.ok(
+        Math.hypot(item.centerX - (-1.2), item.centerZ - 3.6) < 1.2 &&
+          Math.abs(item.centerY - 0.04) < 0.015,
+        `Recovered item should land safely near player safeAnchor, got (${item.centerX}, ${item.centerY}, ${item.centerZ})`,
+      );
+      pickUpItem();
+
+      // 2b) Soft-lock recovery: item dropped/placed atop 1.68m crouch-arch roof center
+      rig.tapKey('KeyQ');
+      for (let f = 0; f < 90; f++) {
+        rig.step(1, 1 / 60);
+        if (!rig.controller.isItemDropping()) break;
+      }
+      const rCount2 = rig.controller.getItemRecoveryCount();
+      item.centerX = -5.5;
+      item.centerY = 1.72;
+      item.centerZ = -7.5;
+      item.mesh.position.set(item.centerX, item.centerY, item.centerZ);
+      item.mesh.updateMatrixWorld(true);
+      rig.step(2, 1 / 60);
+      assert.equal(
+        rig.controller.getItemRecoveryCount(),
+        rCount2 + 1,
+        'Item atop 1.68m arch roof center must trigger soft-lock recovery',
+      );
+
+      // 2c) Soft-lock recovery: item clipped out of bounds / void
+      const rCount3 = rig.controller.getItemRecoveryCount();
+      item.centerX = 24;
+      item.centerY = -4;
+      item.centerZ = -20;
+      item.mesh.position.set(item.centerX, item.centerY, item.centerZ);
+      rig.step(2, 1 / 60);
+      assert.equal(
+        rig.controller.getItemRecoveryCount(),
+        rCount3 + 1,
+        'Out-of-bounds item must trigger soft-lock recovery',
+      );
+
+      // 2d) Soft-lock recovery: closing a door onto a resting item pinched inside the doorway
+      const door = rig.built.doors[0];
+      assert.ok(door);
+      rig.teleport(door.centerX, 0, door.centerZ + 1.1, 0, -0.1);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE'); // open door
+      for (let f = 0; f < 50; f++) rig.step(1, 1 / 60);
+      assert.equal(door.closedCollider.disabled, true);
+
+      const rCount4 = rig.controller.getItemRecoveryCount();
+      item.centerX = (door.closedCollider.minX + door.closedCollider.maxX) * 0.5;
+      item.centerY = 0.04;
+      item.centerZ = (door.closedCollider.minZ + door.closedCollider.maxZ) * 0.5;
+      item.mesh.position.set(item.centerX, item.centerY, item.centerZ);
+      item.mesh.updateMatrixWorld(true);
+      rig.step(2, 1 / 60);
+      assert.equal(rig.controller.getItemRecoveryCount(), rCount4, 'Item inside open doorway is reachable');
+
+      rig.teleport(door.centerX, 0, door.centerZ + 1.1, Math.PI * 0.14, -0.1);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE'); // close door over resting item
+      for (let f = 0; f < 50; f++) rig.step(1, 1 / 60);
+      assert.equal(door.closedCollider.disabled, false);
+      assert.equal(
+        rig.controller.getItemRecoveryCount(),
+        rCount4 + 1,
+        'Closing door onto resting item must recover it instead of trapping it inside door collider',
+      );
+      {
+        const dx = item.centerX - rig.state.posX;
+        const dz = item.centerZ - rig.state.posZ;
+        const dy = item.centerY - rig.state.currentEyeHeight;
+        rig.teleport(
+          rig.state.posX,
+          rig.state.feetY,
+          rig.state.posZ,
+          Math.atan2(-dx, -dz),
+          Math.atan2(dy, Math.hypot(dx, dz)),
+        );
+        const psPick = rig.step(2, 1 / 60);
+        assert.equal(psPick.canPickup, true);
+        rig.tapKey('KeyE');
+        assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
 });
+

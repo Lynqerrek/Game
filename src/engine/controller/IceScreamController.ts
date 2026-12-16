@@ -221,6 +221,10 @@ export class IceScreamController {
     return this.pickup.hasActiveDrops();
   }
 
+  public getItemRecoveryCount(): number {
+    return this.pickup.recoveryCount;
+  }
+
   public requestPointerLock(): void {
     this.input.requestPointerLock();
   }
@@ -377,6 +381,7 @@ export class IceScreamController {
 
     this.door.update(dt, this.doors, s);
     this.pickup.updateWorldDrops(dt, this.colliders);
+    this.pickup.verifyRestingPickups(this.pickups, this.colliders);
 
     if (this.locker.isAnimating()) {
       const entering = this.locker.phase === 'entering';
@@ -513,6 +518,7 @@ export class IceScreamController {
       this.stun,
     );
 
+    this.pickup.recordSafeAnchor(s, this.colliders);
     this.syncCamera();
     this.updateCandidates(s);
 

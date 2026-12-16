@@ -10,6 +10,33 @@ const DEFAULT_ITEM_HALF_HEIGHT = 0.04;
 const DEFAULT_ITEM_RADIUS = 0.135;
 const THROW_SPEED = 3.25;
 const ITEM_GRAVITY = 24.0;
+const ARENA_ITEM_BOUND = 14.55;
+const ARENA_WALK_BOUND = 14.43;
+const MAX_DROP_STALL_TIME = 3.5;
+
+const PROBE_RADII = [0.55, 0.95, 1.45, 2.0] as const;
+const PROBE_ANGLES = 12;
+const PROBE_COS = Array.from({ length: PROBE_ANGLES }, (_, i) =>
+  Math.cos((i * Math.PI * 2) / PROBE_ANGLES),
+);
+const PROBE_SIN = Array.from({ length: PROBE_ANGLES }, (_, i) =>
+  Math.sin((i * Math.PI * 2) / PROBE_ANGLES),
+);
+const RECOVERY_OFFSETS: readonly [number, number][] = [
+  [0.42, 0],
+  [0.24, 0],
+  [0, 0],
+  [-0.22, 0],
+  [0.28, 0.28],
+  [0.28, -0.28],
+];
+
+interface SafeAnchor {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
 
 interface ActiveDrop {
   item: PickupItem;
@@ -30,6 +57,7 @@ interface ActiveDrop {
   halfD: number;
   radius: number;
   onGround: boolean;
+  age: number;
 }
 
 function wrapAngleDelta(delta: number): number {
@@ -94,19 +122,128 @@ function findSceneRoot(obj: THREE.Object3D): THREE.Scene | null {
   return cur && (cur as THREE.Scene).isScene ? (cur as THREE.Scene) : null;
 }
 
+function raySegmentIntersectsAABB(
+  ox: number,
+  oy: number,
+  oz: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  b: ColliderBox,
+): boolean {
+  let tMin = 0;
+  let tMax = 1;
+
+  const dx = tx - ox;
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < b.minX || ox > b.maxX) return false;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (b.minX - ox) * inv;
+    let t2 = (b.maxX - ox) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  const dy = ty - oy;
+  if (Math.abs(dy) < 1e-8) {
+    if (oy < b.minY || oy > b.maxY) return false;
+  } else {
+    const inv = 1 / dy;
+    let t1 = (b.minY - oy) * inv;
+    let t2 = (b.maxY - oy) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  const dz = tz - oz;
+  if (Math.abs(dz) < 1e-8) {
+    if (oz < b.minZ || oz > b.maxZ) return false;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (b.minZ - oz) * inv;
+    let t2 = (b.maxZ - oz) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  return tMin <= tMax;
+}
+
+function hasClearLineOfSight(
+  ox: number,
+  oy: number,
+  oz: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  colliders: ColliderBox[],
+): boolean {
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (b.disabled || b.collisionMask === 'player') continue;
+    if (raySegmentIntersectsAABB(ox, oy, oz, tx, ty, tz, b)) return false;
+  }
+  return true;
+}
+
+function isEmbeddedInItemCollider(
+  x: number,
+  y: number,
+  z: number,
+  embedR: number,
+  colliders: ColliderBox[],
+): boolean {
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (b.disabled || b.collisionMask === 'player') continue;
+    if (y >= b.maxY - 0.015 || y <= b.minY + 0.015) continue;
+    if (circleIntersectsAABB(x, z, embedR, b)) return true;
+  }
+  return false;
+}
+
 function resolveItemHorizontal(
   drop: { x: number; y: number; z: number; vx: number; vz: number },
   bottomY: number,
   topY: number,
   itemR: number,
   colliders: ColliderBox[],
-): boolean {
+): { hitWall: boolean; nx: number; nz: number; preVx: number; preVz: number } {
   let hitWall = false;
+  let lastNx = 0;
+  let lastNz = 0;
+  let preVx = drop.vx;
+  let preVz = drop.vz;
+
   for (let pass = 0; pass < 3; pass++) {
     let pushed = false;
     for (let i = 0; i < colliders.length; i++) {
       const b = colliders[i];
-      if (b.disabled || b.collisionMask === 'player' || b.maxY <= bottomY + 0.02 || b.minY >= topY - 0.01) {
+      if (
+        b.disabled ||
+        b.collisionMask === 'player' ||
+        b.maxY <= bottomY + 0.02 ||
+        b.minY >= topY - 0.01
+      ) {
         continue;
       }
 
@@ -125,11 +262,18 @@ function resolveItemHorizontal(
       if (distSq >= effectiveR * effectiveR) continue;
 
       pushed = true;
+      if (!hitWall) {
+        preVx = drop.vx;
+        preVz = drop.vz;
+      }
       hitWall = true;
+
       if (distSq > 1e-8) {
         const dist = Math.sqrt(distSq);
         const nx = dx / dist;
         const nz = dz / dist;
+        lastNx = nx;
+        lastNz = nz;
         const push = effectiveR - dist;
         drop.x += nx * push;
         drop.z += nz * push;
@@ -149,22 +293,30 @@ function resolveItemHorizontal(
         const m = Math.min(pL, pR, pF, pB);
         if (m === pL) {
           drop.x = b.minX - itemR;
+          lastNx = -1;
+          lastNz = 0;
           if (drop.vx > 0) drop.vx = 0;
         } else if (m === pR) {
           drop.x = b.maxX + itemR;
+          lastNx = 1;
+          lastNz = 0;
           if (drop.vx < 0) drop.vx = 0;
         } else if (m === pF) {
           drop.z = b.minZ - itemR;
+          lastNx = 0;
+          lastNz = -1;
           if (drop.vz > 0) drop.vz = 0;
         } else {
           drop.z = b.maxZ + itemR;
+          lastNx = 0;
+          lastNz = 1;
           if (drop.vz < 0) drop.vz = 0;
         }
       }
     }
     if (!pushed) break;
   }
-  return hitWall;
+  return { hitWall, nx: lastNx, nz: lastNz, preVx, preVz };
 }
 
 function probeItemSupportY(
@@ -209,15 +361,62 @@ function probeItemCeilingY(
   return ceilingY;
 }
 
+function probeWalkablePlayerGroundY(
+  px: number,
+  pz: number,
+  itemY: number,
+  colliders: ColliderBox[],
+): number {
+  let maxProbeY = 0.35;
+  if (px >= 5.7 && px <= 9.3 && pz >= -1.1 && pz <= 3.9) {
+    maxProbeY = 0.85;
+  } else if (px >= 9.9 && px <= 14.2 && pz >= -6.0 && pz <= 12.1) {
+    maxProbeY = Math.min(3.55, Math.max(0.35, itemY + 0.45));
+  }
+  let gy = 0;
+  const fitR = CONTROLLER_CONSTANTS.RADIUS * 0.92;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (b.disabled || b.collisionMask === 'item' || b.maxY > maxProbeY || b.maxY <= gy) {
+      continue;
+    }
+    if (circleIntersectsAABB(px, pz, fitR, b)) {
+      gy = b.maxY;
+    }
+  }
+  return gy;
+}
+
+function canPlayerFitPosture(
+  px: number,
+  gy: number,
+  pz: number,
+  height: number,
+  colliders: ColliderBox[],
+): boolean {
+  const fitR = CONTROLLER_CONSTANTS.RADIUS * 0.92;
+  const minY = gy + 0.04;
+  const maxY = gy + height;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
+    if (circleIntersectsAABB(px, pz, fitR, b)) return false;
+  }
+  return true;
+}
+
 export class PickupHandler {
   public activeCandidate: PickupItem | null = null;
   public heldItem: PickupItem | null = null;
   public readonly heldPivot = new THREE.Group();
+  public recoveryCount = 0;
 
   private readonly rayHits: THREE.Intersection[] = [];
   private readonly nearbyColliders: ColliderBox[] = [];
+  private readonly recoveryColliders: ColliderBox[] = [];
   private readonly activeDrops: ActiveDrop[] = [];
   private worldScene: THREE.Scene | null = null;
+  private safeAnchor: SafeAnchor | null = null;
   private raiseAlpha = 1;
   private tuckAlpha = 0;
 
@@ -248,10 +447,309 @@ export class PickupHandler {
   public dispose(): void {
     this.heldPivot.removeFromParent();
     this.activeDrops.length = 0;
+    this.safeAnchor = null;
+    this.recoveryCount = 0;
   }
 
   public hasActiveDrops(): boolean {
     return this.activeDrops.length > 0;
+  }
+
+  public recordSafeAnchor(state: PlayerMotionState, colliders: ColliderBox[]): void {
+    if (
+      !state.isGrounded ||
+      !Number.isFinite(state.posX) ||
+      !Number.isFinite(state.feetY) ||
+      !Number.isFinite(state.posZ) ||
+      !Number.isFinite(state.yaw)
+    ) {
+      return;
+    }
+    if (
+      Math.abs(state.posX) > ARENA_WALK_BOUND ||
+      Math.abs(state.posZ) > ARENA_WALK_BOUND ||
+      state.feetY < -0.02 ||
+      state.feetY > 3.6
+    ) {
+      return;
+    }
+
+    collectNearbyColliders(
+      state.posX - 0.8,
+      state.posX + 0.8,
+      state.posZ - 0.8,
+      state.posZ + 0.8,
+      colliders,
+      this.nearbyColliders,
+    );
+    if (isEmbeddedInItemCollider(state.posX, state.feetY + 0.1, state.posZ, 0.05, this.nearbyColliders)) {
+      return;
+    }
+
+    if (!this.safeAnchor) {
+      this.safeAnchor = { x: state.posX, y: state.feetY, z: state.posZ, yaw: state.yaw };
+    } else {
+      this.safeAnchor.x = state.posX;
+      this.safeAnchor.y = state.feetY;
+      this.safeAnchor.z = state.posZ;
+      this.safeAnchor.yaw = state.yaw;
+    }
+  }
+
+  private isPickupReachable(
+    x: number,
+    y: number,
+    z: number,
+    halfH: number,
+    itemR: number,
+    colliders: ColliderBox[],
+  ): boolean {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z) ||
+      Math.abs(x) > ARENA_ITEM_BOUND ||
+      Math.abs(z) > ARENA_ITEM_BOUND ||
+      y < 0.01 ||
+      y > 4.5
+    ) {
+      return false;
+    }
+
+    collectNearbyColliders(
+      x - 2.6,
+      x + 2.6,
+      z - 2.6,
+      z + 2.6,
+      colliders,
+      this.nearbyColliders,
+    );
+
+    if (
+      isEmbeddedInItemCollider(
+        x,
+        y,
+        z,
+        Math.max(0.03, itemR * 0.42),
+        this.nearbyColliders,
+      )
+    ) {
+      return false;
+    }
+
+    const maxReach = CONTROLLER_CONSTANTS.PICKUP_RAY_RANGE - 0.12;
+    const targetY = y + 0.015;
+    const itemBottomY = y - halfH;
+
+    // Check spot directly beneath item first, then radial walkable rings
+    const checkSpot = (px: number, pz: number): boolean => {
+      if (Math.abs(px) > ARENA_WALK_BOUND || Math.abs(pz) > ARENA_WALK_BOUND) return false;
+      const gy = probeWalkablePlayerGroundY(px, pz, y, this.nearbyColliders);
+      if (itemBottomY > gy + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT + 0.12) return false;
+
+      if (
+        canPlayerFitPosture(
+          px,
+          gy,
+          pz,
+          CONTROLLER_CONSTANTS.STAND_HEIGHT,
+          this.nearbyColliders,
+        )
+      ) {
+        const eyeY = gy + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+        if (Math.hypot(x - px, targetY - eyeY, z - pz) <= maxReach) {
+          if (hasClearLineOfSight(px, eyeY, pz, x, targetY, z, this.nearbyColliders)) {
+            return true;
+          }
+        }
+      }
+
+      if (
+        canPlayerFitPosture(
+          px,
+          gy,
+          pz,
+          CONTROLLER_CONSTANTS.CROUCH_HEIGHT,
+          this.nearbyColliders,
+        )
+      ) {
+        const eyeY = gy + CONTROLLER_CONSTANTS.CROUCH_EYE_HEIGHT;
+        if (Math.hypot(x - px, targetY - eyeY, z - pz) <= maxReach) {
+          if (hasClearLineOfSight(px, eyeY, pz, x, targetY, z, this.nearbyColliders)) {
+            return true;
+          }
+        }
+      }
+
+      return false;
+    };
+
+    if (checkSpot(x, z)) return true;
+
+    for (let rIdx = 0; rIdx < PROBE_RADII.length; rIdx++) {
+      const r = PROBE_RADII[rIdx];
+      for (let aIdx = 0; aIdx < PROBE_ANGLES; aIdx++) {
+        const px = x + PROBE_COS[aIdx] * r;
+        const pz = z + PROBE_SIN[aIdx] * r;
+        if (checkSpot(px, pz)) return true;
+      }
+    }
+
+    return false;
+  }
+
+  private recoverItem(item: PickupItem, colliders: ColliderBox[]): void {
+    for (let i = this.activeDrops.length - 1; i >= 0; i--) {
+      if (this.activeDrops[i].item === item) {
+        this.activeDrops.splice(i, 1);
+      }
+    }
+
+    const itemR = item.radius ?? DEFAULT_ITEM_RADIUS;
+    const halfH = item.halfHeight ?? DEFAULT_ITEM_HALF_HEIGHT;
+
+    let rx = item.spawnX ?? -2.6;
+    let ry = item.spawnY ?? 0.76 + halfH;
+    let rz = item.spawnZ ?? 5.2;
+    let rYaw = item.spawnYaw ?? 0.35;
+    let found = false;
+
+    if (this.safeAnchor) {
+      const anchor = this.safeAnchor;
+      const fwdX = -Math.sin(anchor.yaw);
+      const fwdZ = -Math.cos(anchor.yaw);
+      const rightX = Math.cos(anchor.yaw);
+      const rightZ = -Math.sin(anchor.yaw);
+
+      for (let i = 0; i < RECOVERY_OFFSETS.length; i++) {
+        const [fwdDist, latDist] = RECOVERY_OFFSETS[i];
+        const cx = anchor.x + fwdX * fwdDist + rightX * latDist;
+        const cz = anchor.z + fwdZ * fwdDist + rightZ * latDist;
+        if (Math.abs(cx) > ARENA_WALK_BOUND - 0.1 || Math.abs(cz) > ARENA_WALK_BOUND - 0.1) {
+          continue;
+        }
+        collectNearbyColliders(cx - 1.0, cx + 1.0, cz - 1.0, cz + 1.0, colliders, this.recoveryColliders);
+        const supportY = probeItemSupportY(cx, anchor.y + 0.35, cz, 0.018, this.recoveryColliders);
+        if (Math.abs(supportY - anchor.y) > 0.3) continue;
+
+        const cy = supportY + halfH;
+        if (this.isPickupReachable(cx, cy, cz, halfH, itemR, colliders)) {
+          rx = cx;
+          ry = cy;
+          rz = cz;
+          rYaw = anchor.yaw - 0.35;
+          found = true;
+          break;
+        }
+      }
+    }
+
+    if (!found) {
+      const sx = item.spawnX ?? -2.6;
+      const sy = item.spawnY ?? 0.76 + halfH;
+      const sz = item.spawnZ ?? 5.2;
+      if (this.isPickupReachable(sx, sy, sz, halfH, itemR, colliders)) {
+        rx = sx;
+        ry = sy;
+        rz = sz;
+        rYaw = item.spawnYaw ?? 0.35;
+      } else {
+        rx = 0;
+        ry = halfH;
+        rz = 4.5;
+        rYaw = 0.35;
+      }
+    }
+
+    const sceneRoot = this.worldScene ?? findSceneRoot(item.mesh);
+    if (sceneRoot) {
+      this.worldScene = sceneRoot;
+      if (item.mesh.parent !== sceneRoot) {
+        sceneRoot.add(item.mesh);
+      }
+    }
+
+    item.isHeld = false;
+    item.hitMesh.visible = true;
+    item.mesh.matrixAutoUpdate = true;
+    item.mesh.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh && child !== item.hitMesh) {
+        child.castShadow = true;
+      }
+    });
+    item.mesh.position.set(rx, ry, rz);
+    item.mesh.rotation.order = 'YXZ';
+    item.mesh.rotation.set(0, rYaw, 0);
+    item.mesh.updateMatrixWorld(true);
+
+    item.centerX = rx;
+    item.centerY = ry;
+    item.centerZ = rz;
+    this.recoveryCount++;
+  }
+
+  public verifyRestingPickups(pickups: PickupItem[], colliders: ColliderBox[]): void {
+    for (let i = 0; i < pickups.length; i++) {
+      const item = pickups[i];
+      if (item.isHeld) continue;
+
+      let isDropping = false;
+      for (let j = 0; j < this.activeDrops.length; j++) {
+        if (this.activeDrops[j].item === item) {
+          isDropping = true;
+          break;
+        }
+      }
+      if (isDropping) continue;
+
+      const itemR = item.radius ?? DEFAULT_ITEM_RADIUS;
+      const halfH = item.halfHeight ?? DEFAULT_ITEM_HALF_HEIGHT;
+      const effHalfH = computeOrientedHalfHeight(
+        item.mesh.rotation.x,
+        item.mesh.rotation.z,
+        item.halfWidth ?? itemR * 0.85,
+        halfH,
+        item.halfDepth ?? itemR * 0.55,
+      );
+
+      if (
+        !Number.isFinite(item.centerX) ||
+        !Number.isFinite(item.centerY) ||
+        !Number.isFinite(item.centerZ) ||
+        Math.abs(item.centerX) > ARENA_ITEM_BOUND ||
+        Math.abs(item.centerZ) > ARENA_ITEM_BOUND ||
+        item.centerY < 0.01 ||
+        item.centerY > 4.5
+      ) {
+        this.recoverItem(item, colliders);
+        continue;
+      }
+
+      collectNearbyColliders(
+        item.centerX - 1.2,
+        item.centerX + 1.2,
+        item.centerZ - 1.2,
+        item.centerZ + 1.2,
+        colliders,
+        this.recoveryColliders,
+      );
+
+      const supportY = probeItemSupportY(
+        item.centerX,
+        item.centerY - effHalfH + 0.04,
+        item.centerZ,
+        0.018,
+        this.recoveryColliders,
+      );
+      if (item.centerY - effHalfH > supportY + 0.035) {
+        this.recoverItem(item, colliders);
+        continue;
+      }
+
+      if (!this.isPickupReachable(item.centerX, item.centerY, item.centerZ, effHalfH, itemR, colliders)) {
+        this.recoverItem(item, colliders);
+      }
+    }
   }
 
   private resetSway(): void {
@@ -415,14 +913,43 @@ export class PickupHandler {
     }
 
     const clearRatio = clearSteps / SWEEP_STEPS;
-    const cosPitch = Math.cos(state.pitch);
-    const sinPitch = Math.sin(state.pitch);
     const unobstructed = clearRatio >= 0.85;
     const throwScale = unobstructed ? 1 : 0.22;
-    const horizThrow = THROW_SPEED * cosPitch * throwScale;
 
-    const initPitch = state.pitch * 0.4 + 0.18;
-    const initRoll = 0.12;
+    // Per-drop Granny-style physics variation (trajectory, orientation, multi-axis spin)
+    const speedVar = THROW_SPEED * (0.93 + Math.random() * 0.14);
+    const aimYaw = state.yaw + (unobstructed ? (Math.random() - 0.5) * 0.06 : 0);
+    const aimPitch = THREE.MathUtils.clamp(
+      state.pitch + (unobstructed ? (Math.random() - 0.5) * 0.05 : 0),
+      -CONTROLLER_CONSTANTS.MAX_PITCH,
+      CONTROLLER_CONSTANTS.MAX_PITCH,
+    );
+    const throwFwdX = -Math.sin(aimYaw);
+    const throwFwdZ = -Math.cos(aimYaw);
+    const cosPitch = Math.cos(aimPitch);
+    const sinPitch = Math.sin(aimPitch);
+    const horizThrow = speedVar * cosPitch * throwScale;
+
+    const initYaw = state.yaw + (Math.random() - 0.5) * 1.15;
+    const initPitch = THREE.MathUtils.clamp(
+      state.pitch * 0.35 + (Math.random() - 0.5) * 0.42,
+      -0.24,
+      0.24,
+    );
+    const initRoll = (Math.random() - 0.5) * 0.44;
+
+    const spinYaw = (Math.random() < 0.5 ? 1 : -1) * (2.2 + Math.random() * 2.8);
+    const spinPitch = (Math.random() < 0.68 ? -1 : 1) * (1.2 + Math.random() * 0.65);
+    let rollSign = Math.random() < 0.5 ? 1 : -1;
+    const spinRollMag = 1.5 + Math.random() * 1.15;
+    if (
+      Math.abs(initPitch + spinPitch * 0.25) < 0.12 &&
+      Math.abs(initRoll + rollSign * spinRollMag * 0.25) < 0.12
+    ) {
+      rollSign = initRoll >= 0 ? 1 : -1;
+    }
+    const spinRoll = rollSign * spinRollMag;
+
     const effHalfH = computeOrientedHalfHeight(initPitch, initRoll, halfW, halfH, halfD);
 
     const dropState: ActiveDrop = {
@@ -430,20 +957,21 @@ export class PickupHandler {
       x: clearX,
       y: startY,
       z: clearZ,
-      vx: fwdX * horizThrow + state.velX * 0.35,
-      vy: THROW_SPEED * sinPitch * (unobstructed ? 1 : 0.4) + Math.max(0, state.velY) * 0.15,
-      vz: fwdZ * horizThrow + state.velZ * 0.35,
-      yaw: state.yaw - 0.42,
+      vx: throwFwdX * horizThrow + state.velX * 0.35,
+      vy: speedVar * sinPitch * (unobstructed ? 1 : 0.4) + Math.max(0, state.velY) * 0.15,
+      vz: throwFwdZ * horizThrow + state.velZ * 0.35,
+      yaw: initYaw,
       pitch: initPitch,
       roll: initRoll,
-      spinPitch: -1.6,
-      spinYaw: 0.55,
-      spinRoll: 1.45,
+      spinPitch,
+      spinYaw,
+      spinRoll,
       halfW,
       halfH,
       halfD,
       radius: itemR,
       onGround: false,
+      age: 0,
     };
 
     resolveItemHorizontal(
@@ -508,6 +1036,7 @@ export class PickupHandler {
 
     for (let i = this.activeDrops.length - 1; i >= 0; i--) {
       const d = this.activeDrops[i];
+      d.age += dt;
       const travel = Math.hypot(d.vx, d.vz) * dt + Math.abs(d.vy) * dt;
       const substeps = Math.max(1, Math.min(8, Math.ceil(travel / 0.03)));
       const subDt = dt / substeps;
@@ -530,17 +1059,19 @@ export class PickupHandler {
 
         d.x += d.vx * subDt;
         d.z += d.vz * subDt;
-        const hitWall = resolveItemHorizontal(
+        const wallRes = resolveItemHorizontal(
           d,
           d.y - effHalfH,
           d.y + effHalfH,
           d.radius,
           this.nearbyColliders,
         );
-        if (hitWall) {
-          d.spinPitch *= 0.45;
-          d.spinYaw *= 0.45;
-          d.spinRoll *= 0.45;
+        if (wallRes.hitWall) {
+          // Glancing edge deflection torque on wall hit
+          const glanceTorque = (wallRes.nx * wallRes.preVz - wallRes.nz * wallRes.preVx) * 2.1;
+          d.spinYaw = THREE.MathUtils.clamp(d.spinYaw * 0.5 + glanceTorque, -5.5, 5.5);
+          d.spinPitch *= 0.48;
+          d.spinRoll *= 0.48;
         }
 
         if (!d.onGround) {
@@ -569,9 +1100,9 @@ export class PickupHandler {
           d.yaw += d.spinYaw * subDt;
           d.pitch += d.spinPitch * subDt;
           d.roll += d.spinRoll * subDt;
-          d.spinYaw = THREE.MathUtils.damp(d.spinYaw, 0, 1.4, subDt);
+          d.spinYaw = THREE.MathUtils.damp(d.spinYaw, 0, 0.85, subDt);
         } else {
-          // Dry Coulomb surface friction + gravity-accelerated tip onto nearest stable box face
+          // Dry Coulomb surface friction + natural yaw skid + gravity-accelerated tip onto nearest box face
           const horizSpeed = Math.hypot(d.vx, d.vz);
           if (horizSpeed > 0) {
             const decel = 14.5 * subDt;
@@ -584,7 +1115,8 @@ export class PickupHandler {
               d.vz *= scale;
             }
           }
-          d.spinYaw = THREE.MathUtils.damp(d.spinYaw, 0, 20, subDt);
+          const yawDrag = horizSpeed > 0.08 ? 6.5 : 11.5;
+          d.spinYaw = THREE.MathUtils.damp(d.spinYaw, 0, yawDrag, subDt);
           d.yaw += d.spinYaw * subDt;
 
           const targetPitch = nearestBoxFaceTarget(d.pitch, d.halfD, d.halfH);
@@ -612,18 +1144,21 @@ export class PickupHandler {
           d.y = supportY + effHalfH;
           d.vy = 0;
           if (!d.onGround) {
-            // Absorb impact without bouncing or snapping flat
+            // Absorb impact without bouncing or snapping flat, transferring corner tilt into yaw twist
             d.onGround = true;
-            d.vx *= 0.48;
-            d.vz *= 0.48;
-            d.spinYaw *= 0.25;
-            d.spinPitch *= 0.25;
-            d.spinRoll *= 0.25;
+            const cornerTwist = (Math.sin(d.roll) * d.vz - Math.sin(d.pitch) * d.vx) * 2.2;
+            const slideKeep = 0.44 + Math.random() * 0.12;
+            d.vx *= slideKeep;
+            d.vz *= slideKeep;
+            d.spinYaw = THREE.MathUtils.clamp(d.spinYaw * 0.58 + cornerTwist, -5.5, 5.5);
+            d.spinPitch *= 0.35;
+            d.spinRoll *= 0.35;
           } else {
             const targetPitch = nearestBoxFaceTarget(d.pitch, d.halfD, d.halfH);
             const targetRoll = nearestBoxFaceTarget(d.roll, d.halfW, d.halfH);
             if (
               Math.hypot(d.vx, d.vz) < 0.008 &&
+              Math.abs(d.spinYaw) <= 0.14 &&
               Math.abs(targetPitch - d.pitch) <= 0.004 &&
               Math.abs(targetRoll - d.roll) <= 0.004 &&
               Math.abs(d.spinPitch) <= 0.05 &&
@@ -648,6 +1183,21 @@ export class PickupHandler {
         }
       }
 
+      if (
+        !Number.isFinite(d.x) ||
+        !Number.isFinite(d.y) ||
+        !Number.isFinite(d.z) ||
+        Math.abs(d.x) > ARENA_ITEM_BOUND ||
+        Math.abs(d.z) > ARENA_ITEM_BOUND ||
+        d.y < -0.05 ||
+        d.y > 4.6 ||
+        d.age > MAX_DROP_STALL_TIME
+      ) {
+        this.activeDrops.splice(i, 1);
+        this.recoverItem(d.item, colliders);
+        continue;
+      }
+
       d.item.centerX = d.x;
       d.item.centerY = d.y;
       d.item.centerZ = d.z;
@@ -657,6 +1207,10 @@ export class PickupHandler {
 
       if (settled) {
         this.activeDrops.splice(i, 1);
+        const effHalfH = computeOrientedHalfHeight(d.pitch, d.roll, d.halfW, d.halfH, d.halfD);
+        if (!this.isPickupReachable(d.x, d.y, d.z, effHalfH, d.radius, colliders)) {
+          this.recoverItem(d.item, colliders);
+        }
       }
     }
   }

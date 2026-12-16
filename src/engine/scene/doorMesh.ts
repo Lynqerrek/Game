@@ -83,7 +83,7 @@ export function buildDoorWithWalls({
     [
       makeBoxPart(-halfOpenW + jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD),
       makeBoxPart(halfOpenW - jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD),
-      makeBoxPart(0, openingH - jambT * 0.5, 0, openingW, jambT, frameD),
+      makeBoxPart(0, openingH - jambT * 0.5, 0, doorW, jambT, frameD),
     ],
     matFrame,
   );
@@ -97,16 +97,22 @@ export function buildDoorWithWalls({
   group.add(doorPivot);
 
   const leafCx = doorW * 0.5;
+  const stileW = 0.12;
+  const innerPanelW = doorW - stileW * 2;
   const doorMesh = mergeStaticParts(
     track,
     doorPivot,
     [
-      makeBoxPart(leafCx, doorH * 0.5, 0, doorW, doorH, 0.036),
-      makeBoxPart(0.06, doorH * 0.5, 0, 0.12, doorH, doorT),
-      makeBoxPart(doorW - 0.06, doorH * 0.5, 0, 0.12, doorH, doorT),
-      makeBoxPart(leafCx, 0.10, 0, doorW, 0.20, doorT),
-      makeBoxPart(leafCx, 1.02, 0, doorW, 0.14, doorT),
-      makeBoxPart(leafCx, doorH - 0.08, 0, doorW, 0.16, doorT),
+      // Lower & upper recessed door panels (no overlap with stiles or rails)
+      makeBoxPart(leafCx, 0.575, 0, innerPanelW, 0.75, 0.036),
+      makeBoxPart(leafCx, 1.52, 0, innerPanelW, 0.86, 0.036),
+      // Left & right full-height vertical stiles
+      makeBoxPart(stileW * 0.5, doorH * 0.5, 0, stileW, doorH, doorT),
+      makeBoxPart(doorW - stileW * 0.5, doorH * 0.5, 0, stileW, doorH, doorT),
+      // Horizontal rails fitted cleanly between stiles
+      makeBoxPart(leafCx, 0.10, 0, innerPanelW, 0.20, doorT),
+      makeBoxPart(leafCx, 1.02, 0, innerPanelW, 0.14, doorT),
+      makeBoxPart(leafCx, doorH - 0.08, 0, innerPanelW, 0.16, doorT),
     ],
     matDoor,
   );

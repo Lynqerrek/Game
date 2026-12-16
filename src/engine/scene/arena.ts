@@ -96,8 +96,8 @@ export function buildArenaGeometry({
   // Perimeter walls (30m x 30m arena, 5.4m tall for upper staircase balcony)
   addBlock(0, 2.7, -15, 30, 5.4, 0.5, matWall);
   addBlock(0, 2.7, 15, 30, 5.4, 0.5, matWall);
-  addBlock(-15, 2.7, 0, 0.5, 5.4, 30, matWall);
-  addBlock(15, 2.7, 0, 0.5, 5.4, 30, matWall);
+  addBlock(-15, 2.7, 0, 0.5, 5.4, 29.5, matWall);
+  addBlock(15, 2.7, 0, 0.5, 5.4, 29.5, matWall);
 
   // Narrow Granny-style vault wall directly ahead of spawn (1.55m wide, 1.12m tall)
   addVaultPiece(0, 0.52, 2.225, 1.55, 1.04, 0.42, matVaultWall);
@@ -129,7 +129,9 @@ export function buildArenaGeometry({
   // Big staircase (14 steps x 0.24m rise = 3.36m high) & open upper balcony for big drops
   for (let i = 0; i < 14; i++) {
     const topY = (i + 1) * 0.24;
-    addBlock(12.4, topY * 0.5, 11.4 - i * 0.66, 2.6, topY, 0.66, matStep);
+    const stepSz = i === 13 ? 0.65 : 0.66;
+    const stepCz = i === 13 ? 2.825 : 11.4 - i * 0.66;
+    addBlock(12.4, topY * 0.5, stepCz, 2.6, topY, stepSz, matStep);
   }
   addBlock(12.0, 3.18, -1.6, 3.4, 0.36, 8.2, matVaultLedge);
   addBlock(10.55, 1.5, -5.4, 0.45, 3.0, 0.45, matWall);

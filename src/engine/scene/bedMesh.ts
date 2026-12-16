@@ -78,7 +78,7 @@ export function buildHidingBed({
     makeBoxPart(halfW - 0.09, railBottomY + 0.03, 0, 0.04, 0.04, L - 0.18),
   ];
   for (let i = -3; i <= 3; i++) {
-    metalParts.push(makeBoxPart(0, railBottomY + 0.045, i * 0.25, W - 0.14, 0.025, 0.07));
+    metalParts.push(makeBoxPart(0, railBottomY + 0.045, i * 0.25, W - 0.22, 0.025, 0.07));
   }
   mergeStaticParts(track, group, metalParts, matMetal);
 

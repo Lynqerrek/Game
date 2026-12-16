@@ -85,7 +85,9 @@ export class ChestHandler {
       const dz = state.posZ - c.centerZ;
       const localX = dx * c.sideX + dz * c.sideZ;
       const localZ = dx * c.outX + dz * c.outZ;
-      if (Math.abs(localX) > c.halfW + 1.35 || Math.abs(localZ) > c.halfD + 1.45) continue;
+      if (localZ < c.halfD + 0.1 || localZ > c.halfD + 1.85 || Math.abs(localX) > c.halfW + 0.38) {
+        continue;
+      }
       if (hasRayHit(camera, raycaster, CONTROLLER_CONSTANTS.HIDE_RAY_RANGE, c.interactMeshes, this.rayHits, raySync)) {
         return c;
       }
@@ -139,49 +141,13 @@ export class ChestHandler {
     frames[6].eyeY = lowEye - 0.025;
     frames[7].eyeY = lowEye;
 
-    const dx = this.pose.originX - c.centerX;
-    const dz = this.pose.originZ - c.centerZ;
-    const localX = dx * c.sideX + dz * c.sideZ;
-    const localZ = dx * c.outX + dz * c.outZ;
-
-    // Pick closest rim approach point (or keep current XY if already standing atop the chest)
-    let approachX = this.pose.originX;
-    let approachZ = this.pose.originZ;
-    if (Math.abs(localX) >= c.halfW || Math.abs(localZ) >= c.halfD) {
-      if (Math.abs(localX) <= c.halfW + 0.18 && localZ >= 0) {
-        approachX = c.centerX + c.outX * c.frontAnchorDist;
-        approachZ = c.centerZ + c.outZ * c.frontAnchorDist;
-      } else if (Math.abs(localX) > Math.abs(localZ)) {
-        const sx = Math.sign(localX) * (c.halfW + 0.56);
-        const czClamp = THREE.MathUtils.clamp(localZ, -c.halfD * 0.4, c.halfD * 0.4);
-        approachX = c.centerX + c.sideX * sx + c.outX * czClamp;
-        approachZ = c.centerZ + c.sideZ * sx + c.outZ * czClamp;
-      } else {
-        const sz = (localZ >= 0 ? 1 : -1) * c.frontAnchorDist;
-        const cxClamp = THREE.MathUtils.clamp(localX, -c.halfW * 0.45, c.halfW * 0.45);
-        approachX = c.centerX + c.sideX * cxClamp + c.outX * sz;
-        approachZ = c.centerZ + c.sideZ * cxClamp + c.outZ * sz;
-      }
-    }
-
-    const toCenterX = c.centerX - this.pose.originX;
-    const toCenterZ = c.centerZ - this.pose.originZ;
-    const lookIntoYaw =
-      Math.hypot(toCenterX, toCenterZ) > 0.15
-        ? Math.atan2(-toCenterX, -toCenterZ)
-        : c.intoYaw;
-
     const a = this.anchors;
     a.startYaw = state.yaw;
-    a.intoYaw = state.yaw + wrapAngleDiff(lookIntoYaw, state.yaw);
-    const outDiff = wrapAngleDiff(c.outYaw, a.intoYaw);
-    a.outYaw =
-      Math.abs(Math.abs(outDiff) - Math.PI) < 0.35
-        ? a.intoYaw + this.animVar.sign * Math.PI
-        : a.intoYaw + outDiff;
+    a.intoYaw = state.yaw + wrapAngleDiff(c.intoYaw, state.yaw);
+    a.outYaw = a.intoYaw + this.animVar.sign * Math.PI;
     a.startPitch = state.pitch;
-    a.frontX = approachX;
-    a.frontZ = approachZ;
+    a.frontX = c.centerX + c.outX * c.frontAnchorDist;
+    a.frontZ = c.centerZ + c.outZ * c.frontAnchorDist;
     a.insideX = c.centerX;
     a.insideZ = c.centerZ;
 

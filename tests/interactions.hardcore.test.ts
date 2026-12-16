@@ -335,7 +335,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       const chest = rig.built.chests[0];
       assert.ok(chest, 'Scene must contain a chest');
 
-      // Approach from the side looking down at the chest
+      // Side and back approaches must NOT allow entering the chest
       rig.teleport(
         chest.centerX - chest.sideX * (chest.halfW + 0.65),
         0,
@@ -344,7 +344,31 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         -0.55,
       );
       let ps = rig.step(2, 1 / 60);
-      assert.equal(ps.canHide, true, 'Should detect chest from side');
+      assert.equal(ps.canHide, false, 'Should NOT detect chest from side');
+      rig.tapKey('KeyE');
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.isChestAnimating, false, 'Must NOT enter chest from side');
+
+      rig.teleport(
+        chest.centerX - chest.outX * (chest.halfD + 0.72),
+        0,
+        chest.centerZ - chest.outZ * (chest.halfD + 0.72),
+        chest.outYaw,
+        -0.55,
+      );
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canHide, false, 'Should NOT detect chest from back');
+
+      // Approach from the front looking down at the chest
+      rig.teleport(
+        chest.centerX + chest.outX * chest.frontAnchorDist,
+        0,
+        chest.centerZ + chest.outZ * chest.frontAnchorDist,
+        chest.intoYaw,
+        -0.55,
+      );
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canHide, true, 'Should detect chest from front');
 
       rig.tapKey('KeyE');
       let peakCamY = 0;

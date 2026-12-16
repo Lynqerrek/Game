@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { CameraOffsetPose, wrapAngleDiff } from './math';
-import { PlayerMotionState } from './state';
+import {
+  CameraOffsetPose,
+  clearPoseOffsets,
+  commitPoseLook,
+  wrapAngleDiff,
+} from './math';
+import {
+  PlayerMotionState,
+  resetMotionCameraOffsets,
+  settleStandingState,
+} from './state';
 
 export type HidePhase = 'none' | 'entering' | 'hidden' | 'exiting';
 
@@ -82,6 +91,50 @@ export function computeHideEnterPathZ(
   return pathAlpha <= split
     ? THREE.MathUtils.lerp(pose.originZ, anchors.frontZ, pathAlpha / split)
     : THREE.MathUtils.lerp(anchors.frontZ, anchors.insideZ, (pathAlpha - split) / (1 - split));
+}
+
+export function prepareHideExitPose(
+  pose: CameraOffsetPose,
+  anchors: HideAnchors,
+  originY: number,
+  state: PlayerMotionState,
+): void {
+  pose.camX = anchors.insideX;
+  pose.camY = originY;
+  pose.camZ = anchors.insideZ;
+  pose.pitchOffset = state.bobPitch;
+  pose.yawOffset = 0;
+  pose.rollOffset = 0;
+  pose.lookYawOffset = 0;
+  pose.lookPitchOffset = 0;
+
+  state.wantCrouch = false;
+  state.isCrouchBlocked = false;
+  resetMotionCameraOffsets(state);
+}
+
+export function finishHideEnterState(
+  state: PlayerMotionState,
+  anchors: HideAnchors,
+  floorY: number,
+  pose: CameraOffsetPose,
+): void {
+  settleStandingState(state, anchors.insideX, floorY, anchors.insideZ);
+  state.yaw = anchors.outYaw;
+  state.pitch = 0;
+  commitPoseLook(state, pose);
+  clearPoseOffsets(pose);
+}
+
+export function finishHideExitState(
+  state: PlayerMotionState,
+  anchors: HideAnchors,
+  floorY: number,
+  pose: CameraOffsetPose,
+): void {
+  settleStandingState(state, anchors.frontX, floorY, anchors.frontZ);
+  commitPoseLook(state, pose);
+  clearPoseOffsets(pose);
 }
 
 export function updateHiddenIdleBreath(

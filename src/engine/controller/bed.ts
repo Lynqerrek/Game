@@ -18,13 +18,14 @@ import {
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  finishHideEnterState,
+  finishHideExitState,
   HidePhase,
+  prepareHideExitPose,
 } from './hideCommon';
 import {
   applyPoseActionLook,
   captureTransitionOrigin,
-  clearPoseOffsets,
-  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -39,8 +40,6 @@ import {
 import {
   PlayerMotionState,
   prepareTransitionStart,
-  resetMotionCameraOffsets,
-  settleStandingState,
 } from './state';
 
 export class BedHandler {
@@ -129,7 +128,7 @@ export class BedHandler {
 
     const lowEye = b.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
     this.enterFrames[0].eyeY = this.pose.originY;
-    this.enterFrames[1].eyeY = Math.min(this.pose.originY * 0.72, 0.96);
+    this.enterFrames[1].eyeY = b.floorY + Math.min((this.pose.originY - b.floorY) * 0.72, 0.96);
     this.enterFrames[3].eyeY = lowEye - 0.03;
     this.enterFrames[4].eyeY = lowEye - 0.03;
     this.enterFrames[5].eyeY = lowEye - 0.02;
@@ -178,18 +177,7 @@ export class BedHandler {
     this.exitFrames[0].eyeY = originY;
 
     this.slideVel = 0;
-    this.pose.camX = a.insideX;
-    this.pose.camY = originY;
-    this.pose.camZ = a.insideZ;
-    this.pose.pitchOffset = state.bobPitch;
-    this.pose.yawOffset = 0;
-    this.pose.rollOffset = 0;
-    this.pose.lookYawOffset = 0;
-    this.pose.lookPitchOffset = 0;
-
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
+    prepareHideExitPose(this.pose, a, originY, state);
 
     this.phase = 'exiting';
     this.timer = 0;
@@ -225,7 +213,7 @@ export class BedHandler {
 
     const fwdSlip = evalHermiteField(frames, c, 'fwdSlip') * v.sway * v.sign;
     this.pose.camX = baseX + b.fwdX * fwdSlip;
-    this.pose.camY = Math.max(0.14, evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(b.floorY + 0.14, evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = baseZ + b.fwdZ * fwdSlip;
     this.pose.pitchOffset = evalHermiteField(frames, c, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
@@ -239,13 +227,9 @@ export class BedHandler {
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
       this.slideVel = 0;
-      settleStandingState(state, this.anchors.insideX, b.floorY, this.anchors.insideZ);
+      finishHideEnterState(state, this.anchors, b.floorY, this.pose);
       state.currentHeight = 0.42;
       state.currentEyeHeight = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-      state.yaw = this.anchors.outYaw;
-      state.pitch = 0;
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
     }
   }
 
@@ -277,7 +261,7 @@ export class BedHandler {
 
     const fwdSlip = evalHermiteField(frames, c, 'fwdSlip') * v.sway * v.sign;
     this.pose.camX = THREE.MathUtils.lerp(a.insideX, a.frontX, pathAlpha) + b.fwdX * fwdSlip;
-    this.pose.camY = Math.max(0.14, evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(b.floorY + 0.14, evalHermiteField(frames, c, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = THREE.MathUtils.lerp(a.insideZ, a.frontZ, pathAlpha) + b.fwdZ * fwdSlip;
     this.pose.pitchOffset = evalHermiteField(frames, c, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
@@ -292,9 +276,7 @@ export class BedHandler {
       this.phase = 'none';
       this.activeBed = null;
       this.slideVel = 0;
-      settleStandingState(state, a.frontX, b.floorY, a.frontZ);
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
+      finishHideExitState(state, a, b.floorY, this.pose);
     }
   }
 

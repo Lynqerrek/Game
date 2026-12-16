@@ -103,7 +103,7 @@ export function buildHidingLocker({
   );
 
   const handleGeom = track(new THREE.BoxGeometry(0.035, 0.16, 0.04));
-  handleGeom.translate(innerW - 0.10, 1.04, doorT * 0.5 + 0.02);
+  handleGeom.translate(innerW - 0.10, 1.04, doorT * 0.5 + 0.019);
   attachStaticMesh(doorPivot, handleGeom, matHandle);
 
   const doorCollider = addCollider(0, wallCenterY, halfD - doorT * 0.5, innerW, innerH, doorT, false, 'player');

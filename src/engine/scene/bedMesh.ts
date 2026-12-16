@@ -95,9 +95,9 @@ export function buildHidingBed({
     track,
     group,
     [
-      makeBoxPart(0, mattressY + 0.02, 0.34, W - 0.08, mattressH - 0.02, 1.24),
-      makeBoxPart(-halfW + 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20),
-      makeBoxPart(halfW - 0.045, mattressY - 0.05, 0.34, 0.03, 0.18, 1.20),
+      makeBoxPart(0, mattressY + 0.024, 0.34, W - 0.09, mattressH - 0.024, 1.21),
+      makeBoxPart(-halfW + 0.044, mattressY - 0.048, 0.34, 0.026, 0.175, 1.18),
+      makeBoxPart(halfW - 0.044, mattressY - 0.048, 0.34, 0.026, 0.175, 1.18),
     ],
     matBlanket,
   );

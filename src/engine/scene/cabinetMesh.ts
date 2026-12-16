@@ -133,7 +133,7 @@ export function buildHidingCabinet({
     mergeStaticParts(
       track,
       pivot,
-      [makeBoxPart(cxLocal, 0.29, doorT * 0.5 + 0.006, leafW - 0.12, 0.34, 0.012)],
+      [makeBoxPart(cxLocal, 0.29, doorT * 0.5 + 0.005, leafW - 0.12, 0.34, 0.012)],
       materials.cabinetTrim,
     );
 

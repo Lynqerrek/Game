@@ -20,14 +20,15 @@ import {
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  finishHideEnterState,
+  finishHideExitState,
   HidePhase,
+  prepareHideExitPose,
   updateHiddenIdleBreath,
 } from './hideCommon';
 import {
   applyPoseActionLook,
   captureTransitionOrigin,
-  clearPoseOffsets,
-  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -41,8 +42,6 @@ import {
 import {
   PlayerMotionState,
   prepareTransitionStart,
-  resetMotionCameraOffsets,
-  settleStandingState,
 } from './state';
 
 export class CabinetHandler {
@@ -126,10 +125,11 @@ export class CabinetHandler {
     captureTransitionOrigin(state, this.pose);
     randomizeAnimVariation(this.animVar, 0.16, 0.06, 2.4, 0.022);
 
+    const baseFloorY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
     const lowEye = c.floorY + CONTROLLER_CONSTANTS.CABINET_EYE_HEIGHT;
     const frames = c.variant === 'double' ? this.doubleEnterFrames : this.singleEnterFrames;
     frames[0].eyeY = this.pose.originY;
-    frames[1].eyeY = Math.min(this.pose.originY * 0.76, 1.08);
+    frames[1].eyeY = baseFloorY + Math.min((this.pose.originY - baseFloorY) * 0.76, 1.08);
     frames[3].eyeY = lowEye - 0.045;
     frames[4].eyeY = lowEye - 0.015;
     frames[5].eyeY = lowEye - 0.035;
@@ -171,18 +171,7 @@ export class CabinetHandler {
     frames[0].eyeY = originY;
     frames[1].eyeY = originY - 0.025;
 
-    this.pose.camX = a.insideX;
-    this.pose.camY = originY;
-    this.pose.camZ = a.insideZ;
-    this.pose.pitchOffset = state.bobPitch;
-    this.pose.yawOffset = 0;
-    this.pose.rollOffset = 0;
-    this.pose.lookYawOffset = 0;
-    this.pose.lookPitchOffset = 0;
-
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
+    prepareHideExitPose(this.pose, a, originY, state);
 
     c.doorCollider.disabled = true;
     this.phase = 'exiting';
@@ -219,9 +208,10 @@ export class CabinetHandler {
     const baseZ = computeHideEnterPathZ(this.pose, this.anchors, pathAlpha, 0.2);
     applyHideSplitYaw(state, this.anchors, yawAlpha, 0.24);
 
+    const baseFloorY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
     const sideOff = evalHermiteField(frames, cur, 'sideOff') * swayMult;
     this.pose.camX = baseX - c.outZ * sideOff;
-    this.pose.camY = Math.max(0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(baseFloorY + 0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = baseZ + c.outX * sideOff;
     this.pose.pitchOffset = evalHermiteField(frames, cur, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
@@ -239,13 +229,9 @@ export class CabinetHandler {
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
-      settleStandingState(state, this.anchors.insideX, c.floorY, this.anchors.insideZ);
+      finishHideEnterState(state, this.anchors, c.floorY, this.pose);
       state.currentHeight = 0.78;
       state.currentEyeHeight = CONTROLLER_CONSTANTS.CABINET_EYE_HEIGHT;
-      state.yaw = this.anchors.outYaw;
-      state.pitch = 0;
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
       setCabinetDoorAngles(c, 0, 0);
     }
   }
@@ -278,9 +264,10 @@ export class CabinetHandler {
     state.yaw = THREE.MathUtils.lerp(a.startYaw, a.outYaw, lookAlpha);
     state.pitch = THREE.MathUtils.lerp(a.startPitch, 0, lookAlpha);
 
+    const baseFloorY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
     const sideOff = evalHermiteField(frames, cur, 'sideOff') * swayMult;
     this.pose.camX = THREE.MathUtils.lerp(a.insideX, a.frontX, pathAlpha) - c.outZ * sideOff;
-    this.pose.camY = Math.max(0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.003);
+    this.pose.camY = Math.max(baseFloorY + 0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.003);
     this.pose.camZ = THREE.MathUtils.lerp(a.insideZ, a.frontZ, pathAlpha) + c.outX * sideOff;
     this.pose.pitchOffset = evalHermiteField(frames, cur, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
@@ -301,9 +288,7 @@ export class CabinetHandler {
       c.doorCollider.disabled = false;
       this.phase = 'none';
       this.activeCabinet = null;
-      settleStandingState(state, a.frontX, 0, a.frontZ);
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
+      finishHideExitState(state, a, baseFloorY, this.pose);
     }
   }
 

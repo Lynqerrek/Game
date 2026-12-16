@@ -75,30 +75,48 @@ export function buildDoorWithWalls({
   addCollider(0, headerCy, 0, openingW, headerH, wallT);
   addCollider(returnCx, wallH * 0.5, returnCz, wallT, wallH, returnLen);
 
-  // Door frame jambs + lintel trim
+  // Door frame jambs + lintel trim (slightly embedded into walls/header so no coplanar overlap)
   const frameD = wallT + 0.04;
+  const jambEmbed = 0.004;
   mergeStaticParts(
     track,
     group,
     [
-      makeBoxPart(-halfOpenW + jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD),
-      makeBoxPart(halfOpenW - jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD),
-      makeBoxPart(0, openingH - jambT * 0.5, 0, doorW, jambT, frameD),
+      makeBoxPart(
+        -halfOpenW + jambT * 0.5 - jambEmbed * 0.5,
+        (openingH + jambEmbed) * 0.5,
+        0,
+        jambT + jambEmbed,
+        openingH + jambEmbed,
+        frameD,
+      ),
+      makeBoxPart(
+        halfOpenW - jambT * 0.5 + jambEmbed * 0.5,
+        (openingH + jambEmbed) * 0.5,
+        0,
+        jambT + jambEmbed,
+        openingH + jambEmbed,
+        frameD,
+      ),
+      makeBoxPart(0, openingH - jambT * 0.5 + jambEmbed * 0.5, 0, doorW + 0.004, jambT + jambEmbed, frameD - 0.004),
     ],
     matFrame,
   );
   addCollider(-halfOpenW + jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD);
   addCollider(halfOpenW - jambT * 0.5, openingH * 0.5, 0, jambT, openingH, frameD);
 
-  // Hinged door leaf pivoted on left jamb inner edge
-  const hingeX = -doorW * 0.5;
+  // Hinged door leaf pivoted on left jamb inner edge (with realistic clearance gap)
+  const leafGap = 0.003;
+  const leafW = doorW - leafGap * 2;
+  const leafH = doorH - 0.004;
+  const hingeX = -doorW * 0.5 + leafGap;
   const doorPivot = new THREE.Group();
-  doorPivot.position.set(hingeX, 0, 0);
+  doorPivot.position.set(hingeX, 0.002, 0);
   group.add(doorPivot);
 
-  const leafCx = doorW * 0.5;
+  const leafCx = leafW * 0.5;
   const stileW = 0.12;
-  const innerPanelW = doorW - stileW * 2;
+  const innerPanelW = leafW - stileW * 2;
   const doorMesh = mergeStaticParts(
     track,
     doorPivot,
@@ -107,23 +125,23 @@ export function buildDoorWithWalls({
       makeBoxPart(leafCx, 0.575, 0, innerPanelW, 0.75, 0.036),
       makeBoxPart(leafCx, 1.52, 0, innerPanelW, 0.86, 0.036),
       // Left & right full-height vertical stiles
-      makeBoxPart(stileW * 0.5, doorH * 0.5, 0, stileW, doorH, doorT),
-      makeBoxPart(doorW - stileW * 0.5, doorH * 0.5, 0, stileW, doorH, doorT),
+      makeBoxPart(stileW * 0.5, leafH * 0.5, 0, stileW, leafH, doorT),
+      makeBoxPart(leafW - stileW * 0.5, leafH * 0.5, 0, stileW, leafH, doorT),
       // Horizontal rails fitted cleanly between stiles
       makeBoxPart(leafCx, 0.10, 0, innerPanelW, 0.20, doorT),
       makeBoxPart(leafCx, 1.02, 0, innerPanelW, 0.14, doorT),
-      makeBoxPart(leafCx, doorH - 0.08, 0, innerPanelW, 0.16, doorT),
+      makeBoxPart(leafCx, leafH - 0.08, 0, innerPanelW, 0.16, doorT),
     ],
     matDoor,
   );
 
-  const handleX = doorW - 0.11;
+  const handleX = leafW - 0.11;
   const plateMesh = mergeStaticParts(
     track,
     doorPivot,
     [
-      makeBoxPart(handleX, 1.02, doorT * 0.5 + 0.016, 0.04, 0.14, 0.028),
-      makeBoxPart(handleX, 1.02, -doorT * 0.5 - 0.016, 0.04, 0.14, 0.028),
+      makeBoxPart(handleX, 1.02, doorT * 0.5 + 0.015, 0.04, 0.14, 0.028),
+      makeBoxPart(handleX, 1.02, -doorT * 0.5 - 0.015, 0.04, 0.14, 0.028),
     ],
     matHandle,
   );
@@ -136,8 +154,8 @@ export function buildDoorWithWalls({
     track,
     handlePivot,
     [
-      makeBoxPart(-0.045, 0, doorT * 0.5 + 0.042, 0.11, 0.024, 0.024),
-      makeBoxPart(-0.045, 0, -doorT * 0.5 - 0.042, 0.11, 0.024, 0.024),
+      makeBoxPart(-0.045, 0, doorT * 0.5 + 0.040, 0.11, 0.024, 0.024),
+      makeBoxPart(-0.045, 0, -doorT * 0.5 - 0.040, 0.11, 0.024, 0.024),
     ],
     matHandle,
   );

@@ -17,14 +17,15 @@ import {
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  finishHideEnterState,
+  finishHideExitState,
   HidePhase,
+  prepareHideExitPose,
   updateHiddenIdleBreath,
 } from './hideCommon';
 import {
   applyPoseActionLook,
   captureTransitionOrigin,
-  clearPoseOffsets,
-  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -39,8 +40,6 @@ import {
 import {
   PlayerMotionState,
   prepareTransitionStart,
-  resetMotionCameraOffsets,
-  settleStandingState,
 } from './state';
 
 export class ChestHandler {
@@ -186,18 +185,7 @@ export class ChestHandler {
     frames[4].eyeY = c.floorY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT - 0.04;
     frames[5].eyeY = c.floorY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
 
-    this.pose.camX = a.insideX;
-    this.pose.camY = originY;
-    this.pose.camZ = a.insideZ;
-    this.pose.pitchOffset = state.bobPitch;
-    this.pose.yawOffset = 0;
-    this.pose.rollOffset = 0;
-    this.pose.lookYawOffset = 0;
-    this.pose.lookPitchOffset = 0;
-
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
+    prepareHideExitPose(this.pose, a, originY, state);
 
     c.lidCollider.disabled = true;
     this.phase = 'exiting';
@@ -234,7 +222,7 @@ export class ChestHandler {
 
     const sideOff = evalHermiteField(frames, cur, 'sideOff') * v.sway * v.sign;
     this.pose.camX = baseX + c.sideX * sideOff;
-    this.pose.camY = Math.max(0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.004);
+    this.pose.camY = Math.max(c.floorY + 0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.004);
     this.pose.camZ = baseZ + c.sideZ * sideOff;
     this.pose.pitchOffset = evalHermiteField(frames, cur, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
@@ -249,13 +237,9 @@ export class ChestHandler {
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
-      settleStandingState(state, this.anchors.insideX, c.floorY, this.anchors.insideZ);
+      finishHideEnterState(state, this.anchors, c.floorY, this.pose);
       state.currentHeight = 0.72;
       state.currentEyeHeight = c.insideFloorY + CONTROLLER_CONSTANTS.CHEST_INSIDE_EYE_HEIGHT;
-      state.yaw = this.anchors.outYaw;
-      state.pitch = 0;
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
       c.lidPivot.rotation.x = 0;
     }
   }
@@ -288,7 +272,7 @@ export class ChestHandler {
 
     const sideOff = evalHermiteField(frames, cur, 'sideOff') * v.sway * v.sign;
     this.pose.camX = THREE.MathUtils.lerp(a.insideX, a.frontX, pathAlpha) + c.sideX * sideOff;
-    this.pose.camY = Math.max(0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.004);
+    this.pose.camY = Math.max(c.floorY + 0.24, evalHermiteField(frames, cur, 'eyeY') + v.dipBias * env + micro * 0.004);
     this.pose.camZ = THREE.MathUtils.lerp(a.insideZ, a.frontZ, pathAlpha) + c.sideZ * sideOff;
     this.pose.pitchOffset = evalHermiteField(frames, cur, 'pitch') + v.pitchBias * env;
     this.pose.rollOffset =
@@ -306,9 +290,7 @@ export class ChestHandler {
       c.lidCollider.disabled = false;
       this.phase = 'none';
       this.activeChest = null;
-      settleStandingState(state, a.frontX, c.floorY, a.frontZ);
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
+      finishHideExitState(state, a, c.floorY, this.pose);
     }
   }
 

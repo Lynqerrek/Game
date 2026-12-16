@@ -8,7 +8,10 @@ import {
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  finishHideEnterState,
+  finishHideExitState,
   HidePhase,
+  prepareHideExitPose,
   updateHiddenIdleBreath,
 } from './hideCommon';
 import {
@@ -23,8 +26,6 @@ import {
 import {
   applyPoseActionLook,
   captureTransitionOrigin,
-  clearPoseOffsets,
-  commitPoseLook,
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
@@ -40,8 +41,6 @@ import {
 import {
   PlayerMotionState,
   prepareTransitionStart,
-  resetMotionCameraOffsets,
-  settleStandingState,
 } from './state';
 
 export class LockerHandler {
@@ -165,18 +164,7 @@ export class LockerHandler {
     this.exitFrames[1].eyeY = insideEye - 0.03;
     this.exitFrames[2].eyeY = insideEye - 0.07;
 
-    this.pose.camX = a.insideX;
-    this.pose.camY = originY;
-    this.pose.camZ = a.insideZ;
-    this.pose.pitchOffset = state.bobPitch;
-    this.pose.yawOffset = 0;
-    this.pose.rollOffset = 0;
-    this.pose.lookYawOffset = 0;
-    this.pose.lookPitchOffset = 0;
-
-    state.wantCrouch = false;
-    state.isCrouchBlocked = false;
-    resetMotionCameraOffsets(state);
+    prepareHideExitPose(this.pose, a, originY, state);
 
     l.doorCollider.disabled = true;
     this.phase = 'exiting';
@@ -227,11 +215,7 @@ export class LockerHandler {
 
     if (this.timer >= baseDur * v.durScale) {
       this.phase = 'hidden';
-      settleStandingState(state, this.anchors.insideX, l.floorY, this.anchors.insideZ);
-      state.yaw = this.anchors.outYaw;
-      state.pitch = 0;
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
+      finishHideEnterState(state, this.anchors, l.floorY, this.pose);
       l.doorPivot.rotation.y = 0;
     }
   }
@@ -277,13 +261,12 @@ export class LockerHandler {
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
     if (this.timer >= baseDur * v.durScale) {
+      const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
       l.doorPivot.rotation.y = 0;
       l.doorCollider.disabled = false;
       this.phase = 'none';
       this.activeLocker = null;
-      settleStandingState(state, a.frontX, 0, a.frontZ);
-      commitPoseLook(state, this.pose);
-      clearPoseOffsets(this.pose);
+      finishHideExitState(state, a, floorBaseY, this.pose);
     }
   }
 

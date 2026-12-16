@@ -50,24 +50,25 @@ export function buildHidingChest({
 
   const { group, addCollider, cosR, sinR } = createStaticPropGroup(scene, colliders, cx, cz, rotY);
 
-  // Dark interior floor
+  const innerD = D - wallT * 2;
+  // Dark interior floor (inset within wood walls so exterior walls never overlap it)
   mergeStaticParts(
     track,
     group,
-    [makeBoxPart(0, floorT * 0.5, 0, W, floorT, D)],
+    [makeBoxPart(0, floorT * 0.5, 0, innerW + 0.004, floorT, innerD + 0.004)],
     matInside,
   );
   addCollider(0, floorT * 0.5, 0, W, floorT, D, false, 'player');
 
-  // Four solid wood walls (no eye hole)
+  // Four solid wood walls extending cleanly down to y=0 (no eye hole)
   mergeStaticParts(
     track,
     group,
     [
-      makeBoxPart(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT),
-      makeBoxPart(0, wallCenterY, halfD - wallT * 0.5, innerW, innerH, wallT),
-      makeBoxPart(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D),
-      makeBoxPart(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D),
+      makeBoxPart(0, boxH * 0.5, -halfD + wallT * 0.5, innerW, boxH, wallT),
+      makeBoxPart(0, boxH * 0.5, halfD - wallT * 0.5, innerW, boxH, wallT),
+      makeBoxPart(-halfW + wallT * 0.5, boxH * 0.5, 0, wallT, boxH, D),
+      makeBoxPart(halfW - wallT * 0.5, boxH * 0.5, 0, wallT, boxH, D),
     ],
     matWood,
   );
@@ -76,10 +77,10 @@ export function buildHidingChest({
   const postW = 0.06;
   const postH = boxH - 0.008;
   const postCy = 0.004 + postH * 0.5;
-  const postX = halfW - postW * 0.5 + 0.008;
-  const postZ = halfD - postW * 0.5 + 0.008;
-  const trimSpanX = W - postW * 2 + 0.008;
-  const trimSpanZ = D - postW * 2 + 0.008;
+  const postX = halfW - postW * 0.5 + 0.010;
+  const postZ = halfD - postW * 0.5 + 0.010;
+  const trimSpanX = W - postW * 2;
+  const trimSpanZ = D - postW * 2;
   mergeStaticParts(
     track,
     group,
@@ -89,10 +90,10 @@ export function buildHidingChest({
       makeBoxPart(-postX, postCy, postZ, postW, postH, postW),
       makeBoxPart(postX, postCy, postZ, postW, postH, postW),
       // Exterior lower base rails fitted cleanly between corner posts
-      makeBoxPart(0, 0.036, halfD + 0.004, trimSpanX, 0.064, 0.014),
-      makeBoxPart(0, 0.036, -halfD - 0.004, trimSpanX, 0.064, 0.014),
-      makeBoxPart(-halfW - 0.004, 0.036, 0, 0.014, 0.064, trimSpanZ),
-      makeBoxPart(halfW + 0.004, 0.036, 0, 0.014, 0.064, trimSpanZ),
+      makeBoxPart(0, 0.036, halfD + 0.005, trimSpanX, 0.060, 0.014),
+      makeBoxPart(0, 0.036, -halfD - 0.005, trimSpanX, 0.060, 0.014),
+      makeBoxPart(-halfW - 0.005, 0.036, 0, 0.014, 0.060, trimSpanZ),
+      makeBoxPart(halfW + 0.005, 0.036, 0, 0.014, 0.060, trimSpanZ),
     ],
     matTrim,
   );
@@ -103,23 +104,25 @@ export function buildHidingChest({
   addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
   addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
 
-  // Subtle iron straps & front brass lockplate (slightly embedded in outer face, never coplanar)
+  // Subtle iron straps & front brass lockplate (proud of walls and above base rails, never coplanar)
   const strapX = 0.36;
+  const strapH = boxH - 0.082;
+  const strapCy = 0.072 + strapH * 0.5;
   mergeStaticParts(
     track,
     group,
     [
-      makeBoxPart(-strapX, boxH * 0.5 + 0.02, halfD + 0.005, 0.05, boxH - 0.06, 0.014),
-      makeBoxPart(strapX, boxH * 0.5 + 0.02, halfD + 0.005, 0.05, boxH - 0.06, 0.014),
-      makeBoxPart(-strapX, boxH * 0.5 + 0.02, -halfD - 0.005, 0.05, boxH - 0.06, 0.014),
-      makeBoxPart(strapX, boxH * 0.5 + 0.02, -halfD - 0.005, 0.05, boxH - 0.06, 0.014),
+      makeBoxPart(-strapX, strapCy, halfD + 0.008, 0.05, strapH, 0.014),
+      makeBoxPart(strapX, strapCy, halfD + 0.008, 0.05, strapH, 0.014),
+      makeBoxPart(-strapX, strapCy, -halfD - 0.008, 0.05, strapH, 0.014),
+      makeBoxPart(strapX, strapCy, -halfD - 0.008, 0.05, strapH, 0.014),
     ],
     matIron,
   );
   mergeStaticParts(
     track,
     group,
-    [makeBoxPart(0, boxH - 0.08, halfD + 0.007, 0.11, 0.09, 0.018)],
+    [makeBoxPart(0, boxH - 0.08, halfD + 0.009, 0.11, 0.09, 0.018)],
     materials.cabinetHardware,
   );
 
@@ -127,7 +130,7 @@ export function buildHidingChest({
   const hingeZ = -halfD + wallT * 0.5;
   const lidCenterZ = halfD - wallT * 0.5;
   const lidPivot = new THREE.Group();
-  lidPivot.position.set(0, boxH, hingeZ);
+  lidPivot.position.set(0, boxH + 0.003, hingeZ);
   group.add(lidPivot);
 
   mergeStaticParts(
@@ -141,10 +144,10 @@ export function buildHidingChest({
     track,
     lidPivot,
     [
-      makeBoxPart(-strapX, lidH * 0.5 + 0.005, lidCenterZ, 0.054, lidH + 0.006, D + 0.052),
-      makeBoxPart(strapX, lidH * 0.5 + 0.005, lidCenterZ, 0.054, lidH + 0.006, D + 0.052),
-      makeBoxPart(-0.34, 0, -wallT * 0.5 - 0.01, 0.08, 0.045, 0.024),
-      makeBoxPart(0.34, 0, -wallT * 0.5 - 0.01, 0.08, 0.045, 0.024),
+      makeBoxPart(-strapX, lidH * 0.5 + 0.004, lidCenterZ, 0.054, lidH + 0.004, D + 0.056),
+      makeBoxPart(strapX, lidH * 0.5 + 0.004, lidCenterZ, 0.054, lidH + 0.004, D + 0.056),
+      makeBoxPart(-0.34, 0, -wallT * 0.5 - 0.014, 0.08, 0.045, 0.024),
+      makeBoxPart(0.34, 0, -wallT * 0.5 - 0.014, 0.08, 0.045, 0.024),
     ],
     matIron,
   );

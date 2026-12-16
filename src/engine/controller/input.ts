@@ -28,6 +28,7 @@ export class ControllerInputHandler {
   private readonly boundKeyDown: (e: KeyboardEvent) => void;
   private readonly boundKeyUp: (e: KeyboardEvent) => void;
   private readonly boundBlur: () => void;
+  private readonly boundVisibilityChange: () => void;
   private readonly boundMouseMove: (e: MouseEvent) => void;
   private readonly boundPointerDown: (e: PointerEvent) => void;
   private readonly boundPointerMove: (e: PointerEvent) => void;
@@ -42,6 +43,9 @@ export class ControllerInputHandler {
     this.boundKeyDown = this.onKeyDown.bind(this);
     this.boundKeyUp = this.onKeyUp.bind(this);
     this.boundBlur = this.onBlur.bind(this);
+    this.boundVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') this.onBlur();
+    };
     this.boundMouseMove = this.onMouseMove.bind(this);
     this.boundPointerDown = this.onPointerDown.bind(this);
     this.boundPointerMove = this.onPointerMove.bind(this);
@@ -52,12 +56,14 @@ export class ControllerInputHandler {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
+    document.addEventListener('visibilitychange', this.boundVisibilityChange);
     document.addEventListener('mousemove', this.boundMouseMove);
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     this.domElement.addEventListener('pointerdown', this.boundPointerDown);
     this.domElement.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
+    window.addEventListener('pointercancel', this.boundPointerUp);
   }
 
   public requestPointerLock(): void {
@@ -70,18 +76,21 @@ export class ControllerInputHandler {
   }
 
   public dispose(): void {
+    this.onBlur();
     if (document.pointerLockElement === this.domElement) {
       document.exitPointerLock();
     }
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
+    document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     document.removeEventListener('mousemove', this.boundMouseMove);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     this.domElement.removeEventListener('pointerdown', this.boundPointerDown);
     this.domElement.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('pointermove', this.boundPointerMove);
     window.removeEventListener('pointerup', this.boundPointerUp);
+    window.removeEventListener('pointercancel', this.boundPointerUp);
   }
 
   private onBlur(): void {
@@ -95,6 +104,7 @@ export class ControllerInputHandler {
     this.isPointerLocked = document.pointerLockElement === this.domElement;
     if (this.isPointerLocked) {
       this.isDragging = false;
+      this.activePointerId = null;
     }
   }
 

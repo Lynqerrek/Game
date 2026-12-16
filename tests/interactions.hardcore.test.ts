@@ -1358,5 +1358,107 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       rig.dispose();
     }
   });
+
+  it('never clips into or falls through block edges when items are thrown directly at edges', () => {
+    const rig = createFullSceneRig();
+    try {
+      const item = rig.built.pickups[0];
+      assert.ok(item);
+      const itemR = item.radius ?? 0.135;
+
+      // Initial pickup from table
+      rig.teleport(
+        item.centerX,
+        0,
+        item.centerZ + 1.15,
+        0,
+        Math.atan2(item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT, 1.15),
+      );
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
+
+      const itemBoxes = rig.built.colliders.filter(
+        (b) => !b.disabled && b.collisionMask !== 'player',
+      );
+
+      const pickUpFromAnySpot = () => {
+        if (item.isHeld) return;
+        const offsets: Array<[number, number, number]> = [
+          [0, 0, 0.85],
+          [0, 0, -0.85],
+          [0.85, 0, 0],
+          [-0.85, 0, 0],
+          [0, 3.36, 0.85],
+          [0, 3.36, -0.85],
+          [0.85, 3.36, 0],
+          [-0.85, 3.36, 0],
+        ];
+        for (const [ox, gy, oz] of offsets) {
+          const px = item.centerX + ox;
+          const pz = item.centerZ + oz;
+          const dx = item.centerX - px;
+          const dz = item.centerZ - pz;
+          const dy = item.centerY - (gy + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT);
+          const yaw = Math.atan2(-dx, -dz);
+          const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+          rig.teleport(px, gy, pz, yaw, pitch);
+          const ps = rig.step(2, 1 / 60);
+          if (ps.canPickup) {
+            rig.tapKey('KeyE');
+            if (rig.step(2, 1 / 60).hasHeldItem) return;
+          }
+        }
+        assert.fail(`Could not pick up settled item at (${item.centerX}, ${item.centerY}, ${item.centerZ})`);
+      };
+
+      const edgeThrows: Array<{ name: string; x: number; y: number; z: number; yaw: number; pitch: number; dt: number }> = [
+        { name: 'vault-edge', x: 0, y: 0, z: 3.2, yaw: 0, pitch: -0.1, dt: 1 / 60 },
+        { name: 'vault-corner', x: 1.05, y: 0, z: 2.85, yaw: 0.45, pitch: -0.25, dt: 1 / 30 },
+        { name: 'table-edge-z', x: -2.6, y: 0, z: 6.55, yaw: 0, pitch: -0.7, dt: 1 / 60 },
+        { name: 'table-edge-x', x: -1.0, y: 0, z: 5.2, yaw: Math.PI * 0.5, pitch: -0.85, dt: 1 / 60 },
+        { name: 'step-edge-x', x: 5.45, y: 0, z: 0.2, yaw: -Math.PI * 0.5, pitch: -0.85, dt: 1 / 60 },
+        { name: 'chest-edge', x: 2.6, y: 0, z: 6.2, yaw: 0, pitch: -0.35, dt: 1 / 60 },
+        { name: 'balcony-edge', x: 10.85, y: 3.36, z: -1.6, yaw: Math.PI * 0.5, pitch: -0.5, dt: 1 / 60 },
+      ];
+
+      for (const t of edgeThrows) {
+        pickUpFromAnySpot();
+        rig.teleport(t.x, t.y, t.z, t.yaw, t.pitch);
+        rig.step(1, t.dt);
+        rig.tapKey('KeyQ');
+
+        for (let f = 0; f < 90; f++) {
+          rig.step(1, t.dt);
+          assertAllFinite(rig, `${t.name} frame ${f}`);
+          const halfW = item.halfWidth ?? 0.11;
+          const halfH = item.halfHeight ?? 0.04;
+          const halfD = item.halfDepth ?? 0.055;
+          const cosP = Math.abs(Math.cos(item.mesh.rotation.x));
+          const sinP = Math.abs(Math.sin(item.mesh.rotation.x));
+          const cosR = Math.abs(Math.cos(item.mesh.rotation.z));
+          const sinR = Math.abs(Math.sin(item.mesh.rotation.z));
+          const effHalfH = sinR * cosP * halfW + cosR * cosP * halfH + sinP * halfD;
+
+          for (const b of itemBoxes) {
+            if (item.centerY - effHalfH < b.maxY - 0.008 && item.centerY + effHalfH > b.minY + 0.008) {
+              const cx = Math.max(b.minX, Math.min(b.maxX, item.centerX));
+              const cz = Math.max(b.minZ, Math.min(b.maxZ, item.centerZ));
+              const dXZ = Math.hypot(item.centerX - cx, item.centerZ - cz);
+              assert.ok(
+                dXZ >= itemR - 0.01,
+                `${t.name} frame ${f}: item clipped into block edge (dXZ=${dXZ.toFixed(4)} < ${(itemR - 0.01).toFixed(3)})`,
+              );
+            }
+          }
+          if (!rig.controller.isItemDropping()) break;
+        }
+        assert.equal(rig.controller.isItemDropping(), false, `${t.name} should settle cleanly`);
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
 });
+
 

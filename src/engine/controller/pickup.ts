@@ -241,8 +241,8 @@ function resolveItemHorizontal(
       if (
         b.disabled ||
         b.collisionMask === 'player' ||
-        b.maxY <= bottomY + 0.02 ||
-        b.minY >= topY - 0.01
+        b.maxY <= bottomY + 0.005 ||
+        b.minY >= topY - 0.005
       ) {
         continue;
       }
@@ -253,13 +253,7 @@ function resolveItemHorizontal(
       const dz = drop.z - closestZ;
       const distSq = dx * dx + dz * dz;
 
-      // Smooth edge clearance when falling off a surface lip so items slide off edges instead of popping sideways
-      const overlapH = b.maxY - bottomY;
-      const effectiveR =
-        distSq > 1e-8 && drop.y > b.maxY && overlapH < 0.08
-          ? Math.min(itemR, 0.035 + overlapH * 1.25)
-          : itemR;
-      if (distSq >= effectiveR * effectiveR) continue;
+      if (distSq >= itemR * itemR) continue;
 
       pushed = true;
       if (!hitWall) {
@@ -274,7 +268,7 @@ function resolveItemHorizontal(
         const nz = dz / dist;
         lastNx = nx;
         lastNz = nz;
-        const push = effectiveR - dist;
+        const push = itemR - dist;
         drop.x += nx * push;
         drop.z += nz * push;
         const vn = drop.vx * nx + drop.vz * nz;
@@ -877,8 +871,17 @@ export class PickupHandler {
     const rightX = Math.cos(state.yaw);
     const rightZ = -Math.sin(state.yaw);
     const startY = state.feetY + state.currentEyeHeight - 0.14;
-    const bandMinY = startY - halfH - 0.03;
-    const bandMaxY = startY + halfH + 0.06;
+
+    const initYaw = state.yaw + (Math.random() - 0.5) * 1.15;
+    const initPitch = THREE.MathUtils.clamp(
+      state.pitch * 0.35 + (Math.random() - 0.5) * 0.42,
+      -0.24,
+      0.24,
+    );
+    const initRoll = (Math.random() - 0.5) * 0.44;
+    const effHalfH = computeOrientedHalfHeight(initPitch, initRoll, halfW, halfH, halfD);
+    const bandMinY = startY - effHalfH - 0.01;
+    const bandMaxY = startY + effHalfH + 0.02;
 
     const lookDownNorm = Math.max(0, -state.pitch) / CONTROLLER_CONSTANTS.MAX_PITCH;
     const desiredFwd = THREE.MathUtils.lerp(0.42, 0.24, lookDownNorm);
@@ -930,14 +933,6 @@ export class PickupHandler {
     const sinPitch = Math.sin(aimPitch);
     const horizThrow = speedVar * cosPitch * throwScale;
 
-    const initYaw = state.yaw + (Math.random() - 0.5) * 1.15;
-    const initPitch = THREE.MathUtils.clamp(
-      state.pitch * 0.35 + (Math.random() - 0.5) * 0.42,
-      -0.24,
-      0.24,
-    );
-    const initRoll = (Math.random() - 0.5) * 0.44;
-
     const spinYaw = (Math.random() < 0.5 ? 1 : -1) * (2.2 + Math.random() * 2.8);
     const spinPitch = (Math.random() < 0.68 ? -1 : 1) * (1.2 + Math.random() * 0.65);
     let rollSign = Math.random() < 0.5 ? 1 : -1;
@@ -949,8 +944,6 @@ export class PickupHandler {
       rollSign = initRoll >= 0 ? 1 : -1;
     }
     const spinRoll = rollSign * spinRollMag;
-
-    const effHalfH = computeOrientedHalfHeight(initPitch, initRoll, halfW, halfH, halfD);
 
     const dropState: ActiveDrop = {
       item,
@@ -1038,7 +1031,7 @@ export class PickupHandler {
       const d = this.activeDrops[i];
       d.age += dt;
       const travel = Math.hypot(d.vx, d.vz) * dt + Math.abs(d.vy) * dt;
-      const substeps = Math.max(1, Math.min(8, Math.ceil(travel / 0.03)));
+      const substeps = Math.max(1, Math.min(24, Math.ceil(travel / 0.025)));
       const subDt = dt / substeps;
 
       const broadHalf = Math.max(1.0, travel + 0.5);
@@ -1180,6 +1173,20 @@ export class PickupHandler {
           }
         } else {
           d.onGround = false;
+          const postWallRes = resolveItemHorizontal(
+            d,
+            d.y - effHalfH,
+            d.y + effHalfH,
+            d.radius,
+            this.nearbyColliders,
+          );
+          if (postWallRes.hitWall) {
+            const glanceTorque =
+              (postWallRes.nx * postWallRes.preVz - postWallRes.nz * postWallRes.preVx) * 2.1;
+            d.spinYaw = THREE.MathUtils.clamp(d.spinYaw * 0.5 + glanceTorque, -5.5, 5.5);
+            d.spinPitch *= 0.48;
+            d.spinRoll *= 0.48;
+          }
         }
       }
 

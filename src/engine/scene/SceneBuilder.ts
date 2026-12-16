@@ -6,6 +6,7 @@ import {
   HidingCabinet,
   HidingChest,
   HidingLocker,
+  PickupItem,
   SceneDoor,
   VaultWall,
 } from '../types';
@@ -18,6 +19,7 @@ import { buildClimbLadder } from './ladderMesh';
 import { buildHidingLocker } from './lockerMesh';
 import { createSharedSceneMaterials } from './meshHelpers';
 import { buildMetricHeightWall } from './metricWallMesh';
+import { buildTableWithTestItem } from './tableMesh';
 
 export interface BuiltScene {
   colliders: ColliderBox[];
@@ -28,6 +30,7 @@ export interface BuiltScene {
   chests: HidingChest[];
   ladders: ClimbLadder[];
   doors: SceneDoor[];
+  pickups: PickupItem[];
   dispose: () => void;
 }
 
@@ -45,6 +48,7 @@ export function buildMovementTestScene(
   const chests: HidingChest[] = [];
   const ladders: ClimbLadder[] = [];
   const doors: SceneDoor[] = [];
+  const pickups: PickupItem[] = [];
 
   const track = <T extends { dispose: () => void }>(res: T): T => {
     disposables.push(res);
@@ -152,6 +156,17 @@ export function buildMovementTestScene(
     rotY: 0,
   });
 
+  buildTableWithTestItem({
+    scene,
+    track,
+    materials,
+    colliders,
+    pickups,
+    cx: -2.6,
+    cz: 5.2,
+    rotY: 0,
+  });
+
   return {
     colliders,
     vaultWalls,
@@ -161,6 +176,7 @@ export function buildMovementTestScene(
     chests,
     ladders,
     doors,
+    pickups,
     dispose: () => {
       for (let i = 0; i < disposables.length; i++) {
         disposables[i].dispose();

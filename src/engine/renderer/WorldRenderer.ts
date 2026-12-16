@@ -24,6 +24,7 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isCabinetAnimating',
   'isBedAnimating',
   'isChestAnimating',
+  'canPickup',
   'canDoorOpen',
   'canDoorClose',
   'isDoorAnimating',
@@ -88,6 +89,7 @@ export function createWorldEngine(
     built.ladders,
     built.doors,
     built.chests,
+    built.pickups,
   );
 
   if (!isSoftwareGl) {

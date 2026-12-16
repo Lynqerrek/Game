@@ -197,6 +197,28 @@ describe('Hardcore Collision, Step-Up, Crouch & Grounding', () => {
       assert.equal(psClear.isCrouchBlocked, false);
       assert.equal(psClear.isCrouched, false);
       assert.ok(rig.state.currentHeight > CONTROLLER_CONSTANTS.STAND_HEIGHT - 0.02);
+
+      // Table at (-2.6, 5.2): standing is blocked, crouching barely fits underneath and blocks standing up
+      rig.releaseAllKeys();
+      rig.teleport(-2.6, 0, 6.6, 0, 0);
+      rig.keyDown('KeyW');
+      rig.step(70, 1 / 60);
+      assert.ok(
+        rig.state.posZ > 5.88 - 0.05,
+        `Standing player walked under table to z=${rig.state.posZ.toFixed(3)}`,
+      );
+
+      rig.tapKey('KeyC');
+      rig.step(30, 1 / 60);
+      rig.step(40, 1 / 60);
+      assert.ok(
+        rig.state.posZ < 5.6 && rig.state.posZ > 4.8,
+        `Crouched player should fit under table, got z=${rig.state.posZ.toFixed(3)}`,
+      );
+      rig.tapKey('KeyC');
+      const psUnderTable = rig.step(5, 1 / 60);
+      assert.equal(psUnderTable.isCrouchBlocked, true, 'isCrouchBlocked must be true under table');
+      assert.equal(psUnderTable.isCrouched, true, 'Player must stay crouched under table');
     } finally {
       rig.dispose();
     }

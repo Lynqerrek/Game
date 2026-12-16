@@ -16,6 +16,7 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
       assert.equal(built.chests.length, 1);
       assert.equal(built.ladders.length, 1);
       assert.equal(built.doors.length, 1);
+      assert.equal(built.pickups.length, 1);
 
       for (let i = 0; i < built.colliders.length; i++) {
         const b = built.colliders[i];
@@ -89,6 +90,12 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
           meshes: built.doors[0].interactMeshes,
           origin: new THREE.Vector3(built.doors[0].centerX, 1.4, built.doors[0].centerZ + 1.2),
           dir: new THREE.Vector3(0, -0.2, -1).normalize(),
+        },
+        {
+          name: 'pickup',
+          meshes: built.pickups[0].interactMeshes,
+          origin: new THREE.Vector3(built.pickups[0].centerX, 1.4, built.pickups[0].centerZ + 1.1),
+          dir: new THREE.Vector3(0, -0.5, -1).normalize(),
         },
       ];
 

@@ -43,12 +43,10 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       ps = rig.step(2, 1 / 60);
       assert.equal(ps.canVault, true, 'Should detect vault wall from north');
 
-      // E should no longer trigger vault
+      // KeyE should also trigger vaulting
       rig.tapKey('KeyE');
       ps = rig.step(1, 1 / 60);
-      assert.equal(ps.isVaulting, false, 'KeyE must not trigger vault');
-
-      rig.tapKey('Space');
+      assert.equal(ps.isVaulting, true, 'KeyE should trigger vault');
       for (let i = 0; i < 120; i++) {
         ps = rig.step(1, 1 / 60);
         assertAllFinite(rig, `vault north->south frame ${i}`);
@@ -96,7 +94,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       const ps = rig.step(2, 1 / 60);
       assert.equal(ps.isCrouchBlocked, true);
 
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       const after = rig.step(2, 1 / 60);
       assert.equal(
         after.isVaulting,
@@ -154,7 +152,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       ps = rig.step(2, 1 / 60);
       assert.equal(ps.canClimb, true, 'Should detect ladder climb down at top edge');
 
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       ps = rig.step(1, 1 / 60);
       assert.equal(ps.isClimbing, true);
 
@@ -245,7 +243,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         let ps = rig.step(2, 1 / 60);
         assert.equal(ps.canHide, true, `Should detect ${cab.variant} cabinet`);
 
-        rig.tapKey('Space');
+        rig.tapKey('KeyE');
         for (let i = 0; i < 160; i++) {
           ps = rig.step(1, 1 / 60);
           assertAllFinite(rig, `${cab.variant} cab enter ${i}`);
@@ -258,7 +256,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         rig.step(5, 1 / 60);
         assert.ok(Math.abs(rig.state.pitch) <= CONTROLLER_CONSTANTS.CABINET_PEEK_MAX_PITCH + 0.01);
 
-        rig.tapKey('Space');
+        rig.tapKey('KeyE');
         let exitedWhileStillLow = false;
         for (let i = 0; i < 160; i++) {
           ps = rig.step(1, 1 / 60);
@@ -291,7 +289,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       let ps = rig.step(2, 1 / 60);
       assert.equal(ps.canHide, true, 'Should detect bed from side');
 
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       for (let i = 0; i < 160; i++) {
         ps = rig.step(1, 1 / 60);
         assertAllFinite(rig, `bed enter ${i}`);
@@ -315,7 +313,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       assert.ok(Math.abs(zAfterD - zAfterA) > 0.4, 'A/D sliding under bed did not move player');
 
       // Exit bed -> must emerge on the +X side where player entered
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       for (let i = 0; i < 160; i++) {
         ps = rig.step(1, 1 / 60);
         assertAllFinite(rig, `bed exit ${i}`);
@@ -348,7 +346,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       let ps = rig.step(2, 1 / 60);
       assert.equal(ps.canHide, true, 'Should detect chest from side');
 
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       let peakCamY = 0;
       let minLidRotX = 0;
       for (let i = 0; i < 160; i++) {
@@ -403,7 +401,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         0,
       );
       rig.step(2, 1 / 60);
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       for (let i = 0; i < 150; i++) {
         ps = rig.step(1, 1 / 60);
         if (!ps.isLockerAnimating) break;
@@ -469,21 +467,18 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       let ps = rig.step(2, 1 / 60);
       assert.equal(ps.canDoorOpen, true, 'Should prompt F · Open');
 
-      // Space and E should NOT toggle door (door is F-only!)
+      // Space should NOT toggle door (door is E / F / Click only)
       rig.tapKey('Space');
       ps = rig.step(2, 1 / 60);
       assert.equal(door.isAnimating, false, 'Space must not trigger door');
-      rig.tapKey('KeyE');
-      ps = rig.step(2, 1 / 60);
-      assert.equal(door.isAnimating, false, 'KeyE must not trigger door');
 
-      // Press F to open door
-      rig.tapKey('KeyF');
+      // Press E to open door
+      rig.tapKey('KeyE');
       for (let i = 0; i < 60; i++) {
         ps = rig.step(1, 1 / 60);
         if (!ps.isDoorAnimating) break;
       }
-      assert.equal(door.isOpen, true);
+      assert.equal(door.isOpen, true, 'KeyE should open door');
       assert.ok(door.doorPivot.rotation.y > 0, 'Door should swing away from south player (+angle)');
 
       // Step directly inside the doorway frame, look at the open door leaf (hinge -X, swung -Z), and press F to close on self
@@ -525,29 +520,21 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       );
       assert.ok(pen.depth < 0.015, `Soft push left penetration ${pen.depth}`);
 
-      // Left-click should also open and close the door
+      // Left-click must NOT open door, vault, climb ladder, or enter/exit hiding
       rig.teleport(door.centerX, 0, door.centerZ + 1.1, 0, -0.1);
       ps = rig.step(2, 1 / 60);
       assert.equal(ps.canDoorOpen, true);
       rig.env.canvasElement.emit('pointerdown', { button: 0 });
-      for (let i = 0; i < 60; i++) {
-        ps = rig.step(1, 1 / 60);
-        if (!ps.isDoorAnimating) break;
-      }
-      assert.equal(door.isOpen, true, 'Left-click should open door');
+      ps = rig.step(2, 1 / 60);
+      assert.equal(door.isAnimating, false);
+      assert.equal(door.isOpen, false, 'Left-click must not open door');
 
-      // Left-click should also vault, climb ladder, and enter/exit hiding
       rig.teleport(0, 0, 2.98, 0, -0.15);
       ps = rig.step(2, 1 / 60);
       assert.equal(ps.canVault, true);
       rig.env.canvasElement.emit('pointerdown', { button: 0 });
       ps = rig.step(1, 1 / 60);
-      assert.equal(ps.isVaulting, true, 'Left-click should trigger vault');
-      for (let i = 0; i < 120; i++) {
-        ps = rig.step(1, 1 / 60);
-        if (!ps.isVaulting) break;
-      }
-      assert.equal(ps.isVaulting, false);
+      assert.equal(ps.isVaulting, false, 'Left-click must not trigger vault');
 
       const ladder = rig.built.ladders[0];
       rig.teleport(ladder.bottomX, ladder.bottomY, ladder.bottomZ, ladder.intoYaw, 0.2);
@@ -555,12 +542,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       assert.equal(ps.canClimb, true);
       rig.env.canvasElement.emit('pointerdown', { button: 0 });
       ps = rig.step(1, 1 / 60);
-      assert.equal(ps.isClimbing, true, 'Left-click should trigger ladder climb');
-      for (let i = 0; i < 200; i++) {
-        ps = rig.step(1, 1 / 60);
-        if (!ps.isClimbing) break;
-      }
-      assert.equal(ps.isClimbing, false);
+      assert.equal(ps.isClimbing, false, 'Left-click must not trigger ladder climb');
 
       const locker = rig.built.lockers[0];
       rig.teleport(
@@ -573,17 +555,20 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       ps = rig.step(2, 1 / 60);
       assert.equal(ps.canHide, true);
       rig.env.canvasElement.emit('pointerdown', { button: 0 });
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.isLockerAnimating, false);
+      assert.equal(ps.isHiding, false, 'Left-click must not enter hiding spot');
+
+      rig.tapKey('KeyE');
       for (let i = 0; i < 150; i++) {
         ps = rig.step(1, 1 / 60);
         if (!ps.isLockerAnimating) break;
       }
-      assert.equal(ps.isHiding, true, 'Left-click should enter hiding spot');
+      assert.equal(ps.isHiding, true, 'KeyE should enter hiding spot');
       rig.env.canvasElement.emit('pointerdown', { button: 0 });
-      for (let i = 0; i < 150; i++) {
-        ps = rig.step(1, 1 / 60);
-        if (!ps.isLockerAnimating && !ps.isHiding) break;
-      }
-      assert.equal(ps.isHiding, false, 'Left-click should exit hiding spot');
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.isLockerAnimating, false);
+      assert.equal(ps.isHiding, true, 'Left-click must not exit hiding spot');
     } finally {
       rig.dispose();
     }
@@ -595,7 +580,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       // 1) Vault look: mouse sensitivity is heavily weighted, bounded, and pulled back toward center
       rig.teleport(0, 0, 2.98, 0, -0.15);
       rig.step(2, 1 / 60);
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       let ps = rig.step(10, 1 / 60);
       assert.equal(ps.isVaulting, true);
 
@@ -640,7 +625,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       const ladder = rig.built.ladders[0];
       rig.teleport(ladder.bottomX, ladder.bottomY, ladder.bottomZ, ladder.intoYaw, 0.2);
       rig.step(2, 1 / 60);
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       ps = rig.step(25, 1 / 60);
       assert.equal(ps.isClimbing, true);
 
@@ -680,7 +665,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         0,
       );
       rig.step(2, 1 / 60);
-      rig.tapKey('Space');
+      rig.tapKey('KeyE');
       ps = rig.step(15, 1 / 60);
       assert.equal(ps.isLockerAnimating, true);
 
@@ -696,6 +681,49 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
         Math.abs(rig.state.pitch) < 0.02,
         `Expected locker enter pitch offset to pull back toward 0, got ${rig.state.pitch}`,
       );
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('shows pickup prompt when aiming at test item on table and accepts F or LMB without removing it yet', () => {
+    const rig = createFullSceneRig();
+    try {
+      const item = rig.built.pickups[0];
+      assert.ok(item, 'Scene must contain test pickup item on table');
+
+      // Stand south of the table and aim down at the item on the tabletop
+      const camX = item.centerX;
+      const camZ = item.centerZ + 1.15;
+      const dx = item.centerX - camX;
+      const dy = item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      const dz = item.centerZ - camZ;
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      rig.teleport(camX, 0, camZ, 0, pitch);
+
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canPickup, true, 'Should detect pickup prompt when aiming at test item');
+
+      // Press E, F, and LMB: item remains in place and prompt stays active
+      rig.tapKey('KeyE');
+      ps = rig.step(2, 1 / 60);
+      assert.equal(rig.built.pickups.length, 1);
+      assert.equal(ps.canPickup, true, 'Prompt should remain after E while item is not picked up');
+
+      rig.tapKey('KeyF');
+      ps = rig.step(2, 1 / 60);
+      assert.equal(rig.built.pickups.length, 1);
+      assert.equal(ps.canPickup, true, 'Prompt should remain after F while item is not picked up');
+
+      rig.env.canvasElement.emit('pointerdown', { button: 0 });
+      ps = rig.step(2, 1 / 60);
+      assert.equal(rig.built.pickups.length, 1);
+      assert.equal(ps.canPickup, true, 'Prompt should remain after LMB while item is not picked up');
+
+      // Looking away clears canPickup
+      rig.teleport(camX, 0, camZ, Math.PI, 0);
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canPickup, false, 'Prompt should clear when looking away from test item');
     } finally {
       rig.dispose();
     }

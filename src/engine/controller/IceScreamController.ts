@@ -7,6 +7,7 @@ import {
   HidingCabinet,
   HidingChest,
   HidingLocker,
+  PickupItem,
   SceneDoor,
   VaultWall,
 } from '../types';
@@ -21,6 +22,7 @@ import { LadderHandler } from './ladder';
 import { stepFreeLocomotion } from './locomotion';
 import { LockerHandler } from './locker';
 import { applyCameraZoom, RaySyncState, syncCameraPose } from './math';
+import { PickupHandler } from './pickup';
 import {
   createDefaultControllerState,
   createInitialMotionState,
@@ -43,6 +45,7 @@ export class IceScreamController {
   private readonly chests: HidingChest[];
   private readonly ladders: ClimbLadder[];
   private readonly doors: SceneDoor[];
+  private readonly pickups: PickupItem[];
   private readonly raycaster = new THREE.Raycaster();
   private readonly raySync: RaySyncState = { ready: false };
 
@@ -56,6 +59,7 @@ export class IceScreamController {
   private readonly chest = new ChestHandler();
   private readonly ladder = new LadderHandler();
   private readonly door = new DoorHandler();
+  private readonly pickup = new PickupHandler();
   private readonly input: ControllerInputHandler;
 
   constructor(
@@ -69,6 +73,7 @@ export class IceScreamController {
     ladders: ClimbLadder[],
     doors: SceneDoor[],
     chests: HidingChest[] = [],
+    pickups: PickupItem[] = [],
   ) {
     this.camera = camera;
     this.colliders = colliders;
@@ -79,6 +84,7 @@ export class IceScreamController {
     this.chests = chests;
     this.ladders = ladders;
     this.doors = doors;
+    this.pickups = pickups;
 
     this.camera.fov = CONTROLLER_CONSTANTS.FOV;
     this.camera.rotation.order = 'YXZ';
@@ -114,13 +120,14 @@ export class IceScreamController {
     this.syncCamera();
   }
 
-  // Note: F (KeyF) handles doors/pickups, vaulting, hiding/exiting, and ladder climbing; Space handles vault/climb/hide/exit; W exits hiding spots; Click triggers any action.
+  // Note: E / F handle all actions; Space handles vault/climb/hide/exit; W exits hiding spots; LMB (Click) handles item pickup only.
   private handleInteract(trigger: InteractTrigger): void {
     const canExitHiding =
-      trigger === 'space' || trigger === 'click' || trigger === 'w' || trigger === 'f';
-    const canVault = trigger === 'space' || trigger === 'click' || trigger === 'f';
-    const canDoorOrPickup = trigger === 'f' || trigger === 'click';
-    const canHideOrLadder = trigger === 'space' || trigger === 'click' || trigger === 'f';
+      trigger === 'space' || trigger === 'w' || trigger === 'e' || trigger === 'f';
+    const canVault = trigger === 'space' || trigger === 'e' || trigger === 'f';
+    const canDoor = trigger === 'e' || trigger === 'f';
+    const canPickup = trigger === 'e' || trigger === 'f' || trigger === 'click';
+    const canHideOrLadder = trigger === 'space' || trigger === 'e' || trigger === 'f';
 
     if (this.locker.phase === 'hidden') {
       if (canExitHiding) this.locker.tryExit(this.state);
@@ -142,7 +149,10 @@ export class IceScreamController {
     if (canVault && !this.state.isCrouchBlocked) {
       if (this.vault.tryStart(this.camera, this.raycaster, this.state, this.vaultWalls)) return;
     }
-    if (canDoorOrPickup && this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) {
+    if (canPickup && this.pickup.tryInteract(this.camera, this.raycaster, this.pickups)) {
+      return;
+    }
+    if (canDoor && this.door.tryToggle(this.camera, this.raycaster, this.doors, this.state)) {
       return;
     }
     if (!canHideOrLadder) return;
@@ -175,6 +185,7 @@ export class IceScreamController {
     ps.isCabinetAnimating = false;
     ps.isBedAnimating = false;
     ps.isChestAnimating = false;
+    ps.canPickup = false;
     ps.canDoorOpen = false;
     ps.canDoorClose = false;
     ps.isDoorAnimating = this.door.isAnyAnimating;
@@ -295,6 +306,7 @@ export class IceScreamController {
     this.raySync.ready = false;
     this.vault.activeCandidate = null;
     this.door.activeCandidate = null;
+    this.pickup.activeCandidate = null;
     this.ladder.activeCandidate = null;
     this.locker.activeCandidate = null;
     this.cabinet.activeCandidate = null;
@@ -302,6 +314,7 @@ export class IceScreamController {
     this.chest.activeCandidate = null;
 
     if ((this.vault.activeCandidate = this.vault.findCandidate(this.camera, this.raycaster, s, this.vaultWalls, this.raySync))) return;
+    if ((this.pickup.activeCandidate = this.pickup.findCandidate(this.camera, this.raycaster, this.pickups, this.raySync))) return;
     if ((this.door.activeCandidate = this.door.findCandidate(this.camera, this.raycaster, this.doors, this.raySync))) return;
     if ((this.ladder.activeCandidate = this.ladder.findCandidate(this.camera, this.raycaster, s, this.ladders, this.raySync))) return;
     if ((this.locker.activeCandidate = this.locker.findCandidate(this.camera, this.raycaster, s, this.lockers, this.raySync))) return;
@@ -488,6 +501,7 @@ export class IceScreamController {
       s.velY < -CONTROLLER_CONSTANTS.FALL_POSTURE_MIN_SPEED &&
       s.fallPeakY - s.feetY > CONTROLLER_CONSTANTS.FALL_POSTURE_MIN_DROP;
     ps.canClimb = this.ladder.activeCandidate !== null;
+    ps.canPickup = this.pickup.activeCandidate !== null;
     ps.canDoorOpen = doorCandidate !== null && !doorCandidate.isOpen;
     ps.canDoorClose = doorCandidate !== null && doorCandidate.isOpen;
     return ps;

@@ -125,6 +125,15 @@ export interface SceneDoor {
   interactMeshes: THREE.Object3D[];
 }
 
+export interface PickupItem {
+  id: string;
+  label: string;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  interactMeshes: THREE.Object3D[];
+}
+
 export interface ControllerState {
   isCrouched: boolean;
   isFalling: boolean;
@@ -143,6 +152,7 @@ export interface ControllerState {
   isCabinetAnimating: boolean;
   isBedAnimating: boolean;
   isChestAnimating: boolean;
+  canPickup: boolean;
   canDoorOpen: boolean;
   canDoorClose: boolean;
   isDoorAnimating: boolean;

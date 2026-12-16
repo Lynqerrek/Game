@@ -1,10 +1,10 @@
-export type InteractTrigger = 'space' | 'f' | 'w' | 'click';
+export type InteractTrigger = 'space' | 'e' | 'f' | 'w' | 'click';
 
 export interface InputCallbacks {
   canToggleCrouch: () => boolean;
   onToggleCrouch: () => void;
   canInteract: () => boolean;
-  // Note: KeyF is the interact / pickup key (e.g. doors, pickups); Space handles vault/climb/hide/exit; Click handles any action.
+  // Note: KeyE / KeyF handle all actions; Space handles vault/climb/hide/exit; KeyW exits hiding spots; Click (LMB) handles item pickup.
   onInteract: (trigger: InteractTrigger) => void;
   canLook: () => boolean;
   onLookDelta: (dx: number, dy: number) => void;
@@ -106,13 +106,19 @@ export class ControllerInputHandler {
       this.callbacks.onToggleCrouch();
     }
     if (
-      (e.code === 'Space' || e.code === 'KeyF' || e.code === 'KeyW') &&
+      (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'KeyW') &&
       !e.repeat &&
       this.callbacks.canInteract()
     ) {
       if (e.code === 'Space') e.preventDefault();
       this.callbacks.onInteract(
-        e.code === 'KeyF' ? 'f' : e.code === 'KeyW' ? 'w' : 'space',
+        e.code === 'KeyE'
+          ? 'e'
+          : e.code === 'KeyF'
+            ? 'f'
+            : e.code === 'KeyW'
+              ? 'w'
+              : 'space',
       );
     }
   }

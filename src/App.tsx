@@ -24,6 +24,7 @@ export default function App() {
     isCabinetAnimating: false,
     isBedAnimating: false,
     isChestAnimating: false,
+    canPickup: false,
     canDoorOpen: false,
     canDoorClose: false,
     isDoorAnimating: false,

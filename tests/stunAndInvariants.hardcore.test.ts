@@ -197,7 +197,7 @@ describe('Hardcore Fall Stun, Extreme Delta Guards & Chaos Fuzzing', () => {
       // Also test negative dt mid-animation (e.g., during vault)
       rig.teleport(0, 0, 2.98, 0, 0);
       rig.step(2, 1 / 60);
-      rig.tapKey('Space');
+      rig.tapKey('KeyF');
       rig.step(5, 1 / 60);
       rig.step(1, -0.5);
       rig.step(1, Number.NaN);
@@ -257,7 +257,7 @@ describe('Hardcore Fall Stun, Extreme Delta Guards & Chaos Fuzzing', () => {
 
         // Random crouch & interact spam
         if (rng() < 0.05) rig.tapKey('KeyC');
-        if (rng() < 0.08) rig.tapKey(rng() < 0.5 ? 'KeyF' : 'Space');
+        if (rng() < 0.08) rig.tapKey(rng() < 0.5 ? 'KeyF' : 'KeyE');
 
         // Variable jittery frame delta (60Hz -> 20Hz spikes)
         const dt = 0.008 + rng() * 0.042;

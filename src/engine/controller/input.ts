@@ -1,10 +1,10 @@
-export type InteractTrigger = 'space' | 'e' | 'f' | 'w';
+export type InteractTrigger = 'space' | 'e' | 'f' | 'w' | 'r';
 
 export interface InputCallbacks {
   canToggleCrouch: () => boolean;
   onToggleCrouch: () => void;
   canInteract: () => boolean;
-  // Note: KeyE / KeyF / Space handle actions; KeyW also exits hiding spots.
+  // Note: KeyE / KeyF / Space handle actions; KeyR handles hiding; KeyW exits hiding spots.
   onInteract: (trigger: InteractTrigger) => void;
   canLook: () => boolean;
   onLookDelta: (dx: number, dy: number) => void;
@@ -118,7 +118,7 @@ export class ControllerInputHandler {
       this.callbacks.onToggleCrouch();
     }
     if (
-      (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'KeyW') &&
+      (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'KeyW' || e.code === 'KeyR') &&
       !e.repeat &&
       this.callbacks.canInteract()
     ) {
@@ -130,7 +130,9 @@ export class ControllerInputHandler {
             ? 'f'
             : e.code === 'KeyW'
               ? 'w'
-              : 'space',
+              : e.code === 'KeyR'
+                ? 'r'
+                : 'space',
       );
     }
     if (e.code === 'KeyQ' && !e.repeat && this.callbacks.canDrop?.()) {

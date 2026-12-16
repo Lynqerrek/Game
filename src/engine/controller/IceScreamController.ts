@@ -163,6 +163,7 @@ export class IceScreamController {
 
   private finishUpdate(dt: number, ps: ControllerState, isConcealed: boolean): ControllerState {
     this.systems.pickup.updateHeld(dt, this.state, isConcealed);
+    this.systems.pickup.updateGlow(dt, this.refs.pickups, isConcealed);
     ps.hasHeldItem = this.systems.pickup.heldItem !== null;
     return ps;
   }

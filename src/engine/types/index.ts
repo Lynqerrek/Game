@@ -126,6 +126,10 @@ export interface SceneDoor {
   interactMeshes: THREE.Object3D[];
 }
 
+export interface PickupGlowHandle {
+  update: (dt: number, elapsed: number, isHeld: boolean, isTargeted: boolean) => void;
+}
+
 export interface PickupItem {
   id: string;
   label: string;
@@ -143,6 +147,7 @@ export interface PickupItem {
   mesh: THREE.Object3D;
   hitMesh: THREE.Object3D;
   interactMeshes: THREE.Object3D[];
+  glow?: PickupGlowHandle;
   isHeld?: boolean;
 }
 

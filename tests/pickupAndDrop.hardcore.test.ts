@@ -706,4 +706,92 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
       rig.dispose();
     }
   });
+
+  it('renders 2D Granny-style glimmer strictly under item silhouette without changing item color', () => {
+    const rig = createFullSceneRig();
+    try {
+      const item = rig.built.pickups[0];
+      assert.ok(item.glow, 'Pickup item should attach a Granny glow handle');
+
+      const visibleItemMeshes: THREE.Mesh[] = [];
+      const glimmerSprites: THREE.Sprite[] = [];
+      item.mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh && child !== item.hitMesh) {
+          visibleItemMeshes.push(child);
+        } else if (child instanceof THREE.Sprite && child.userData.isGlimmer) {
+          glimmerSprites.push(child);
+        }
+      });
+      assert.equal(visibleItemMeshes.length, 1, 'Item should keep its single solid body mesh');
+      assert.equal(glimmerSprites.length, 1, 'Item should carry one 2D glimmer sprite');
+
+      const bodyMesh = visibleItemMeshes[0];
+      const bodyMat = bodyMesh.material as THREE.MeshStandardMaterial;
+      const sprite = glimmerSprites[0];
+      const spriteMat = sprite.material as THREE.SpriteMaterial;
+
+      // Item color must remain completely unchanged (no emissive or color tinting)
+      assert.equal(bodyMat.emissive.getHex(), 0x000000, 'Item emissive must stay untouched');
+      assert.equal(bodyMat.emissiveIntensity, 1, 'Item emissiveIntensity must remain at untouched default');
+
+      // Stencil masking ensures the 2D sprite renders strictly behind the item pixels
+      assert.equal(bodyMat.stencilWrite, true);
+      assert.equal(bodyMat.stencilFunc, THREE.AlwaysStencilFunc);
+      assert.equal(bodyMat.stencilZPass, THREE.ReplaceStencilOp);
+      assert.equal(spriteMat.stencilWrite, true);
+      assert.equal(spriteMat.stencilWriteMask, 0x00);
+      assert.equal(spriteMat.stencilFunc, THREE.NotEqualStencilFunc);
+      assert.equal(spriteMat.stencilRef, bodyMat.stencilRef);
+      assert.equal(spriteMat.depthTest, true);
+      assert.equal(spriteMat.depthWrite, false);
+      assert.ok(
+        sprite.renderOrder > bodyMesh.renderOrder,
+        `Glimmer sprite (renderOrder=${sprite.renderOrder}) must draw after item stencil stamp (${bodyMesh.renderOrder})`,
+      );
+
+      // Resting untargeted in world: 2D sprite pulses cleanly in opacity & scale
+      rig.teleport(0, 0, 8, Math.PI, 0);
+      rig.step(5, 1 / 60);
+      const opacities: number[] = [];
+      const scales: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        rig.step(3, 1 / 60);
+        opacities.push(spriteMat.opacity);
+        scales.push(sprite.scale.x);
+      }
+      const minIdle = Math.min(...opacities);
+      const maxIdle = Math.max(...opacities);
+      const scaleSpan = Math.max(...scales) - Math.min(...scales);
+      assert.equal(sprite.visible, true);
+      assert.ok(minIdle > 0.3, `Idle 2D glimmer should stay visible, min=${minIdle}`);
+      assert.ok(maxIdle - minIdle > 0.1, `Idle 2D glimmer should pulse opacity, span=${maxIdle - minIdle}`);
+      assert.ok(scaleSpan > 0.02, `Idle 2D glimmer should pulse scale, span=${scaleSpan}`);
+
+      // Aim directly at item -> 2D glimmer brightens
+      const dy = item.centerY - rig.state.currentEyeHeight;
+      rig.teleport(item.centerX, 0, item.centerZ + 1.15, 0, Math.atan2(dy, 1.15));
+      const psTarget = rig.step(35, 1 / 60);
+      assert.equal(psTarget.canPickup, true);
+      assert.ok(
+        spriteMat.opacity > maxIdle + 0.08,
+        `Targeted 2D glimmer should brighten (opacity=${spriteMat.opacity}, maxIdle=${maxIdle})`,
+      );
+
+      // Pick up item -> 2D glimmer hides immediately while held in hand viewmodel
+      rig.tapKey('KeyE');
+      const psHeld = rig.step(20, 1 / 60);
+      assert.equal(psHeld.hasHeldItem, true);
+      assert.equal(sprite.visible, false, 'Held item must hide 2D glimmer');
+      assert.equal(spriteMat.opacity, 0, 'Held item glimmer opacity must be 0');
+      assert.equal(bodyMat.emissive.getHex(), 0x000000, 'Held item color must stay unchanged');
+
+      // Drop back into world -> 2D glimmer resumes
+      rig.tapKey('KeyQ');
+      rig.step(25, 1 / 60);
+      assert.equal(sprite.visible, true, 'Dropped item 2D glimmer must reappear');
+      assert.ok(spriteMat.opacity > 0.3, 'Dropped item glimmer opacity must resume');
+    } finally {
+      rig.dispose();
+    }
+  });
 });

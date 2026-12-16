@@ -298,4 +298,87 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
       rig.dispose();
     }
   });
+
+  it('uses KeyR to enter and exit hiding spots without triggering non-hiding actions', () => {
+    const rig = createFullSceneRig();
+    try {
+      const waitFrames = (maxFrames: number, done: (ps: ReturnType<typeof rig.step>) => boolean) => {
+        let ps = rig.step(1, 1 / 60);
+        for (let i = 0; i < maxFrames && !done(ps); i++) {
+          ps = rig.step(1, 1 / 60);
+        }
+        return ps;
+      };
+
+      // KeyR enters & exits locker
+      const locker = rig.built.lockers[0];
+      rig.teleport(locker.centerX + locker.outX * 1.4, 0, locker.centerZ + locker.outZ * 1.4, locker.intoYaw, 0);
+      assert.equal(rig.step(2, 1 / 60).canHide, true);
+      rig.tapKey('KeyR');
+      let ps = waitFrames(150, (s) => !s.isLockerAnimating);
+      assert.equal(ps.isHiding, true, 'KeyR should enter locker');
+      rig.tapKey('KeyR');
+      ps = waitFrames(150, (s) => !s.isLockerAnimating && !s.isHiding);
+      assert.equal(ps.isHiding, false, 'KeyR should exit locker');
+
+      // KeyR enters & exits cabinet
+      const cab = rig.built.cabinets[0];
+      rig.teleport(cab.centerX + cab.outX * 1.4, 0, cab.centerZ + cab.outZ * 1.4, cab.intoYaw, -0.4);
+      assert.equal(rig.step(2, 1 / 60).canHide, true);
+      rig.tapKey('KeyR');
+      ps = waitFrames(160, (s) => !s.isCabinetAnimating);
+      assert.equal(ps.isHiding, true, 'KeyR should enter cabinet');
+      rig.tapKey('KeyR');
+      ps = waitFrames(160, (s) => !s.isCabinetAnimating && !s.isHiding);
+      assert.equal(ps.isHiding, false, 'KeyR should exit cabinet');
+
+      // KeyR enters & exits under bed
+      const bed = rig.built.beds[0];
+      rig.teleport(bed.centerX + bed.sideX * (bed.halfW + 0.7), 0, bed.centerZ, Math.PI * 0.5, -0.45);
+      assert.equal(rig.step(2, 1 / 60).canHide, true);
+      rig.tapKey('KeyR');
+      ps = waitFrames(160, (s) => !s.isBedAnimating);
+      assert.equal(ps.isBedHiding, true, 'KeyR should enter under bed');
+      rig.tapKey('KeyR');
+      ps = waitFrames(160, (s) => !s.isBedAnimating && !s.isHiding);
+      assert.equal(ps.isBedHiding, false, 'KeyR should exit under bed');
+
+      // KeyR enters & exits chest
+      const chest = rig.built.chests[0];
+      rig.teleport(
+        chest.centerX + chest.outX * chest.frontAnchorDist,
+        0,
+        chest.centerZ + chest.outZ * chest.frontAnchorDist,
+        chest.intoYaw,
+        -0.55,
+      );
+      assert.equal(rig.step(2, 1 / 60).canHide, true);
+      rig.tapKey('KeyR');
+      ps = waitFrames(160, (s) => !s.isChestAnimating);
+      assert.equal(ps.isChestHiding, true, 'KeyR should enter chest');
+      rig.tapKey('KeyR');
+      ps = waitFrames(160, (s) => !s.isChestAnimating && !s.isHiding);
+      assert.equal(ps.isChestHiding, false, 'KeyR should exit chest');
+
+      // KeyR must NOT trigger pickup, door, vault, or ladder
+      const item = rig.built.pickups[0];
+      rig.teleport(item.centerX, 0, item.centerZ + 1.15, 0, Math.atan2(item.centerY - 1.49, 1.15));
+      assert.equal(rig.step(2, 1 / 60).canPickup, true);
+      rig.tapKey('KeyR');
+      assert.equal(rig.step(2, 1 / 60).hasHeldItem, false, 'KeyR must not pick up item');
+
+      const door = rig.built.doors[0];
+      rig.teleport(door.centerX, 0, door.centerZ + 1.1, 0, -0.1);
+      assert.equal(rig.step(2, 1 / 60).canDoorOpen, true);
+      rig.tapKey('KeyR');
+      assert.equal(rig.step(2, 1 / 60).isDoorAnimating, false, 'KeyR must not open door');
+
+      rig.teleport(0, 0, 2.98, 0, -0.15);
+      assert.equal(rig.step(2, 1 / 60).canVault, true);
+      rig.tapKey('KeyR');
+      assert.equal(rig.step(2, 1 / 60).isVaulting, false, 'KeyR must not trigger vault');
+    } finally {
+      rig.dispose();
+    }
+  });
 });

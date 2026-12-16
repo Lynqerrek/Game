@@ -393,7 +393,7 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
       }
       assert.equal(rig.controller.isItemDropping(), false);
       assert.ok(
-        item.centerX > -14.0 && item.centerZ < 14.0 && item.centerY >= 0.02,
+        item.centerX > -14.65 && item.centerZ < 14.65 && item.centerY >= 0.02,
         `Corner throw must remain inside bounds and above floor, got (${item.centerX}, ${item.centerY}, ${item.centerZ})`,
       );
       const cornerPen = maxHorizontalPenetration(

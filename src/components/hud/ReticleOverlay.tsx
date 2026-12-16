@@ -22,7 +22,7 @@ function getCenterPrompt(s: ControllerState): string | null {
   if (s.canDoorOpen) return 'E / F / Space · Open';
   if (s.canDoorClose) return 'E / F / Space · Close';
   if (s.canClimb) return 'E / F / Space · Climb';
-  if (s.canHide) return 'E / F / Space · Hide';
+  if (s.canHide) return 'E / F / R / Space · Hide';
   return null;
 }
 
@@ -88,7 +88,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       {showExitPrompt && (
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
-            E / F / W / Space · Exit
+            E / F / R / W / Space · Exit
           </div>
         </div>
       )}

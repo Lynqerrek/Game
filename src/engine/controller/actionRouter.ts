@@ -80,7 +80,7 @@ export function routeInteractTrigger(
   refs: ControllerSceneRefs,
 ): void {
   const canExitHiding =
-    trigger === 'space' || trigger === 'w' || trigger === 'e' || trigger === 'f';
+    trigger === 'space' || trigger === 'w' || trigger === 'e' || trigger === 'f' || trigger === 'r';
   const canAct = trigger === 'space' || trigger === 'e' || trigger === 'f';
 
   if (sys.locker.phase === 'hidden') {
@@ -97,6 +97,16 @@ export function routeInteractTrigger(
   }
   if (sys.chest.phase === 'hidden') {
     if (canExitHiding) sys.chest.tryExit(state);
+    return;
+  }
+
+  if (trigger === 'r') {
+    if (!state.isCrouchBlocked) {
+      if (sys.locker.tryEnter(camera, raycaster, state, refs.lockers)) return;
+      if (sys.chest.tryEnter(camera, raycaster, state, refs.chests)) return;
+    }
+    if (sys.cabinet.tryEnter(camera, raycaster, state, refs.cabinets)) return;
+    sys.bed.tryEnter(camera, raycaster, state, refs.beds);
     return;
   }
 

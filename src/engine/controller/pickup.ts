@@ -26,6 +26,7 @@ export class PickupHandler {
   private readonly viewModel = new HeldViewModelAnimator();
   private worldScene: THREE.Scene | null = null;
   private safeAnchor: SafeAnchor | null = null;
+  private glowClock = 0;
 
   constructor() {
     this.heldPivot.rotation.order = 'YXZ';
@@ -155,6 +156,7 @@ export class PickupHandler {
 
     item.isHeld = true;
     item.hitMesh.visible = false;
+    item.glow?.update(0, this.glowClock, true, false);
 
     item.mesh.matrixAutoUpdate = true;
     item.mesh.position.set(0, 0, 0);
@@ -191,6 +193,19 @@ export class PickupHandler {
     stepWorldDrops(dt, this.activeDrops, colliders, this.nearbyColliders, (item) =>
       this.recoverItem(item, colliders),
     );
+  }
+
+  public updateGlow(dt: number, pickups: PickupItem[], isConcealed: boolean): void {
+    if (dt > 0) this.glowClock += dt;
+    for (let i = 0; i < pickups.length; i++) {
+      const item = pickups[i];
+      item.glow?.update(
+        dt,
+        this.glowClock,
+        Boolean(item.isHeld),
+        !isConcealed && this.activeCandidate === item,
+      );
+    }
   }
 
   public updateHeld(dt: number, state: PlayerMotionState, isConcealed: boolean): void {

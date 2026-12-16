@@ -193,7 +193,7 @@ export function spawnItemDrop(
   item.hitMesh.visible = true;
   item.mesh.matrixAutoUpdate = true;
   item.mesh.traverse((child) => {
-    if ((child as THREE.Mesh).isMesh && child !== item.hitMesh) {
+    if ((child as THREE.Mesh).isMesh && child !== item.hitMesh && !child.userData.noShadow) {
       child.castShadow = true;
     }
   });

@@ -9,6 +9,7 @@ import {
   ResourceTracker,
   SharedSceneMaterials,
 } from './meshHelpers';
+import { attachGrannyItemGlow } from './pickupGlow';
 
 export interface TableWithTestItemBuildContext {
   scene: THREE.Scene;
@@ -79,12 +80,19 @@ export function buildTableWithTestItem({
   brickGroup.updateMatrix();
   group.add(brickGroup);
 
-  mergeStaticParts(
+  const brickMesh = mergeStaticParts(
     track,
     brickGroup,
     [makeBoxPart(0, 0, 0, brickW, brickH, brickD)],
     matBlackBrick,
   );
+
+  const glow = attachGrannyItemGlow({
+    track,
+    parent: brickGroup,
+    itemMeshes: [brickMesh],
+    size: Math.max(brickW, brickD),
+  });
 
   // Invisible raycast hitbox around the black brick (parented to brickGroup so it moves on drop)
   const hitMesh = attachInvisibleHitBox(
@@ -120,6 +128,7 @@ export function buildTableWithTestItem({
     mesh: brickGroup,
     hitMesh,
     interactMeshes: [hitMesh],
+    glow,
     isHeld: false,
   });
 }

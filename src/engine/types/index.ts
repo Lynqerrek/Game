@@ -131,7 +131,14 @@ export interface PickupItem {
   centerX: number;
   centerY: number;
   centerZ: number;
+  halfWidth?: number;
+  halfHeight?: number;
+  halfDepth?: number;
+  radius?: number;
+  mesh: THREE.Object3D;
+  hitMesh: THREE.Object3D;
   interactMeshes: THREE.Object3D[];
+  isHeld?: boolean;
 }
 
 export interface ControllerState {
@@ -153,6 +160,7 @@ export interface ControllerState {
   isBedAnimating: boolean;
   isChestAnimating: boolean;
   canPickup: boolean;
+  hasHeldItem: boolean;
   canDoorOpen: boolean;
   canDoorClose: boolean;
   isDoorAnimating: boolean;

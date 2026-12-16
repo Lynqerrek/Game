@@ -17,10 +17,10 @@ function getCenterPrompt(s: ControllerState): string | null {
   ) {
     return null;
   }
+  if (s.canPickup) return 'E / F / Space · Pickup';
   if (s.canVault) return 'E / F / Space · Vault';
-  if (s.canPickup) return 'E / F / LMB · Pickup';
-  if (s.canDoorOpen) return 'E / F · Open';
-  if (s.canDoorClose) return 'E / F · Close';
+  if (s.canDoorOpen) return 'E / F / Space · Open';
+  if (s.canDoorClose) return 'E / F / Space · Close';
   if (s.canClimb) return 'E / F / Space · Climb';
   if (s.canHide) return 'E / F / Space · Hide';
   return null;
@@ -34,6 +34,17 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
     !state.isCabinetAnimating &&
     !state.isBedAnimating &&
     !state.isChestAnimating;
+  const showDropPrompt =
+    state.hasHeldItem &&
+    !showExitPrompt &&
+    !state.isHiding &&
+    !state.isLockerAnimating &&
+    !state.isCabinetAnimating &&
+    !state.isBedAnimating &&
+    !state.isChestAnimating &&
+    !state.isVaulting &&
+    !state.isClimbing &&
+    !state.isHardLanding;
 
   return (
     <>
@@ -78,6 +89,14 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
             E / F / W / Space · Exit
+          </div>
+        </div>
+      )}
+
+      {showDropPrompt && (
+        <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
+          <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
+            Q to drop
           </div>
         </div>
       )}

@@ -117,6 +117,7 @@ export function createDefaultControllerState(): ControllerState {
     isBedAnimating: false,
     isChestAnimating: false,
     canPickup: false,
+    hasHeldItem: false,
     canDoorOpen: false,
     canDoorClose: false,
     isDoorAnimating: false,

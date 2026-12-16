@@ -121,6 +121,8 @@ export function installMockDomEnv(): MockDomEnv {
 export interface ControllerTestRig {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  viewModelScene: THREE.Scene;
+  viewModelCamera: THREE.PerspectiveCamera;
   built: BuiltScene;
   controller: IceScreamController;
   state: PlayerMotionState;
@@ -140,6 +142,15 @@ export function createFullSceneRig(): ControllerTestRig {
   const env = installMockDomEnv();
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(CONTROLLER_CONSTANTS.FOV, 16 / 9, 0.08, 120);
+  scene.add(camera);
+  const viewModelScene = new THREE.Scene();
+  const viewModelCamera = new THREE.PerspectiveCamera(
+    CONTROLLER_CONSTANTS.VIEWMODEL_FOV,
+    16 / 9,
+    0.02,
+    5,
+  );
+  viewModelScene.add(viewModelCamera);
   const mockRenderer = {
     capabilities: {
       getMaxAnisotropy: () => 4,
@@ -159,6 +170,7 @@ export function createFullSceneRig(): ControllerTestRig {
     built.doors,
     built.chests,
     built.pickups,
+    viewModelCamera,
   );
 
   // Enable pointer lock so mouse look deltas work cleanly in simulation
@@ -172,6 +184,8 @@ export function createFullSceneRig(): ControllerTestRig {
     for (let i = 0; i < frames; i++) {
       lastPublicState = controller.update(dt);
       scene.updateMatrixWorld(false);
+      viewModelCamera.quaternion.copy(camera.quaternion);
+      viewModelScene.updateMatrixWorld(false);
     }
     return lastPublicState;
   };
@@ -222,6 +236,8 @@ export function createFullSceneRig(): ControllerTestRig {
   return {
     scene,
     camera,
+    viewModelScene,
+    viewModelCamera,
     built,
     controller,
     state: internalState,

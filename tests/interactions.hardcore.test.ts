@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as THREE from 'three';
 import { CONTROLLER_CONSTANTS } from '../src/engine/controller/constants';
 import {
   assertAllFinite,
@@ -489,14 +490,30 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       // Stand south of door facing north (yaw=0)
       rig.teleport(door.centerX, 0, door.centerZ + 1.1, 0, -0.1);
       let ps = rig.step(2, 1 / 60);
-      assert.equal(ps.canDoorOpen, true, 'Should prompt F · Open');
+      assert.equal(ps.canDoorOpen, true, 'Should prompt E / F / Space · Open');
 
-      // Space should NOT toggle door (door is E / F / Click only)
+      // Press Space to open door, then close it back with Space
       rig.tapKey('Space');
+      for (let i = 0; i < 60; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isDoorAnimating) break;
+      }
+      assert.equal(door.isOpen, true, 'Space should open door');
+      assert.ok(door.doorPivot.rotation.y > 0, 'Door should swing away from south player (+angle)');
+
+      rig.teleport(door.centerX, 0, door.centerZ + 1.1, Math.PI * 0.14, -0.1);
       ps = rig.step(2, 1 / 60);
-      assert.equal(door.isAnimating, false, 'Space must not trigger door');
+      assert.equal(ps.canDoorClose, true, 'Should prompt E / F / Space · Close');
+      rig.tapKey('Space');
+      for (let i = 0; i < 60; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isDoorAnimating) break;
+      }
+      assert.equal(door.isOpen, false, 'Space should close door');
 
       // Press E to open door
+      rig.teleport(door.centerX, 0, door.centerZ + 1.1, 0, -0.1);
+      ps = rig.step(2, 1 / 60);
       rig.tapKey('KeyE');
       for (let i = 0; i < 60; i++) {
         ps = rig.step(1, 1 / 60);
@@ -508,7 +525,7 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       // Step directly inside the doorway frame, look at the open door leaf (hinge -X, swung -Z), and press F to close on self
       rig.teleport(door.centerX, 0, door.centerZ, Math.PI * 0.25, -0.1);
       ps = rig.step(2, 1 / 60);
-      assert.equal(ps.canDoorClose, true, 'Should prompt F · Close');
+      assert.equal(ps.canDoorClose, true, 'Should prompt E / F / Space · Close');
 
       rig.tapKey('KeyF');
       for (let i = 0; i < 60; i++) {
@@ -710,13 +727,10 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
     }
   });
 
-  it('shows pickup prompt when aiming at test item on table and accepts F or LMB without removing it yet', () => {
-    const rig = createFullSceneRig();
-    try {
+  it('picks up test item with E, F, or Space (not LMB) and holds it in Granny-style camera viewmodel', () => {
+    const aimAtItem = (rig: ReturnType<typeof createFullSceneRig>) => {
       const item = rig.built.pickups[0];
       assert.ok(item, 'Scene must contain test pickup item on table');
-
-      // Stand south of the table and aim down at the item on the tabletop
       const camX = item.centerX;
       const camZ = item.centerZ + 1.15;
       const dx = item.centerX - camX;
@@ -724,30 +738,326 @@ describe('Hardcore Interactions (Vault, Ladder, Lockers, Cabinets, Bed, Doors)',
       const dz = item.centerZ - camZ;
       const pitch = Math.atan2(dy, Math.hypot(dx, dz));
       rig.teleport(camX, 0, camZ, 0, pitch);
+      return item;
+    };
 
-      let ps = rig.step(2, 1 / 60);
-      assert.equal(ps.canPickup, true, 'Should detect pickup prompt when aiming at test item');
+    // Verify LMB click never triggers item pickup (neither unlocked nor pointer-locked)
+    {
+      const rig = createFullSceneRig();
+      try {
+        aimAtItem(rig);
+        let ps = rig.step(2, 1 / 60);
+        assert.equal(ps.canPickup, true);
+        rig.env.canvasElement.emit('pointerdown', { button: 0, pointerId: 1 });
+        rig.env.windowTarget.emit('pointerup', { button: 0, pointerId: 1 });
+        ps = rig.step(2, 1 / 60);
+        assert.equal(ps.hasHeldItem, false, 'LMB must not pick up item');
+      } finally {
+        rig.dispose();
+      }
+    }
 
-      // Press E, F, and LMB: item remains in place and prompt stays active
+    for (const trigger of ['KeyE', 'KeyF', 'Space'] as const) {
+      const rig = createFullSceneRig();
+      try {
+        const item = aimAtItem(rig);
+        let ps = rig.step(2, 1 / 60);
+        assert.equal(ps.canPickup, true, `Should detect pickup prompt before ${trigger}`);
+        assert.equal(ps.hasHeldItem, false);
+
+        rig.tapKey(trigger);
+
+        ps = rig.step(1, 1 / 60);
+        assert.equal(ps.hasHeldItem, true, `${trigger} should pick up item`);
+        assert.equal(ps.canPickup, false, 'Pickup prompt should clear once item is held');
+        assert.equal(item.isHeld, true);
+        assert.equal(item.hitMesh.visible, false);
+
+        // Item mesh must move into the dedicated viewmodel scene under viewModelCamera (never clips into world walls)
+        const pivot = item.mesh.parent;
+        assert.ok(
+          pivot && pivot.parent === rig.viewModelCamera,
+          'Held item must attach to dedicated viewModelCamera pivot',
+        );
+        let ancestor: THREE.Object3D | null = item.mesh;
+        while (ancestor?.parent) ancestor = ancestor.parent;
+        assert.equal(ancestor, rig.viewModelScene, 'Held item must belong to separate viewModelScene pass');
+        assert.equal(rig.controller.isViewModelVisible(), true);
+
+        // Step through pickup raise-in animation + walking bob and verify valid Granny-style pose & sway
+        rig.keyDown('KeyW');
+        let minWalkX = Infinity;
+        let maxWalkX = -Infinity;
+        for (let i = 0; i < 40; i++) {
+          ps = rig.step(1, 1 / 60);
+          if (i >= 18) {
+            minWalkX = Math.min(minWalkX, pivot.position.x);
+            maxWalkX = Math.max(maxWalkX, pivot.position.x);
+          }
+        }
+        rig.keyUp('KeyW');
+        assertAllFinite(rig, `held walking (${trigger})`);
+        assert.equal(pivot.visible, true);
+        assert.ok(pivot.position.x > 0.12, `Held item should be positioned to the right, got x=${pivot.position.x}`);
+        assert.ok(pivot.position.y < -0.08, `Held item should be in lower hand view, got y=${pivot.position.y}`);
+        assert.ok(pivot.position.z < -0.2, `Held item should sit in front of camera, got z=${pivot.position.z}`);
+        assert.ok(maxWalkX - minWalkX > 0.015, `Expected noticeable walk swing arc, got span=${maxWalkX - minWalkX}`);
+
+        // Settle to idle, then test FOV / zoom invariance (RMB squint & crouch)
+        rig.step(30, 1 / 60);
+        const idleFov = rig.camera.fov;
+        const vmBaseX = pivot.position.x;
+        const vmBaseY = pivot.position.y;
+        rig.env.canvasElement.emit('pointerdown', { button: 2 });
+        rig.step(30, 1 / 60);
+        assert.ok(rig.camera.zoom > 1.2, 'World camera should zoom when squinting');
+        assert.equal(rig.viewModelCamera.fov, CONTROLLER_CONSTANTS.VIEWMODEL_FOV);
+        assert.equal(rig.viewModelCamera.zoom, 1, 'Viewmodel camera zoom must remain invariant');
+        assert.ok(Math.abs(pivot.position.x - vmBaseX) < 0.015);
+        assert.ok(Math.abs(pivot.position.y - vmBaseY) < 0.015);
+        rig.env.windowTarget.emit('pointerup', { button: 2 });
+        rig.step(30, 1 / 60);
+        assert.ok(Math.abs(rig.camera.fov - idleFov) < 0.5);
+
+        // Settle to idle, then test camera-look inertia lag
+        const restX = pivot.position.x;
+        const restY = pivot.position.y;
+        rig.look(120, -90); // turn right + look up -> item should lag left (-x) and down (-y)
+        rig.step(2, 1 / 60);
+        assert.ok(pivot.position.x < restX - 0.008, `Expected look-right lag left, restX=${restX}, x=${pivot.position.x}`);
+        assert.ok(pivot.position.y < restY - 0.006, `Expected look-up lag down, restY=${restY}, y=${pivot.position.y}`);
+        rig.step(40, 1 / 60);
+        assert.ok(Math.abs(pivot.position.x - restX) < 0.012, 'Look sway X should settle smoothly back near rest');
+
+        // Concealing inside locker tucks and hides the held item, then restores it cleanly on exit
+        const locker = rig.built.lockers[0];
+        rig.teleport(
+          locker.centerX + locker.outX * 1.4,
+          0,
+          locker.centerZ + locker.outZ * 1.4,
+          locker.intoYaw,
+          0,
+        );
+        ps = rig.step(2, 1 / 60);
+        assert.equal(ps.canHide, true);
+        rig.tapKey('KeyE');
+        for (let i = 0; i < 150; i++) {
+          ps = rig.step(1, 1 / 60);
+          assertAllFinite(rig, `held locker enter ${i}`);
+          if (!ps.isLockerAnimating) break;
+        }
+        assert.equal(ps.isHiding, true);
+        assert.equal(ps.hasHeldItem, true);
+        assert.equal(pivot.visible, false, 'Held item should tuck away while hiding in locker');
+
+        rig.tapKey('KeyE');
+        for (let i = 0; i < 150; i++) {
+          ps = rig.step(1, 1 / 60);
+          if (!ps.isLockerAnimating && !ps.isHiding) break;
+        }
+        ps = rig.step(30, 1 / 60);
+        assert.equal(ps.isHiding, false);
+        assert.equal(pivot.visible, true, 'Held item should reappear after exiting hiding spot');
+      } finally {
+        rig.dispose();
+      }
+    }
+  });
+
+  it('drops held item with Q safely onto surfaces without clipping through walls and allows re-pickup', () => {
+    const rig = createFullSceneRig();
+    try {
+      const item = rig.built.pickups[0];
+      assert.ok(item);
+
+      const pickUpCurrentItem = () => {
+        const camX = item.centerX;
+        const onTable =
+          item.centerY > 0.5 &&
+          item.centerX > -3.7 &&
+          item.centerX < -1.5 &&
+          item.centerZ > 4.4 &&
+          item.centerZ < 6.0;
+        const camZ = onTable ? Math.max(item.centerZ + 0.85, 6.26) : item.centerZ + 0.85;
+        const dz = camZ - item.centerZ;
+        const dy = item.centerY - rig.state.currentEyeHeight;
+        const pitch = Math.atan2(dy, dz);
+        rig.teleport(camX, 0, camZ, 0, pitch);
+        const ps = rig.step(2, 1 / 60);
+        assert.equal(ps.canPickup, true, `Should detect item at (${item.centerX}, ${item.centerY}, ${item.centerZ})`);
+        rig.tapKey('KeyE');
+        const after = rig.step(2, 1 / 60);
+        assert.equal(after.hasHeldItem, true);
+      };
+
+      // 1) Pick up from table, throw in open space -> arcs forward (> 1.2m), settles on floor, and can be picked back up
+      pickUpCurrentItem();
+      rig.teleport(0, 0, 7.5, 0, -0.1);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyQ');
+      let ps = rig.step(1, 1 / 60);
+      assert.equal(ps.hasHeldItem, false);
+      assert.equal(item.isHeld, false);
+      assert.equal(item.mesh.parent, rig.scene, 'Thrown item must return to world scene');
+
+      let firstTouchFrame = -1;
+      let prevYAfterTouch = Infinity;
+      let bouncedUpAfterTouch = false;
+      let snappedFlatOnFirstTouch = false;
+      for (let i = 0; i < 90; i++) {
+        ps = rig.step(1, 1 / 60);
+        assertAllFinite(rig, `throw open frame ${i}`);
+        if (firstTouchFrame === -1 && item.centerY <= 0.14) {
+          firstTouchFrame = i;
+          snappedFlatOnFirstTouch =
+            Math.abs(item.mesh.rotation.x) < 0.02 && Math.abs(item.mesh.rotation.z) < 0.02;
+          prevYAfterTouch = item.centerY;
+        } else if (firstTouchFrame !== -1) {
+          if (item.centerY > prevYAfterTouch + 0.002) {
+            bouncedUpAfterTouch = true;
+          }
+          prevYAfterTouch = item.centerY;
+        }
+        if (!rig.controller.isItemDropping()) break;
+      }
+      assert.ok(
+        firstTouchFrame > 0 && firstTouchFrame <= 28,
+        `Drop should fall crisply without floating (first touch frame=${firstTouchFrame})`,
+      );
+      assert.equal(
+        snappedFlatOnFirstTouch,
+        false,
+        'Item must NOT instantaneously snap flat on first surface touch',
+      );
+      assert.equal(bouncedUpAfterTouch, false, 'Item must NOT bounce back upward off the floor');
+      assert.equal(rig.controller.isItemDropping(), false, 'Thrown item must settle on floor');
+      assert.ok(7.5 - item.centerZ > 1.0, `Expected throw distance > 1.0m, got ${7.5 - item.centerZ}`);
+      assert.ok(Math.abs(item.centerY - 0.04) < 0.01, `Expected floor rest y=0.04, got ${item.centerY}`);
+      assert.equal(item.hitMesh.visible, true);
+
+      // Walk/look at thrown brick on the floor and pick it back up cleanly
+      rig.teleport(item.centerX, 0, item.centerZ + 0.85, 0, Math.atan2(item.centerY - 1.4, 0.85));
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canPickup, true, 'Should detect thrown item at its new floor position');
       rig.tapKey('KeyE');
       ps = rig.step(2, 1 / 60);
-      assert.equal(rig.built.pickups.length, 1);
-      assert.equal(ps.canPickup, true, 'Prompt should remain after E while item is not picked up');
+      assert.equal(ps.hasHeldItem, true, 'Should pick up thrown item again');
 
-      rig.tapKey('KeyF');
+      // 1b) Throw item onto the vault wall and verify Pickup takes priority over Vault (never gets trapped)
+      rig.teleport(0, 0, 3.15, 0, -0.2);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyQ');
+      for (let i = 0; i < 90; i++) {
+        rig.step(1, 1 / 60);
+        if (!rig.controller.isItemDropping()) break;
+      }
+      const vaultAimDx = item.centerX;
+      const vaultAimDy = item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      const vaultAimDz = item.centerZ - 2.98;
+      rig.teleport(0, 0, 2.98, Math.atan2(-vaultAimDx, -vaultAimDz), Math.atan2(vaultAimDy, Math.hypot(vaultAimDx, vaultAimDz)));
       ps = rig.step(2, 1 / 60);
-      assert.equal(rig.built.pickups.length, 1);
-      assert.equal(ps.canPickup, true, 'Prompt should remain after F while item is not picked up');
+      assert.equal(ps.canPickup, true, 'Pickup must take priority when aiming at item near/on vault wall');
+      assert.equal(ps.canVault, false, 'Vault prompt must not shadow pickup');
+      rig.tapKey('Space');
+      ps = rig.step(2, 1 / 60);
+      assert.equal(ps.hasHeldItem, true, 'Space should pick up item instead of vaulting when aiming at item');
+      assert.equal(ps.isVaulting, false);
 
-      rig.env.canvasElement.emit('pointerdown', { button: 0 });
-      ps = rig.step(2, 1 / 60);
-      assert.equal(rig.built.pickups.length, 1);
-      assert.equal(ps.canPickup, true, 'Prompt should remain after LMB while item is not picked up');
+      // 2) Throw directly into wall (metric wall at z = 11.4): must NOT clip through OR bounce far backward off wall
+      const wallCollider = rig.built.colliders.find(
+        (b) => b.minX < 0 && b.maxX > 0 && b.minZ < 11.4 && b.maxZ > 11.4 && b.maxY >= 2.0,
+      )!;
+      assert.ok(wallCollider);
+      const itemR = item.radius ?? 0.135;
+      rig.teleport(0, 0, wallCollider.minZ - 0.9, Math.PI, -0.05);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyQ');
+      for (let i = 0; i < 60; i++) {
+        rig.step(1, 1 / 60);
+        assertAllFinite(rig, `wall throw frame ${i}`);
+        if (!rig.controller.isItemDropping()) break;
+      }
+      assert.ok(
+        item.centerZ <= wallCollider.minZ - itemR + 0.005,
+        `Thrown item penetrated or crossed wall! minZ=${wallCollider.minZ}, item.centerZ=${item.centerZ}`,
+      );
+      assert.ok(
+        item.centerZ >= wallCollider.minZ - itemR - 0.05,
+        `Thrown item bounced off wall instead of dropping straight down! minZ=${wallCollider.minZ}, item.centerZ=${item.centerZ}`,
+      );
+      assert.ok(Math.abs(item.centerY - 0.04) < 0.01);
 
-      // Looking away clears canPickup
-      rig.teleport(camX, 0, camZ, Math.PI, 0);
-      ps = rig.step(2, 1 / 60);
-      assert.equal(ps.canPickup, false, 'Prompt should clear when looking away from test item');
+      // Nose-to-wall drop as well
+      pickUpCurrentItem();
+      rig.teleport(0, 0, wallCollider.minZ - CONTROLLER_CONSTANTS.RADIUS - 0.05, Math.PI, -0.1);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyQ');
+      for (let i = 0; i < 60; i++) {
+        rig.step(1, 1 / 60);
+        assertAllFinite(rig, `wall drop frame ${i}`);
+        if (!rig.controller.isItemDropping()) break;
+      }
+      assert.ok(
+        item.centerZ <= wallCollider.minZ - itemR + 0.005,
+        `Dropped item penetrated or crossed wall! minZ=${wallCollider.minZ}, item.centerZ=${item.centerZ}`,
+      );
+      assert.ok(Math.abs(item.centerY - 0.04) < 0.01);
+
+      // 3) Standing at table edge vs crouched under table
+      pickUpCurrentItem();
+      rig.teleport(-2.6, 0, 5.2 + 0.68 + 0.36, 0, -0.45); // standing south of table (-2.6, 5.2, halfD=0.68)
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyQ');
+      for (let i = 0; i < 60; i++) {
+        rig.step(1, 1 / 60);
+        if (!rig.controller.isItemDropping()) break;
+      }
+      assert.ok(
+        Math.abs(item.centerY - 0.80) < 0.015,
+        `Standing drop facing table should land on tabletop (0.80), got ${item.centerY}`,
+      );
+
+      // Pick back up, crouch under table, and drop -> must land on floor (0.04), not pop onto tabletop
+      pickUpCurrentItem();
+      rig.teleport(-2.6, 0, 6.45, 0, 0);
+      rig.tapKey('KeyC');
+      rig.step(25, 1 / 60);
+      rig.keyDown('KeyW');
+      rig.step(40, 1 / 60);
+      rig.keyUp('KeyW');
+      rig.step(2, 1 / 60);
+      assert.ok(rig.state.posZ < 5.88 && rig.state.posZ > 4.52, 'Player should be crouched under table');
+      rig.tapKey('KeyQ');
+      for (let i = 0; i < 60; i++) {
+        rig.step(1, 1 / 60);
+        if (!rig.controller.isItemDropping()) break;
+      }
+      assert.ok(
+        Math.abs(item.centerY - 0.04) < 0.015,
+        `Crouched drop under table should land on floor (0.04), got ${item.centerY}`,
+      );
+
+      // 4) Pick up while crouched under table, exit table, stand up, and verify Q does NOT drop inside locker
+      pickUpCurrentItem();
+      rig.keyDown('KeyS');
+      rig.step(45, 1 / 60);
+      rig.keyUp('KeyS');
+      rig.tapKey('KeyC');
+      rig.step(25, 1 / 60);
+      assert.equal(rig.state.wantCrouch, false);
+
+      const locker = rig.built.lockers[0];
+      rig.teleport(locker.centerX + locker.outX * 1.4, 0, locker.centerZ + locker.outZ * 1.4, locker.intoYaw, 0);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      for (let i = 0; i < 150; i++) {
+        ps = rig.step(1, 1 / 60);
+        if (!ps.isLockerAnimating) break;
+      }
+      assert.equal(ps.isHiding, true);
+      rig.tapKey('KeyQ');
+      ps = rig.step(4, 1 / 60);
+      assert.equal(ps.hasHeldItem, true, 'Must not drop item while hiding inside locker');
     } finally {
       rig.dispose();
     }

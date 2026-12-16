@@ -41,7 +41,7 @@ export function buildTableWithTestItem({
   const legOffZ = D * 0.5 - legW * 0.5 - 0.04;
 
   const matWood = makeStandardMat(track, 0x5d412c, 0.8);
-  const matBlackBrick = makeStandardMat(track, 0x141619, 0.9);
+  const matBlackBrick = makeStandardMat(track, 0x16191e, 0.8);
 
   const { group, addCollider, cosR, sinR } = createStaticPropGroup(scene, colliders, cx, cz, rotY);
 
@@ -59,21 +59,21 @@ export function buildTableWithTestItem({
     matWood,
   );
 
-  // Colliders: 4 legs + top slab (0.78m bottom clearance so crouched players fit underneath)
+  // Colliders: 4 legs + top slab (0.70m bottom clearance so crouched players fit underneath)
   addCollider(-legOffX, legH * 0.5, -legOffZ, legW, legH, legW);
   addCollider(legOffX, legH * 0.5, -legOffZ, legW, legH, legW);
   addCollider(-legOffX, legH * 0.5, legOffZ, legW, legH, legW);
   addCollider(legOffX, legH * 0.5, legOffZ, legW, legH, legW);
   addCollider(0, topY - topT * 0.5, 0, W, topT, D);
 
-  // Test item resting on top of the table: a simple black brick
+  // Test item resting on top of the table: a simple black brick centered at its local origin
   const itemLocalX = 0;
   const itemLocalZ = 0;
   const brickW = 0.22;
   const brickH = 0.08;
   const brickD = 0.11;
   const brickGroup = new THREE.Group();
-  brickGroup.position.set(itemLocalX, topY, itemLocalZ);
+  brickGroup.position.set(itemLocalX, topY + brickH * 0.5, itemLocalZ);
   brickGroup.rotation.y = 0.35;
   brickGroup.matrixAutoUpdate = false;
   brickGroup.updateMatrix();
@@ -82,21 +82,21 @@ export function buildTableWithTestItem({
   mergeStaticParts(
     track,
     brickGroup,
-    [makeBoxPart(0, brickH * 0.5, 0, brickW, brickH, brickD)],
+    [makeBoxPart(0, 0, 0, brickW, brickH, brickD)],
     matBlackBrick,
   );
 
-  // Invisible raycast hitbox around the black brick for reliable aiming
+  // Invisible raycast hitbox around the black brick (parented to brickGroup so it moves on drop)
   const hitMesh = attachInvisibleHitBox(
     track,
-    group,
+    brickGroup,
     materials.hit,
     0.38,
     0.24,
     0.32,
-    itemLocalX,
-    topY + 0.08,
-    itemLocalZ,
+    0,
+    0.04,
+    0,
   );
   group.updateMatrixWorld(true);
 
@@ -109,6 +109,13 @@ export function buildTableWithTestItem({
     centerX: worldX,
     centerY: topY + brickH * 0.5,
     centerZ: worldZ,
+    halfWidth: brickW * 0.5,
+    halfHeight: brickH * 0.5,
+    halfDepth: brickD * 0.5,
+    radius: 0.135,
+    mesh: brickGroup,
+    hitMesh,
     interactMeshes: [hitMesh],
+    isHeld: false,
   });
 }

@@ -1,13 +1,15 @@
-export type InteractTrigger = 'space' | 'e' | 'f' | 'w' | 'click';
+export type InteractTrigger = 'space' | 'e' | 'f' | 'w';
 
 export interface InputCallbacks {
   canToggleCrouch: () => boolean;
   onToggleCrouch: () => void;
   canInteract: () => boolean;
-  // Note: KeyE / KeyF handle all actions; Space handles vault/climb/hide/exit; KeyW exits hiding spots; Click (LMB) handles item pickup.
+  // Note: KeyE / KeyF / Space handle actions; KeyW also exits hiding spots.
   onInteract: (trigger: InteractTrigger) => void;
   canLook: () => boolean;
   onLookDelta: (dx: number, dy: number) => void;
+  canDrop?: () => boolean;
+  onDrop?: () => void;
 }
 
 export class ControllerInputHandler {
@@ -121,6 +123,9 @@ export class ControllerInputHandler {
               : 'space',
       );
     }
+    if (e.code === 'KeyQ' && !e.repeat && this.callbacks.canDrop?.()) {
+      this.callbacks.onDrop?.();
+    }
   }
 
   private onKeyUp(e: KeyboardEvent): void {
@@ -138,12 +143,7 @@ export class ControllerInputHandler {
       return;
     }
     if (e.button !== 0) return;
-    if (this.isPointerLocked) {
-      if (this.callbacks.canInteract()) {
-        this.callbacks.onInteract('click');
-      }
-      return;
-    }
+    if (this.isPointerLocked) return;
     this.isDragging = true;
     this.activePointerId = e.pointerId;
     this.lastDragX = e.clientX;
@@ -180,9 +180,6 @@ export class ControllerInputHandler {
     this.isDragging = false;
     this.activePointerId = null;
     if (wasClick && !this.isPointerLocked) {
-      if (this.callbacks.canInteract()) {
-        this.callbacks.onInteract('click');
-      }
       this.requestPointerLock();
     }
   }

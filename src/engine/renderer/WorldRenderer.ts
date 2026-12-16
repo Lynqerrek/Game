@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { CONTROLLER_CONSTANTS } from '../controller/constants';
 import { IceScreamController } from '../controller/IceScreamController';
 import { createDefaultControllerState } from '../controller/state';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ControllerState } from '../types';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
-import { setupSceneLighting } from './lighting';
+import { setupSceneLighting, setupViewModelLighting } from './lighting';
 
 const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isPointerLocked',
@@ -25,6 +26,7 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isBedAnimating',
   'isChestAnimating',
   'canPickup',
+  'hasHeldItem',
   'canDoorOpen',
   'canDoorClose',
   'isDoorAnimating',
@@ -53,6 +55,7 @@ export function createWorldEngine(
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
+  renderer.autoClear = false;
 
   let lastW = container.clientWidth || window.innerWidth;
   let lastH = Math.max(1, container.clientHeight || window.innerHeight);
@@ -76,6 +79,18 @@ export function createWorldEngine(
     0.08,
     120,
   );
+  scene.add(camera);
+
+  // Dedicated viewmodel scene & fixed-FOV camera so held items never clip into walls or warp with world FOV
+  const viewModelScene = new THREE.Scene();
+  setupViewModelLighting(viewModelScene, lighting.envTex);
+  const viewModelCamera = new THREE.PerspectiveCamera(
+    CONTROLLER_CONSTANTS.VIEWMODEL_FOV,
+    lastW / lastH,
+    0.02,
+    5,
+  );
+  viewModelScene.add(viewModelCamera);
 
   const built = buildMovementTestScene(scene, renderer);
   const controller = new IceScreamController(
@@ -90,10 +105,12 @@ export function createWorldEngine(
     built.doors,
     built.chests,
     built.pickups,
+    viewModelCamera,
   );
 
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
+    renderer.compile(viewModelScene, viewModelCamera);
   }
 
   const handleResize = () => {
@@ -102,8 +119,11 @@ export function createWorldEngine(
     if (w === lastW && h === lastH) return;
     lastW = w;
     lastH = h;
-    camera.aspect = w / h;
+    const aspect = w / h;
+    camera.aspect = aspect;
     camera.updateProjectionMatrix();
+    viewModelCamera.aspect = aspect;
+    viewModelCamera.updateProjectionMatrix();
     renderer.setSize(w, h);
   };
   const resizeObserver = new ResizeObserver(handleResize);
@@ -144,11 +164,21 @@ export function createWorldEngine(
         state.isChestAnimating ||
         prevState.isChestAnimating ||
         state.isDoorAnimating ||
-        prevState.isDoorAnimating)
+        prevState.isDoorAnimating ||
+        state.hasHeldItem !== prevState.hasHeldItem ||
+        controller.isItemDropping())
     ) {
       renderer.shadowMap.needsUpdate = true;
     }
+
+    renderer.clear();
     renderer.render(scene, camera);
+    if (controller.isViewModelVisible()) {
+      viewModelCamera.quaternion.copy(camera.quaternion);
+      viewModelCamera.updateMatrixWorld(true);
+      renderer.clearDepth();
+      renderer.render(viewModelScene, viewModelCamera);
+    }
 
     if (hasStateChanged(state, prevState)) {
       Object.assign(prevState, state);

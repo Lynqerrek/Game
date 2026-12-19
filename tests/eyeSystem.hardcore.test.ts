@@ -254,7 +254,7 @@ describe('Hardcore Eye System & Dynamic FOV Suite', () => {
   });
 
   it('enforces post-blink refocus delay in both gaze controller and live AI without blinding active chases', () => {
-    // 1. Unit test on EnemyGazeController
+    // 1. Unit test on EnemyGazeController (deterministic random avoids 18% patrol double-blink)
     const gaze = new EnemyGazeController();
     gaze.reset();
     const out = makeGazeOut();
@@ -264,14 +264,16 @@ describe('Hardcore Eye System & Dynamic FOV Suite', () => {
     let enteredRefocus = false;
     let refocusFrames = 0;
     let peakBlink = 0;
-    for (let i = 0; i < 40; i++) {
-      gaze.update(makeGazeInput({ elapsed: i / 60 }), out);
-      peakBlink = Math.max(peakBlink, out.eyeBlink);
-      if (gaze.isRefocusingAfterBlink()) {
-        enteredRefocus = true;
-        refocusFrames++;
+    withMockedRandom(0.5, () => {
+      for (let i = 0; i < 40; i++) {
+        gaze.update(makeGazeInput({ elapsed: i / 60 }), out);
+        peakBlink = Math.max(peakBlink, out.eyeBlink);
+        if (gaze.isRefocusingAfterBlink()) {
+          enteredRefocus = true;
+          refocusFrames++;
+        }
       }
-    }
+    });
     assert.equal(peakBlink, 1, 'Blink should reach full closure');
     assert.equal(enteredRefocus, true, 'Must enter brief post-blink refocus delay right after reopening');
     assert.ok(refocusFrames >= 5 && refocusFrames <= 10, `Expected ~0.11s refocus window (6-7 frames), got ${refocusFrames}`);
@@ -835,5 +837,150 @@ describe('Hardcore Eye System & Dynamic FOV Suite', () => {
       doorMesh.dispose();
       rig.dispose();
     }
+  });
+
+  it('respects partial exposure at close/foveal range and never leaks unseen player distance, attack proximity, or behind-wall velocity into visuals', () => {
+    const cfg = resolveEnemyAIConfig();
+    const visOut = { visible: false, pointX: 0, pointY: 0, pointZ: 0, distance: Infinity, exposureFraction: 0 };
+    const buf: ColliderBox[] = [];
+
+    // 1. Close-range (4m <= 5.5m) straight ahead standing player with partial cover (only shoulder visible)
+    const closeCover: ColliderBox[] = [
+      { minX: -1.5, maxX: 0.04, minY: 0, maxY: 2.2, minZ: 2.0, maxZ: 2.2 },
+    ];
+    const closeStand = { posX: 0, feetY: 0, posZ: 4.0, isCrouched: false, isHidden: false };
+    detectPlayer(0, 0, 0, 0, closeStand, closeCover, buf, cfg, visOut, 0, 0);
+    assert.ok(visOut.visible && (visOut.exposureFraction ?? 1) < 1, 'Close stand must have partial exposure');
+
+    const closeStandAI = new SimpleEnemyAI(closeCover, {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0, pause: 30 },
+        { x: 0, z: 0, pause: 30 },
+      ],
+    });
+    const firstClose = closeStandAI.update(1 / 60, closeStand);
+    assert.equal(firstClose.state, 'patrol', 'Close partial exposure must NOT instant-lock into chase');
+    assert.ok((firstClose.eyeAwareness ?? 0) > 0 && (firstClose.eyeAwareness ?? 1) < 1, 'Awareness should build gradually on partial peek');
+
+    // Close-range (3m <= 3.6m) crouched player with only eye exposed (torso ray at z=2.4 is 0.584m, eye ray is 0.728m)
+    const crouchCover: ColliderBox[] = [
+      { minX: -1, maxX: 1, minY: 0, maxY: 0.64, minZ: 2.2, maxZ: 2.4 },
+    ];
+    const closeCrouch = { posX: 0, feetY: 0, posZ: 3.0, isCrouched: true, isHidden: false };
+    detectPlayer(0, 0, 0, 0, closeCrouch, crouchCover, buf, cfg, visOut, 0, 0);
+    assert.equal(visOut.visible, true);
+    assert.equal(visOut.exposureFraction, 0.5);
+
+    const closeCrouchAI = new SimpleEnemyAI(crouchCover, {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0, pause: 30 },
+        { x: 0, z: 0, pause: 30 },
+      ],
+    });
+    const firstCrouch = closeCrouchAI.update(1 / 60, closeCrouch);
+    assert.equal(firstCrouch.state, 'patrol', 'Close crouched partial exposure must NOT instant-lock into chase');
+    assert.ok((firstCrouch.eyeAwareness ?? 0) > 0 && (firstCrouch.eyeAwareness ?? 1) < 1);
+
+    // 2. Visual system must never leak unseen proximity into eyeConvergence or eyeCanAttack
+    const calls: Array<{ conv: number; canAtk: boolean }> = [];
+    const spyMesh = {
+      root: new THREE.Group(),
+      setPose: (
+        _x: number,
+        _y: number,
+        _z: number,
+        _yaw: number,
+        _mood: 'idle' | 'patrol' | 'search' | 'chase',
+        _eyeYaw?: number,
+        _eyePitch?: number,
+        _eyeBlink?: number,
+        _eyeFocus?: number,
+        _eyeAwareness?: number,
+        _eyeSpotShock?: number,
+        eyeConvergence = 0,
+        _eyeTired?: number,
+        eyeCanAttack = false,
+      ) => {
+        calls.push({ conv: eyeConvergence, canAtk: eyeCanAttack });
+      },
+      setFovRays: () => {},
+      setVisible: () => {},
+      setFovVisible: () => {},
+      dispose: () => {},
+    };
+
+    const thinWall: ColliderBox[] = [
+      { minX: -4, maxX: 4, minY: 0, maxY: 2.5, minZ: 0.35, maxZ: 0.45 },
+    ];
+    const leakAI = new SimpleEnemyAI(thinWall, {
+      enabled: true,
+      mesh: spyMesh,
+      waypoints: [
+        { x: 0, z: 0, pause: 30 },
+        { x: 0, z: 0, pause: 30 },
+      ],
+    });
+
+    // Player silently standing 0.55m away on the other side of a solid wall
+    calls.length = 0;
+    leakAI.update(1 / 60, { posX: 0, feetY: 0, posZ: 0.55, isCrouched: false, isHidden: false });
+    assert.equal(calls.at(-1)?.conv, 0, 'Unseen player behind wall must not cause eye convergence');
+    assert.equal(calls.at(-1)?.canAtk, false, 'Unseen player behind wall must not trigger pinpoint attack visual');
+
+    // Player silently standing 0.55m behind the enemy's back
+    calls.length = 0;
+    leakAI.update(1 / 60, { posX: 0, feetY: 0, posZ: -0.55, isCrouched: false, isHidden: false });
+    assert.equal(calls.at(-1)?.conv, 0, 'Unseen player behind back must not cause eye convergence');
+    assert.equal(calls.at(-1)?.canAtk, false, 'Unseen player behind back must not trigger pinpoint attack visual');
+
+    // Enter visible chase at close range, then duck behind wall / enable ghostMode
+    const openLeakAI = new SimpleEnemyAI([], {
+      enabled: true,
+      mesh: spyMesh,
+      waypoints: [
+        { x: 0, z: 0, pause: 30 },
+        { x: 0, z: 0, pause: 30 },
+      ],
+    });
+    calls.length = 0;
+    const snapSeen = openLeakAI.update(1 / 60, { posX: 0, feetY: 0, posZ: 0.65, isCrouched: false, isHidden: false });
+    assert.equal(snapSeen.state, 'chase');
+    assert.ok((calls.at(-1)?.conv ?? 0) > 0.9, 'Visibly locked close player should converge eyes');
+    assert.equal(calls.at(-1)?.canAtk, true, 'Visibly locked player in attack range should show pinpoint attack visual');
+
+    // Ghost mode immediately clears visual convergence and attack flare
+    calls.length = 0;
+    openLeakAI.setGhostMode(true);
+    assert.equal(calls.at(-1)?.conv, 0, 'Ghost mode must clear eye convergence immediately');
+    assert.equal(calls.at(-1)?.canAtk, false, 'Ghost mode must clear pinpoint attack flare immediately');
+
+    // Hidden player during chase grace window clears visual convergence and attack flare
+    openLeakAI.setGhostMode(false);
+    openLeakAI.update(1 / 60, { posX: 0, feetY: 0, posZ: 0.65, isCrouched: false, isHidden: false });
+    calls.length = 0;
+    openLeakAI.update(1 / 60, { posX: 0, feetY: 0, posZ: 0.65, isCrouched: false, isHidden: true });
+    assert.equal(calls.at(-1)?.conv, 0, 'Hidden player must clear eye convergence');
+    assert.equal(calls.at(-1)?.canAtk, false, 'Hidden player must clear pinpoint attack flare');
+
+    // 3. Lead prediction must not sample unseen behind-the-wall movement on the frame LOS breaks
+    const coverWall: ColliderBox[] = [
+      { minX: 0.35, maxX: 4.5, minY: 0, maxY: 2.5, minZ: 4.0, maxZ: 4.3 },
+    ];
+    const velAI = new SimpleEnemyAI(coverWall, {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0, pause: 30 },
+        { x: 0, z: 0, pause: 30 },
+      ],
+    });
+    // Player stands completely still in view (0, 5.0)
+    velAI.update(1 / 60, { posX: 0, feetY: 0, posZ: 5.0, isCrouched: false, isHidden: false });
+    velAI.update(1 / 60, { posX: 0, feetY: 0, posZ: 5.0, isCrouched: false, isHidden: false });
+    // Now player shifts behind the wall to (1.5, 5.0) while invisible -> lead timer must stay 0
+    velAI.update(1 / 60, { posX: 1.5, feetY: 0, posZ: 5.0, isCrouched: false, isHidden: false });
+    const leadTimer = (velAI as unknown as { lastSeenLeadTimer: number }).lastSeenLeadTimer;
+    assert.equal(leadTimer, 0, 'Behind-wall jump after standing still must never trigger lead prediction');
   });
 });

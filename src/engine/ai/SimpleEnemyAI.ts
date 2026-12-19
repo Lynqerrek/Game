@@ -118,7 +118,7 @@ export class SimpleEnemyAI {
   private lastSeenLeadX = 0;
   private lastSeenLeadZ = 0;
   private lastCanAttack = false;
-  private lastDistToPlayer = Infinity;
+  private lastLockedVisible = false;
   private readonly doorPeekScratch = { x: 0, z: 0 };
   private readonly fovRayDists = new Float32Array(129);
   private sideProbeTimer = 0;
@@ -166,6 +166,7 @@ export class SimpleEnemyAI {
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
   private lastPlayerValid = false;
+  private lastPlayerSeenTime = -999;
   private lastPlayerVelX = 0;
   private lastPlayerVelZ = 0;
   private timeSinceSeen = 0;
@@ -261,9 +262,18 @@ export class SimpleEnemyAI {
   public setGhostMode(ghost: boolean): void {
     if (this.ghostMode === ghost) return;
     this.ghostMode = ghost;
-    if (ghost && this.state === 'chase') {
-      this.sawPlayerHide = false;
-      this.enterSearchState(false);
+    if (ghost) {
+      this.visionResult.visible = false;
+      this.visionResult.distance = Infinity;
+      this.lastLockedVisible = false;
+      this.lastCanAttack = false;
+      this.lastPlayerValid = false;
+      this.lastPlayerVelX = 0;
+      this.lastPlayerVelZ = 0;
+      if (this.state === 'chase') {
+        this.sawPlayerHide = false;
+        this.enterSearchState(false);
+      }
     }
     this.syncMesh();
   }
@@ -316,6 +326,13 @@ export class SimpleEnemyAI {
       this.state = 'disabled';
       this.pauseTimer = 0;
       this.searchTimer = 0;
+      this.visionResult.visible = false;
+      this.visionResult.distance = Infinity;
+      this.lastLockedVisible = false;
+      this.lastCanAttack = false;
+      this.lastPlayerValid = false;
+      this.lastPlayerVelX = 0;
+      this.lastPlayerVelZ = 0;
       this.syncMesh();
     } else {
       if (this.state === 'disabled') {
@@ -469,6 +486,7 @@ export class SimpleEnemyAI {
     this.lastKnownY = 0;
     this.lastKnownZ = this.z;
     this.lastPlayerValid = false;
+    this.lastPlayerSeenTime = -999;
     this.lastPlayerVelX = 0;
     this.lastPlayerVelZ = 0;
     this.unreachableTimer = 0;
@@ -509,7 +527,9 @@ export class SimpleEnemyAI {
     this.lastSeenLeadX = this.x;
     this.lastSeenLeadZ = this.z;
     this.lastCanAttack = false;
-    this.lastDistToPlayer = Infinity;
+    this.lastLockedVisible = false;
+    this.visionResult.visible = false;
+    this.visionResult.distance = Infinity;
     this.fovRayDists.fill(this.config.sightRangeStand);
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
@@ -534,23 +554,6 @@ export class SimpleEnemyAI {
     this.elapsed += dt;
     this.repathTimer = Math.max(0, this.repathTimer - dt);
     this.avoidFlipCooldown = Math.max(0, this.avoidFlipCooldown - dt);
-
-    // Track player velocity briefly so losing sight predicts direction through doorways/corners
-    if (
-      !this.ghostMode &&
-      !player.isHidden &&
-      Number.isFinite(player.posX) &&
-      Number.isFinite(player.posZ) &&
-      dt > 1e-4
-    ) {
-      if (this.lastPlayerValid) {
-        this.lastPlayerVelX = (player.posX - this.lastPlayerX) / dt;
-        this.lastPlayerVelZ = (player.posZ - this.lastPlayerZ) / dt;
-      }
-      this.lastPlayerX = player.posX;
-      this.lastPlayerZ = player.posZ;
-      this.lastPlayerValid = true;
-    }
 
     // Clear ignored unreachable spot immediately once the player walks back into a reachable area
     // or after the cooldown expires.
@@ -614,6 +617,21 @@ export class SimpleEnemyAI {
     this.peripheralSeen = false;
 
     if (rawPlayerVisible) {
+      // Track player velocity ONLY while actually visible so behind-wall movement never leaks into lead/contrast
+      if (Number.isFinite(player.posX) && Number.isFinite(player.posZ) && dt > 1e-4) {
+        const sinceLastSeen = this.elapsed - this.lastPlayerSeenTime;
+        if (this.lastPlayerValid && sinceLastSeen > 1e-4 && sinceLastSeen <= 0.12) {
+          this.lastPlayerVelX = (player.posX - this.lastPlayerX) / sinceLastSeen;
+          this.lastPlayerVelZ = (player.posZ - this.lastPlayerZ) / sinceLastSeen;
+        } else {
+          this.lastPlayerVelX = 0;
+          this.lastPlayerVelZ = 0;
+        }
+        this.lastPlayerX = player.posX;
+        this.lastPlayerZ = player.posZ;
+        this.lastPlayerValid = true;
+        this.lastPlayerSeenTime = this.elapsed;
+      }
       const playerSpeed = this.lastPlayerValid
         ? Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ)
         : 0;
@@ -634,11 +652,13 @@ export class SimpleEnemyAI {
         }
       }
 
+      // Only instant-lock on full exposure (or while already chasing); partial peeks always scale suspicion
       const isCloseOrFovea =
         this.state === 'chase' ||
-        (!player.isCrouched && dist <= 5.5) ||
-        (player.isCrouched && dist <= 3.6) ||
-        (this.awareness === 0 && angleRad <= 0.56 && dist <= (player.isCrouched ? 5.2 : 9.0));
+        (exposure >= 0.99 &&
+          ((!player.isCrouched && dist <= 5.5) ||
+            (player.isCrouched && dist <= 3.6) ||
+            (this.awareness === 0 && angleRad <= 0.56 && dist <= (player.isCrouched ? 5.2 : 9.0))));
 
       if (isCloseOrFovea) {
         this.awareness = 1;
@@ -908,7 +928,6 @@ export class SimpleEnemyAI {
       Number.isFinite(player.posX) && Number.isFinite(player.posZ)
         ? Math.hypot(player.posX - this.x, player.posZ - this.z)
         : Infinity;
-    this.lastDistToPlayer = distToPlayer;
     const verticalOverlap =
       Number.isFinite(player.feetY) && Math.abs(player.feetY - this.y) <= 1.25;
     const canAttack =
@@ -918,6 +937,7 @@ export class SimpleEnemyAI {
       verticalOverlap &&
       distToPlayer <= this.config.canAttackDistance;
     this.lastCanAttack = canAttack;
+    this.lastLockedVisible = lockedVisible;
 
     // Smooth visual vertical glide over stair risers (capped rate prevents vertical pops)
     const yDiff = this.y - this.visualY;
@@ -1032,11 +1052,11 @@ export class SimpleEnemyAI {
   }
 
   private updateChase(dt: number, player: EnemyAIPlayerTarget): void {
-    const targetX = this.visionResult.visible ? player.posX : this.lastKnownX;
-    const targetY = this.visionResult.visible
+    const targetX = this.lastLockedVisible ? player.posX : this.lastKnownX;
+    const targetY = this.lastLockedVisible
       ? (Number.isFinite(player.feetY) ? Math.max(0, player.feetY) : 0)
       : this.lastKnownY;
-    const targetZ = this.visionResult.visible ? player.posZ : this.lastKnownZ;
+    const targetZ = this.lastLockedVisible ? player.posZ : this.lastKnownZ;
     const dx = targetX - this.x;
     const dz = targetZ - this.z;
     const distSq = dx * dx + dz * dz;
@@ -1661,10 +1681,14 @@ export class SimpleEnemyAI {
   private syncMesh(): void {
     if (!this.mesh) return;
     const mood: EnemyVisualMood = this.state === 'disabled' ? 'idle' : this.state;
+    const hasVisualLock =
+      this.enabled && !this.ghostMode && this.state === 'chase' && this.lastLockedVisible;
+    const visibleDist = hasVisualLock ? this.visionResult.distance : Infinity;
     const convergence =
-      this.state === 'chase' && Number.isFinite(this.lastDistToPlayer)
-        ? clamp(1 - (this.lastDistToPlayer - 0.6) / 1.8, 0, 1)
+      hasVisualLock && Number.isFinite(visibleDist)
+        ? clamp(1 - (visibleDist - 0.6) / 1.8, 0, 1)
         : 0;
+    const visualCanAttack = hasVisualLock && this.lastCanAttack;
     this.mesh.setPose(
       this.x,
       this.visualY,
@@ -1679,7 +1703,7 @@ export class SimpleEnemyAI {
       this.gaze.getSpotShock(),
       convergence,
       this.gaze.getTiredness(),
-      this.lastCanAttack,
+      visualCanAttack,
     );
     if (this.enabled) {
       this.updateFovRays();

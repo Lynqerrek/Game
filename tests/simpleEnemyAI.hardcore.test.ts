@@ -826,7 +826,7 @@ describe('Simple Enemy AI', () => {
     // Flick her gaze toward the +X side via a noise slightly further +X, then verify gazeYaw spots the player
     ai.alertToNoise(5.0, 0.5, { radius: 22, loudness: 1.0, kind: 'item_drop' });
     let spottedBySideGaze = false;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 26; i++) {
       const s = ai.update(1 / 60, sidePlayer);
       if (s.state === 'chase') {
         spottedBySideGaze = true;

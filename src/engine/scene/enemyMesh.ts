@@ -54,9 +54,12 @@ const BEAN_LENGTH = 1.06;
 const BEAN_CENTER_Y = BEAN_LENGTH * 0.5 + BEAN_RADIUS;
 
 const FOV_VERT = /* glsl */ `
+attribute float aHit;
 varying vec2 vPolar;
+varying float vHit;
 void main() {
   vPolar = uv;
+  vHit = aHit;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
@@ -67,6 +70,7 @@ uniform vec3 uColor;
 uniform float uFillAlpha;
 uniform float uEdgeAlpha;
 varying vec2 vPolar; // x = normalized angle [-1..1], y = normalized radius [0..1]
+varying float vHit;  // 0 = open range, 1 = clipped by wall/door
 
 void main() {
   float ang = abs(vPolar.x);
@@ -77,24 +81,29 @@ void main() {
   float sideFeather = 1.0 - smoothstep(0.90, 1.0, ang);
   float fill = distFade * originFade * sideFeather * uFillAlpha;
 
-  float sideLine = smoothstep(0.955, 0.992, ang) * (1.0 - smoothstep(0.992, 1.0, ang));
+  float sideLine = smoothstep(0.96, 0.992, ang) * (1.0 - smoothstep(0.992, 1.0, ang));
   sideLine *= originFade * pow(clamp(1.0 - r, 0.0, 1.0), 0.7);
 
+  // Draw the outer leading arc cleanly in open air, suppress it where clipped flush against a wall
+  float openMask = 1.0 - smoothstep(0.25, 0.75, vHit);
   float arcLine = smoothstep(0.972, 0.990, r) * (1.0 - smoothstep(0.990, 1.0, r));
-  arcLine *= (1.0 - smoothstep(0.94, 1.0, ang)) * 0.65;
+  arcLine *= (1.0 - smoothstep(0.94, 1.0, ang)) * 0.65 * openMask;
 
   // Faint mid-range crouch-sight reference arc (~6.8m / 12.2m = 0.557)
-  float crouchBand = exp(-pow((r - 0.557) / 0.011, 2.0)) * (1.0 - smoothstep(0.92, 1.0, ang)) * 0.28;
+  float crouchBand = exp(-pow((r - 0.557) / 0.011, 2.0)) * (1.0 - smoothstep(0.92, 1.0, ang)) * 0.28 * openMask;
 
-  float alpha = fill + (sideLine + arcLine + crouchBand) * uEdgeAlpha;
+  // Soft wall-contact edge fade when clipped against solid walls/closed doors
+  float wallEdge = smoothstep(0.93, 1.0, r) * vHit * 0.35;
+  float alpha = fill + (sideLine + arcLine + crouchBand) * uEdgeAlpha - wallEdge * fill;
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 0.45));
 }
 `;
 
-function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments = 64): THREE.BufferGeometry {
+function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments = 128): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
+  const hits: number[] = [];
   const indices: number[] = [];
 
   const rings = 8;
@@ -107,6 +116,7 @@ function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments =
       const angle = normA * halfAngleRad;
       positions.push(Math.sin(angle) * rad, 0, Math.cos(angle) * rad);
       uvs.push(normA, tR);
+      hits.push(0);
     }
   }
 
@@ -125,6 +135,7 @@ function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments =
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.setAttribute('aHit', new THREE.Float32BufferAttribute(hits, 1));
   geom.setIndex(indices);
   geom.computeVertexNormals();
   return geom;
@@ -337,11 +348,13 @@ export function buildEnemyMesh(
   // Smooth gradient FOV cone aligned with +Z forward (rotates with eyeYawOffset!)
   const halfAngle = fovOptions.fovHalfAngleRad ?? 1.08;
   const sightRange = fovOptions.sightRange ?? 12.2;
-  const FOV_SEGMENTS = 64;
+  const FOV_SEGMENTS = 128;
   const FOV_RINGS = 8;
   const fovGeometry = buildFovSectorGeometry(halfAngle, sightRange, FOV_SEGMENTS);
   const fovPosAttr = fovGeometry.getAttribute('position') as THREE.BufferAttribute;
   const fovPosArr = fovPosAttr.array as Float32Array;
+  const fovHitAttr = fovGeometry.getAttribute('aHit') as THREE.BufferAttribute;
+  const fovHitArr = fovHitAttr.array as Float32Array;
   const fovSin = new Float32Array(FOV_SEGMENTS + 1);
   const fovCos = new Float32Array(FOV_SEGMENTS + 1);
   for (let si = 0; si <= FOV_SEGMENTS; si++) {
@@ -380,6 +393,7 @@ export function buildEnemyMesh(
   let currentFillAlpha = 0.14;
   let currentEdgeAlpha = 0.26;
   let tremorPhase = 0;
+  let lastScaleZ = 1;
   const targetFovColor = FOV_COLOR_PATROL.clone();
   const blendedIris = IRIS_WHITE.clone();
   const blendedCore = IRIS_WHITE.clone();
@@ -390,17 +404,27 @@ export function buildEnemyMesh(
 
   const setFovRays: EnemyMeshHandle['setFovRays'] = (dists) => {
     const stride = FOV_SEGMENTS + 1;
-    for (let ri = 0; ri <= FOV_RINGS; ri++) {
-      const tR = ri / FOV_RINGS;
-      for (let si = 0; si <= FOV_SEGMENTS; si++) {
-        const raw = si < dists.length ? dists[si] : sightRange;
-        const rad = tR * Math.max(0.05, Math.min(sightRange, Number.isFinite(raw) ? raw : sightRange));
-        const idx = (ri * stride + si) * 3;
-        fovPosArr[idx] = fovSin[si] * rad;
-        fovPosArr[idx + 2] = fovCos[si] * rad;
+    const invScaleZ = lastScaleZ > 0.1 ? 1 / lastScaleZ : 1;
+    const hitThreshold = sightRange * 0.985;
+    for (let si = 0; si <= FOV_SEGMENTS; si++) {
+      const raw = si < dists.length ? dists[si] : sightRange;
+      const clamped = Math.max(0.05, Math.min(sightRange, Number.isFinite(raw) ? raw : sightRange));
+      const isHit = clamped < hitThreshold ? 1.0 : 0.0;
+      const sx = fovSin[si];
+      const cz = fovCos[si];
+      for (let ri = 0; ri <= FOV_RINGS; ri++) {
+        const tR = ri / FOV_RINGS;
+        const rad = tR * clamped;
+        const vIdx = ri * stride + si;
+        const pIdx = vIdx * 3;
+        fovPosArr[pIdx] = sx * rad;
+        // Compensate vertical pitch scale.z so wall-clipped contacts stay glued to exact world walls
+        fovPosArr[pIdx + 2] = cz * rad * (isHit > 0.5 ? invScaleZ : 1.0);
+        fovHitArr[vIdx] = isHit;
       }
     }
     fovPosAttr.needsUpdate = true;
+    fovHitAttr.needsUpdate = true;
   };
 
   const setPose: EnemyMeshHandle['setPose'] = (
@@ -476,7 +500,8 @@ export function buildEnemyMesh(
     const blinkFade = 1 - blinkT * 0.62;
     const pitchAlphaMult = 1 + downT * 0.18 - upT * 0.32;
     const awarenessBoost = mood === 'chase' ? 0 : awarenessT * 0.09;
-    fovCone.scale.set(1, 1, 1 - downT * 0.12 + upT * 0.06);
+    lastScaleZ = 1 - downT * 0.12 + upT * 0.06;
+    fovCone.scale.set(1, 1, lastScaleZ);
 
     for (let i = 0; i < eyeballPivots.length; i++) {
       const side = i === 0 ? -1 : 1;

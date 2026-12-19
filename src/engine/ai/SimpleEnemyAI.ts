@@ -120,8 +120,7 @@ export class SimpleEnemyAI {
   private lastCanAttack = false;
   private lastDistToPlayer = Infinity;
   private readonly doorPeekScratch = { x: 0, z: 0 };
-  private readonly fovRayDists = new Float32Array(65);
-  private fovRayTimer = 0;
+  private readonly fovRayDists = new Float32Array(129);
   private sideProbeTimer = 0;
   private sideLeftBlocked = false;
   private sideRightBlocked = false;
@@ -511,7 +510,6 @@ export class SimpleEnemyAI {
     this.lastSeenLeadZ = this.z;
     this.lastCanAttack = false;
     this.lastDistToPlayer = Infinity;
-    this.fovRayTimer = 0;
     this.fovRayDists.fill(this.config.sightRangeStand);
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
@@ -583,7 +581,7 @@ export class SimpleEnemyAI {
     const blinkBlocked =
       this.state === 'chase'
         ? 0
-        : this.gaze.isRefocusingAfterBlink()
+        : this.gaze.isRefocusingAfterBlink() || this.gaze.getEyeBlink() > 0.1
           ? 1.0
           : this.gaze.getEyeBlink();
     const vision = this.ghostMode
@@ -920,15 +918,6 @@ export class SimpleEnemyAI {
       verticalOverlap &&
       distToPlayer <= this.config.canAttackDistance;
     this.lastCanAttack = canAttack;
-
-    // Update wall/closed-door clipped floor FOV cone rays (throttled ~20Hz, zero allocation)
-    if (this.mesh && this.enabled) {
-      this.fovRayTimer -= dt;
-      if (this.fovRayTimer <= 0) {
-        this.fovRayTimer = 0.05;
-        this.updateFovRays();
-      }
-    }
 
     // Smooth visual vertical glide over stair risers (capped rate prevents vertical pops)
     const yDiff = this.y - this.visualY;
@@ -1653,8 +1642,9 @@ export class SimpleEnemyAI {
     );
     const gazeYaw = this.gaze.getGazeYaw(this.yaw);
     const halfFov = this.config.fovHalfAngleRad;
-    for (let i = 0; i < 65; i++) {
-      const ang = gazeYaw + ((i / 64) * 2 - 1) * halfFov;
+    const invSegments = 2 / 128;
+    for (let i = 0; i < 129; i++) {
+      const ang = gazeYaw + (i * invSegments - 1) * halfFov;
       this.fovRayDists[i] = raycastVisionDistance(
         this.x,
         eyeY,
@@ -1691,5 +1681,8 @@ export class SimpleEnemyAI {
       this.gaze.getTiredness(),
       this.lastCanAttack,
     );
+    if (this.enabled) {
+      this.updateFovRays();
+    }
   }
 }

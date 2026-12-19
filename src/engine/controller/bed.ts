@@ -11,17 +11,20 @@ import {
   createBedExitFrames,
   updateBedSlideBob,
 } from './bedFrames';
-import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
+import { evalHermiteField } from './curves';
 import {
+  advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  createHideAnimClock,
   finishHideEnterState,
   finishHideExitState,
   HidePhase,
   prepareHideExitPose,
+  resetHideAnimClock,
 } from './hideCommon';
 import {
   applyPoseActionLook,
@@ -29,7 +32,6 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
-  dampPoseActionLook,
   hasRayHit,
   moveTowards,
   randomizeAnimVariation,
@@ -48,13 +50,12 @@ export class BedHandler {
   public activeCandidate: HidingBed | null = null;
 
   private readonly rayHits: THREE.Intersection[] = [];
-  private readonly cursor = createHermiteCursor();
+  private readonly clock = createHideAnimClock();
   private readonly enterFrames: BedFrame[] = createBedEnterFrames();
   private readonly exitFrames: BedFrame[] = createBedExitFrames();
   private readonly animVar = createAnimVariation();
   private readonly pose = createCameraOffsetPose();
   private readonly anchors = createHideAnchors();
-  private timer = 0;
   private sideSign = 1;
   private localZ = 0;
   private slideVel = 0;
@@ -153,7 +154,7 @@ export class BedHandler {
     this.activeBed = b;
     this.activeCandidate = null;
     this.phase = 'entering';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -180,7 +181,7 @@ export class BedHandler {
     prepareHideExitPose(this.pose, a, originY, state);
 
     this.phase = 'exiting';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -191,18 +192,11 @@ export class BedHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
-    const baseDur = CONTROLLER_CONSTANTS.BED_ENTER_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = this.enterFrames;
-    const c = this.cursor;
-    prepareHermiteCursor(frames, evalT, c);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 18 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.BED_ENTER_DURATION, 18, dt);
+    const { cursor: c, uNorm, env, micro } = clock;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.38) / 0.62, 0, 1) * Math.PI);
 
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
@@ -224,7 +218,7 @@ export class BedHandler {
 
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       this.phase = 'hidden';
       this.slideVel = 0;
       finishHideEnterState(state, this.anchors, b.floorY, this.pose);
@@ -240,18 +234,11 @@ export class BedHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
-    const baseDur = CONTROLLER_CONSTANTS.BED_EXIT_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = this.exitFrames;
-    const c = this.cursor;
-    prepareHermiteCursor(frames, evalT, c);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 16 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.BED_EXIT_DURATION, 16, dt);
+    const { cursor: c, env, micro } = clock;
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
     const lookAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'yawAlpha'), 0, 1);
     const a = this.anchors;
@@ -272,7 +259,7 @@ export class BedHandler {
 
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       this.phase = 'none';
       this.activeBed = null;
       this.slideVel = 0;

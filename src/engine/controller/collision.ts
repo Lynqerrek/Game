@@ -8,7 +8,7 @@ const OVERHEAD_R_SQ = (RADIUS * 0.9) * (RADIUS * 0.9);
 const FIT_R_SQ = (RADIUS * 0.92) * (RADIUS * 0.92);
 const STEP_R_SQ = (RADIUS * 0.85) * (RADIUS * 0.85);
 
-function circleIntersectsAABBSq(cx: number, cz: number, rSq: number, b: ColliderBox): boolean {
+export function circleIntersectsAABBSq(cx: number, cz: number, rSq: number, b: ColliderBox): boolean {
   const closestX = cx < b.minX ? b.minX : cx > b.maxX ? b.maxX : cx;
   const closestZ = cz < b.minZ ? b.minZ : cz > b.maxZ ? b.maxZ : cz;
   const dx = cx - closestX;

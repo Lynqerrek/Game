@@ -1,11 +1,7 @@
 import * as THREE from 'three';
 import { CONTROLLER_CONSTANTS } from './constants';
-import {
-  CameraOffsetPose,
-  clearPoseOffsets,
-  commitPoseLook,
-  wrapAngleDiff,
-} from './math';
+import { createHermiteCursor, HermiteCursor, prepareHermiteCursor, TimedFrame } from './curves';
+import { AnimVariation, CameraOffsetPose, clearPoseOffsets, commitPoseLook, dampPoseActionLook, wrapAngleDiff } from './math';
 import {
   PlayerMotionState,
   resetMotionCameraOffsets,
@@ -13,6 +9,56 @@ import {
 } from './state';
 
 export type HidePhase = 'none' | 'entering' | 'hidden' | 'exiting';
+
+export interface HideAnimClock {
+  readonly cursor: HermiteCursor;
+  timer: number;
+  uNorm: number;
+  env: number;
+  micro: number;
+  done: boolean;
+}
+
+export function createHideAnimClock(): HideAnimClock {
+  return {
+    cursor: createHermiteCursor(),
+    timer: 0,
+    uNorm: 0,
+    env: 0,
+    micro: 0,
+    done: false,
+  };
+}
+
+export function resetHideAnimClock(clock: HideAnimClock): void {
+  clock.timer = 0;
+  clock.uNorm = 0;
+  clock.env = 0;
+  clock.micro = 0;
+  clock.done = false;
+  clock.cursor.idx = 0;
+}
+
+export function advanceHideAnimClock<T extends TimedFrame>(
+  clock: HideAnimClock,
+  pose: CameraOffsetPose,
+  v: AnimVariation,
+  frames: ReadonlyArray<T>,
+  baseDur: number,
+  microFreq: number,
+  dt: number,
+): void {
+  clock.timer += dt;
+  dampPoseActionLook(pose, dt);
+  const evalT = Math.min(baseDur, clock.timer / v.durScale);
+  const uNorm = evalT / baseDur;
+  prepareHermiteCursor(frames, evalT, clock.cursor);
+  const env = Math.sin(uNorm * Math.PI);
+  clock.uNorm = uNorm;
+  clock.env = env;
+  clock.micro = Math.sin(uNorm * microFreq + v.phase) * env;
+  clock.done = clock.timer >= baseDur * v.durScale;
+}
 
 export interface HideAnchors {
   startYaw: number;

@@ -24,6 +24,10 @@ export class PickupHandler {
   private readonly recoveryColliders: ColliderBox[] = [];
   private readonly activeDrops: ActiveDrop[] = [];
   private readonly viewModel = new HeldViewModelAnimator();
+  private readonly verifiedRest = new WeakMap<
+    PickupItem,
+    { x: number; y: number; z: number; rx: number; rz: number; rev: number; age: number }
+  >();
   private worldScene: THREE.Scene | null = null;
   private safeAnchor: SafeAnchor | null = null;
   private glowClock = 0;
@@ -66,13 +70,23 @@ export class PickupHandler {
       this.nearbyColliders,
       this.recoveryColliders,
     );
+    this.verifiedRest.delete(item);
     this.recoveryCount++;
   }
 
-  public verifyRestingPickups(pickups: PickupItem[], colliders: ColliderBox[]): void {
+  public verifyRestingPickups(
+    pickups: PickupItem[],
+    colliders: ColliderBox[],
+    dt = 0,
+    worldRevision = 0,
+  ): void {
+    const RECHECK_INTERVAL = 0.25;
     for (let i = 0; i < pickups.length; i++) {
       const item = pickups[i];
-      if (item.isHeld) continue;
+      if (item.isHeld) {
+        this.verifiedRest.delete(item);
+        continue;
+      }
 
       let isDropping = false;
       for (let j = 0; j < this.activeDrops.length; j++) {
@@ -81,10 +95,48 @@ export class PickupHandler {
           break;
         }
       }
-      if (isDropping) continue;
+      if (isDropping) {
+        this.verifiedRest.delete(item);
+        continue;
+      }
+
+      const rx = item.mesh.rotation.x;
+      const rz = item.mesh.rotation.z;
+      const cached = this.verifiedRest.get(item);
+      if (
+        cached &&
+        cached.rev === worldRevision &&
+        cached.x === item.centerX &&
+        cached.y === item.centerY &&
+        cached.z === item.centerZ &&
+        cached.rx === rx &&
+        cached.rz === rz &&
+        cached.age + dt < RECHECK_INTERVAL
+      ) {
+        cached.age += dt;
+        continue;
+      }
 
       if (!verifyPickupItemAtRest(item, colliders, this.nearbyColliders, this.recoveryColliders)) {
         this.recoverItem(item, colliders);
+      } else if (cached) {
+        cached.x = item.centerX;
+        cached.y = item.centerY;
+        cached.z = item.centerZ;
+        cached.rx = rx;
+        cached.rz = rz;
+        cached.rev = worldRevision;
+        cached.age = 0;
+      } else {
+        this.verifiedRest.set(item, {
+          x: item.centerX,
+          y: item.centerY,
+          z: item.centerZ,
+          rx,
+          rz,
+          rev: worldRevision,
+          age: 0,
+        });
       }
     }
   }

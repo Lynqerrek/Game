@@ -208,7 +208,7 @@ export class IceScreamController {
 
     sys.door.update(dt, refs.doors, s);
     sys.pickup.updateWorldDrops(dt, this.colliders);
-    sys.pickup.verifyRestingPickups(refs.pickups, this.colliders);
+    sys.pickup.verifyRestingPickups(refs.pickups, this.colliders, dt, sys.door.revision);
 
     const ps = this.resetPublicState();
     if (

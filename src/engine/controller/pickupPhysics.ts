@@ -1,161 +1,27 @@
-import * as THREE from 'three';
 import { ColliderBox } from '../types';
-import { circleIntersectsAABB } from './collision';
+import { circleIntersectsAABBSq } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
 
-export const PICKUP_RAISE_DURATION = 0.28;
-export const DEFAULT_ITEM_HALF_HEIGHT = 0.04;
-export const DEFAULT_ITEM_RADIUS = 0.135;
-export const THROW_SPEED = 3.25;
-export const ITEM_GRAVITY = 24.0;
-export const ARENA_ITEM_BOUND = 14.55;
-export const ARENA_WALK_BOUND = 14.43;
-export const MAX_DROP_STALL_TIME = 3.5;
+const FIT_R = CONTROLLER_CONSTANTS.RADIUS * 0.92;
+const FIT_R_SQ = FIT_R * FIT_R;
 
-export function wrapAngleDelta(delta: number): number {
-  return Math.atan2(Math.sin(delta), Math.cos(delta));
-}
-
-export function nearestBoxFaceTarget(angle: number, halfExtent: number, halfH: number): number {
-  const a = Math.atan2(Math.sin(angle), Math.cos(angle));
-  const tipLimit = Math.atan2(halfExtent, halfH);
-  let wrappedTarget: number;
-  if (Math.abs(a) <= tipLimit) {
-    wrappedTarget = 0;
-  } else if (Math.abs(a) >= Math.PI - tipLimit) {
-    wrappedTarget = a >= 0 ? Math.PI : -Math.PI;
-  } else {
-    wrappedTarget = a >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-  }
-  return angle + wrapAngleDelta(wrappedTarget - angle);
-}
-
-export function stepGravityTip(
-  angle: number,
-  spin: number,
-  target: number,
-  dt: number,
-): { angle: number; spin: number; settled: boolean } {
-  const err = target - angle;
-  if (Math.abs(err) <= 0.004 && Math.abs(spin) <= 0.1) {
-    return { angle: target, spin: 0, settled: true };
-  }
-  const dir = Math.sign(err);
-  let nextSpin = spin;
-  if (nextSpin * dir < 0) {
-    nextSpin *= Math.max(0, 1 - 24 * dt);
-  }
-  const torque = dir * (18 + 38 * Math.sin(Math.min(Math.PI * 0.5, Math.abs(err))));
-  nextSpin += torque * dt;
-  const nextAngle = angle + nextSpin * dt;
-  if ((target - nextAngle) * dir <= 0) {
-    return { angle: target, spin: 0, settled: true };
-  }
-  return { angle: nextAngle, spin: nextSpin, settled: false };
-}
-
-export function computeOrientedHalfHeight(
-  pitch: number,
-  roll: number,
-  halfW: number,
-  halfH: number,
-  halfD: number,
-): number {
-  const cosP = Math.abs(Math.cos(pitch));
-  const sinP = Math.abs(Math.sin(pitch));
-  const cosR = Math.abs(Math.cos(roll));
-  const sinR = Math.abs(Math.sin(roll));
-  return sinR * cosP * halfW + cosR * cosP * halfH + sinP * halfD;
-}
-
-export function findSceneRoot(obj: THREE.Object3D): THREE.Scene | null {
-  let cur: THREE.Object3D | null = obj;
-  while (cur?.parent) cur = cur.parent;
-  return cur && (cur as THREE.Scene).isScene ? (cur as THREE.Scene) : null;
-}
-
-export function raySegmentIntersectsAABB(
-  ox: number,
-  oy: number,
-  oz: number,
-  tx: number,
-  ty: number,
-  tz: number,
-  b: ColliderBox,
-): boolean {
-  let tMin = 0;
-  let tMax = 1;
-
-  const dx = tx - ox;
-  if (Math.abs(dx) < 1e-8) {
-    if (ox < b.minX || ox > b.maxX) return false;
-  } else {
-    const inv = 1 / dx;
-    let t1 = (b.minX - ox) * inv;
-    let t2 = (b.maxX - ox) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  const dy = ty - oy;
-  if (Math.abs(dy) < 1e-8) {
-    if (oy < b.minY || oy > b.maxY) return false;
-  } else {
-    const inv = 1 / dy;
-    let t1 = (b.minY - oy) * inv;
-    let t2 = (b.maxY - oy) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  const dz = tz - oz;
-  if (Math.abs(dz) < 1e-8) {
-    if (oz < b.minZ || oz > b.maxZ) return false;
-  } else {
-    const inv = 1 / dz;
-    let t1 = (b.minZ - oz) * inv;
-    let t2 = (b.maxZ - oz) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  return tMin <= tMax;
-}
-
-export function hasClearLineOfSight(
-  ox: number,
-  oy: number,
-  oz: number,
-  tx: number,
-  ty: number,
-  tz: number,
-  colliders: ColliderBox[],
-): boolean {
-  for (let i = 0; i < colliders.length; i++) {
-    const b = colliders[i];
-    if (b.disabled || b.collisionMask === 'player') continue;
-    if (raySegmentIntersectsAABB(ox, oy, oz, tx, ty, tz, b)) return false;
-  }
-  return true;
-}
+export {
+  ARENA_ITEM_BOUND,
+  ARENA_WALK_BOUND,
+  computeOrientedHalfHeight,
+  DEFAULT_ITEM_HALF_HEIGHT,
+  DEFAULT_ITEM_RADIUS,
+  findSceneRoot,
+  hasClearLineOfSight,
+  ITEM_GRAVITY,
+  MAX_DROP_STALL_TIME,
+  nearestBoxFaceTarget,
+  PICKUP_RAISE_DURATION,
+  raySegmentIntersectsAABB,
+  stepGravityTip,
+  THROW_SPEED,
+  wrapAngleDelta,
+} from './pickupGeometry';
 
 export function isEmbeddedInItemCollider(
   x: number,
@@ -164,11 +30,12 @@ export function isEmbeddedInItemCollider(
   embedR: number,
   colliders: ColliderBox[],
 ): boolean {
+  const rSq = embedR * embedR;
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
     if (b.disabled || b.collisionMask === 'player') continue;
     if (y >= b.maxY - 0.015 || y <= b.minY + 0.015) continue;
-    if (circleIntersectsAABB(x, z, embedR, b)) return true;
+    if (circleIntersectsAABBSq(x, z, rSq, b)) return true;
   }
   return false;
 }
@@ -186,6 +53,7 @@ export function resolveItemHorizontal(
   let preVx = drop.vx;
   let preVz = drop.vz;
 
+  const itemRSq = itemR * itemR;
   for (let pass = 0; pass < 3; pass++) {
     let pushed = false;
     for (let i = 0; i < colliders.length; i++) {
@@ -205,7 +73,7 @@ export function resolveItemHorizontal(
       const dz = drop.z - closestZ;
       const distSq = dx * dx + dz * dz;
 
-      if (distSq >= itemR * itemR) continue;
+      if (distSq >= itemRSq) continue;
 
       pushed = true;
       if (!hitWall) {
@@ -273,12 +141,13 @@ export function probeItemSupportY(
 ): number {
   let supportY = 0;
   const maxProbeY = prevBottomY + 0.04;
+  const rSq = supportR * supportR;
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
     if (b.disabled || b.collisionMask === 'player' || b.maxY > maxProbeY || b.maxY <= supportY) {
       continue;
     }
-    if (circleIntersectsAABB(x, z, supportR, b)) {
+    if (circleIntersectsAABBSq(x, z, rSq, b)) {
       supportY = b.maxY;
     }
   }
@@ -294,12 +163,13 @@ export function probeItemCeilingY(
 ): number {
   let ceilingY = Infinity;
   const minProbeY = prevTopY - 0.04;
+  const rSq = supportR * supportR;
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
     if (b.disabled || b.collisionMask === 'player' || b.minY < minProbeY || b.minY >= ceilingY) {
       continue;
     }
-    if (circleIntersectsAABB(x, z, supportR, b)) {
+    if (circleIntersectsAABBSq(x, z, rSq, b)) {
       ceilingY = b.minY;
     }
   }
@@ -319,13 +189,12 @@ export function probeWalkablePlayerGroundY(
     maxProbeY = Math.min(3.55, Math.max(0.35, itemY + 0.45));
   }
   let gy = 0;
-  const fitR = CONTROLLER_CONSTANTS.RADIUS * 0.92;
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY > maxProbeY || b.maxY <= gy) {
       continue;
     }
-    if (circleIntersectsAABB(px, pz, fitR, b)) {
+    if (circleIntersectsAABBSq(px, pz, FIT_R_SQ, b)) {
       gy = b.maxY;
     }
   }
@@ -339,13 +208,12 @@ export function canPlayerFitPosture(
   height: number,
   colliders: ColliderBox[],
 ): boolean {
-  const fitR = CONTROLLER_CONSTANTS.RADIUS * 0.92;
   const minY = gy + 0.04;
   const maxY = gy + height;
   for (let i = 0; i < colliders.length; i++) {
     const b = colliders[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
-    if (circleIntersectsAABB(px, pz, fitR, b)) return false;
+    if (circleIntersectsAABBSq(px, pz, FIT_R_SQ, b)) return false;
   }
   return true;
 }

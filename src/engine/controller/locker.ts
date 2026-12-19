@@ -1,17 +1,20 @@
 import * as THREE from 'three';
 import { HidingLocker } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
+import { evalHermiteField } from './curves';
 import {
+  advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  createHideAnimClock,
   finishHideEnterState,
   finishHideExitState,
   HidePhase,
   prepareHideExitPose,
+  resetHideAnimClock,
   updateHiddenIdleBreath,
 } from './hideCommon';
 import {
@@ -29,7 +32,6 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
-  dampPoseActionLook,
   DEG2RAD,
   hasRayHit,
   moveTowards,
@@ -49,13 +51,12 @@ export class LockerHandler {
   public activeCandidate: HidingLocker | null = null;
 
   private readonly rayHits: THREE.Intersection[] = [];
-  private readonly cursor = createHermiteCursor();
+  private readonly clock = createHideAnimClock();
   private readonly enterFrames: LockerFrame[] = createLockerEnterFrames();
   private readonly exitFrames: LockerFrame[] = createLockerExitFrames();
   private readonly animVar = createAnimVariation();
   private readonly pose = createCameraOffsetPose();
   private readonly anchors = createHideAnchors();
-  private timer = 0;
 
   public isAnimating(): boolean {
     return this.phase === 'entering' || this.phase === 'exiting';
@@ -140,7 +141,7 @@ export class LockerHandler {
     this.activeLocker = l;
     this.activeCandidate = null;
     this.phase = 'entering';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -168,7 +169,7 @@ export class LockerHandler {
 
     l.doorCollider.disabled = true;
     this.phase = 'exiting';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -179,18 +180,11 @@ export class LockerHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
-    const baseDur = CONTROLLER_CONSTANTS.LOCKER_ENTER_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = this.enterFrames;
-    const c = this.cursor;
-    prepareHermiteCursor(frames, evalT, c);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 16 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.LOCKER_ENTER_DURATION, 16, dt);
+    const { cursor: c, uNorm, env, micro } = clock;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.32) / 0.68, 0, 1) * Math.PI);
 
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
@@ -213,7 +207,7 @@ export class LockerHandler {
     l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteField(frames, c, 'doorDeg'), 0, 108) * DEG2RAD;
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       this.phase = 'hidden';
       finishHideEnterState(state, this.anchors, l.floorY, this.pose);
       l.doorPivot.rotation.y = 0;
@@ -227,18 +221,11 @@ export class LockerHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
-    const baseDur = CONTROLLER_CONSTANTS.LOCKER_EXIT_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = this.exitFrames;
-    const c = this.cursor;
-    prepareHermiteCursor(frames, evalT, c);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 14 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.LOCKER_EXIT_DURATION, 14, dt);
+    const { cursor: c, env, micro } = clock;
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'path'), 0, 1);
     const lookAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, c, 'yawAlpha'), 0, 1);
     const a = this.anchors;
@@ -260,7 +247,7 @@ export class LockerHandler {
     l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteField(frames, c, 'doorDeg'), 0, 108) * DEG2RAD;
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
       l.doorPivot.rotation.y = 0;
       l.doorCollider.disabled = false;

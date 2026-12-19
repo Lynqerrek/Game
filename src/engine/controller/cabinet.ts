@@ -13,17 +13,20 @@ import {
   createSingleExitFrames,
   setCabinetDoorAngles,
 } from './cabinetFrames';
-import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
+import { evalHermiteField } from './curves';
 import {
+  advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  createHideAnimClock,
   finishHideEnterState,
   finishHideExitState,
   HidePhase,
   prepareHideExitPose,
+  resetHideAnimClock,
   updateHiddenIdleBreath,
 } from './hideCommon';
 import {
@@ -32,7 +35,6 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
-  dampPoseActionLook,
   hasRayHit,
   randomizeAnimVariation,
   RaySyncState,
@@ -50,7 +52,7 @@ export class CabinetHandler {
   public activeCandidate: HidingCabinet | null = null;
 
   private readonly rayHits: THREE.Intersection[] = [];
-  private readonly cursor = createHermiteCursor();
+  private readonly clock = createHideAnimClock();
   private readonly singleEnterFrames: CabinetFrame[] = createSingleEnterFrames();
   private readonly singleExitFrames: CabinetFrame[] = createSingleExitFrames();
   private readonly doubleEnterFrames: CabinetFrame[] = createDoubleEnterFrames();
@@ -58,7 +60,6 @@ export class CabinetHandler {
   private readonly animVar = createAnimVariation();
   private readonly pose = createCameraOffsetPose();
   private readonly anchors = createHideAnchors();
-  private timer = 0;
 
   public isAnimating(): boolean {
     return this.phase === 'entering' || this.phase === 'exiting';
@@ -151,7 +152,7 @@ export class CabinetHandler {
     this.activeCabinet = c;
     this.activeCandidate = null;
     this.phase = 'entering';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -175,7 +176,7 @@ export class CabinetHandler {
 
     c.doorCollider.disabled = true;
     this.phase = 'exiting';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -186,19 +187,12 @@ export class CabinetHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const isDouble = c.variant === 'double';
-    const baseDur = CONTROLLER_CONSTANTS.CABINET_ENTER_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = isDouble ? this.doubleEnterFrames : this.singleEnterFrames;
-    const cur = this.cursor;
-    prepareHermiteCursor(frames, evalT, cur);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 17 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.CABINET_ENTER_DURATION, 17, dt);
+    const { cursor: cur, uNorm, env, micro } = clock;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.34) / 0.66, 0, 1) * Math.PI);
     const swayMult = isDouble ? v.sign * v.sway : v.sway;
 
@@ -227,7 +221,7 @@ export class CabinetHandler {
     );
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       this.phase = 'hidden';
       finishHideEnterState(state, this.anchors, c.floorY, this.pose);
       state.currentHeight = 0.78;
@@ -243,19 +237,12 @@ export class CabinetHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
     const isDouble = c.variant === 'double';
-    const baseDur = CONTROLLER_CONSTANTS.CABINET_EXIT_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = isDouble ? this.doubleExitFrames : this.singleExitFrames;
-    const cur = this.cursor;
-    prepareHermiteCursor(frames, evalT, cur);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 15 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.CABINET_EXIT_DURATION, 15, dt);
+    const { cursor: cur, env, micro } = clock;
     const swayMult = isDouble ? v.sign * v.sway : v.sway;
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'path'), 0, 1);
     const lookAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'yawAlpha'), 0, 1);
@@ -283,7 +270,7 @@ export class CabinetHandler {
     );
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       setCabinetDoorAngles(c, 0, 0);
       c.doorCollider.disabled = false;
       this.phase = 'none';

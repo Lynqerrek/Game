@@ -33,6 +33,7 @@ export class ControllerInputHandler {
   private readonly boundPointerDown: (e: PointerEvent) => void;
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundPointerCancel: (e: PointerEvent) => void;
   private readonly boundContextMenu: (e: Event) => void;
   private readonly boundPointerLockChange: () => void;
 
@@ -50,6 +51,7 @@ export class ControllerInputHandler {
     this.boundPointerDown = this.onPointerDown.bind(this);
     this.boundPointerMove = this.onPointerMove.bind(this);
     this.boundPointerUp = this.onPointerUp.bind(this);
+    this.boundPointerCancel = this.onPointerCancel.bind(this);
     this.boundContextMenu = (e: Event) => e.preventDefault();
     this.boundPointerLockChange = this.onPointerLockChange.bind(this);
 
@@ -63,7 +65,7 @@ export class ControllerInputHandler {
     this.domElement.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
-    window.addEventListener('pointercancel', this.boundPointerUp);
+    window.addEventListener('pointercancel', this.boundPointerCancel);
   }
 
   public requestPointerLock(): void {
@@ -90,7 +92,7 @@ export class ControllerInputHandler {
     this.domElement.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('pointermove', this.boundPointerMove);
     window.removeEventListener('pointerup', this.boundPointerUp);
-    window.removeEventListener('pointercancel', this.boundPointerUp);
+    window.removeEventListener('pointercancel', this.boundPointerCancel);
   }
 
   private onBlur(): void {
@@ -193,6 +195,15 @@ export class ControllerInputHandler {
     this.activePointerId = null;
     if (wasClick && !this.isPointerLocked) {
       this.requestPointerLock();
+    }
+  }
+
+  private onPointerCancel(e: PointerEvent): void {
+    this.isRightMouseDown = false;
+    if (e.pointerId === this.activePointerId || this.activePointerId === null) {
+      this.isDragging = false;
+      this.activePointerId = null;
+      this.dragMoved = false;
     }
   }
 }

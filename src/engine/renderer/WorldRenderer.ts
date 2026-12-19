@@ -133,6 +133,8 @@ export function createWorldEngine(
 
   let lastTime = performance.now();
   let frameId = 0;
+  let cancelScheduledDraw: (() => void) | null = null;
+  let prevRecoveryCount = controller.getItemRecoveryCount();
   let disposed = false;
   const prevState = createDefaultControllerState();
 
@@ -156,6 +158,7 @@ export function createWorldEngine(
     lastTime = now;
 
     const state = controller.update(dt);
+    const recoveryCount = controller.getItemRecoveryCount();
     if (
       !isSoftwareGl &&
       (state.isLockerAnimating ||
@@ -167,10 +170,12 @@ export function createWorldEngine(
         state.isDoorAnimating ||
         prevState.isDoorAnimating ||
         state.hasHeldItem !== prevState.hasHeldItem ||
-        controller.isItemDropping())
+        controller.isItemDropping() ||
+        recoveryCount !== prevRecoveryCount)
     ) {
       renderer.shadowMap.needsUpdate = true;
     }
+    prevRecoveryCount = recoveryCount;
 
     renderer.clear();
     renderer.render(scene, camera);
@@ -187,8 +192,9 @@ export function createWorldEngine(
     }
 
     if (isSoftwareGl) {
-      scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
+      cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
     } else {
+      cancelScheduledDraw = null;
       frameId = requestAnimationFrame(tick);
     }
   };
@@ -198,6 +204,8 @@ export function createWorldEngine(
   return {
     dispose: () => {
       disposed = true;
+      cancelScheduledDraw?.();
+      cancelScheduledDraw = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();

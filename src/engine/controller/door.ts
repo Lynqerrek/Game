@@ -10,6 +10,7 @@ const HANDLE_PRESS_RAD = 16 * DEG2RAD;
 export class DoorHandler {
   public activeCandidate: SceneDoor | null = null;
   public isAnyAnimating = false;
+  public revision = 0;
 
   private readonly rayHits: THREE.Intersection[] = [];
 
@@ -65,6 +66,7 @@ export class DoorHandler {
     d.pendingCollider = null;
     this.activeCandidate = null;
     this.isAnyAnimating = true;
+    this.revision++;
     return true;
   }
 
@@ -114,6 +116,7 @@ export class DoorHandler {
           targetCol.disabled = false;
           d.pendingCollider = null;
         }
+        this.revision++;
       } else {
         any = true;
       }
@@ -142,6 +145,7 @@ export class DoorHandler {
       if (!verticallyOverlaps) {
         b.disabled = false;
         d.pendingCollider = null;
+        this.revision++;
         continue;
       }
 
@@ -154,6 +158,7 @@ export class DoorHandler {
       if (distSq >= r * r) {
         b.disabled = false;
         d.pendingCollider = null;
+        this.revision++;
         continue;
       }
 
@@ -205,6 +210,7 @@ export class DoorHandler {
       if (needed - step <= 1e-4) {
         b.disabled = false;
         d.pendingCollider = null;
+        this.revision++;
       }
     }
   }

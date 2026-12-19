@@ -17,9 +17,15 @@ export interface HermiteCursor {
   h11: number;
 }
 
-export function findFrameIndex<T extends TimedFrame>(frames: ReadonlyArray<T>, t: number): number {
-  let idx = 0;
+export function findFrameIndex<T extends TimedFrame>(
+  frames: ReadonlyArray<T>,
+  t: number,
+  hint = 0,
+): number {
   const last = frames.length - 2;
+  if (last <= 0) return 0;
+  let idx = hint > 0 ? (hint < last ? hint : last) : 0;
+  while (idx > 0 && t < frames[idx].t) idx--;
   while (idx < last && t > frames[idx + 1].t) idx++;
   return idx;
 }
@@ -66,7 +72,7 @@ export function prepareHermiteCursor<T extends TimedFrame>(
   ct: number,
   out: HermiteCursor,
 ): void {
-  const idx = findFrameIndex(frames, ct);
+  const idx = findFrameIndex(frames, ct, out.idx);
   const f1 = frames[idx];
   const f2 = frames[idx + 1];
   const dt12 = Math.max(0.0001, f2.t - f1.t);
@@ -100,6 +106,17 @@ export function evalHermiteField<T extends TimedFrame & Record<K, number>, K ext
   return c.h00 * v1 + c.h10 * s1 + c.h01 * v2 + c.h11 * s2;
 }
 
+function clampMonotoneSlope(secA: number, secB: number): number {
+  if (secA * secB <= 0) return 0;
+  let slope = (secA + secB) * 0.5;
+  const limitA = 3 * Math.abs(secA);
+  const limitB = 3 * Math.abs(secB);
+  const limit = limitA < limitB ? limitA : limitB;
+  if (slope > limit) slope = limit;
+  else if (slope < -limit) slope = -limit;
+  return slope;
+}
+
 export function evalMonotoneField<T extends TimedFrame & Record<K, number>, K extends keyof T>(
   frames: ReadonlyArray<T>,
   c: HermiteCursor,
@@ -109,30 +126,7 @@ export function evalMonotoneField<T extends TimedFrame & Record<K, number>, K ex
   const v1: number = frames[idx][field];
   const v2: number = frames[idx + 1][field];
   const sec12 = (v2 - v1) * c.invDt12;
-
-  let s1 = sec12;
-  if (c.hasPrev) {
-    const sec01 = (v1 - frames[idx - 1][field]) * c.invDt01;
-    if (sec01 * sec12 <= 0) {
-      s1 = 0;
-    } else {
-      s1 = (sec01 + sec12) * 0.5;
-      if (Math.abs(s1) > 3 * Math.abs(sec12)) s1 = 3 * sec12;
-      if (Math.abs(s1) > 3 * Math.abs(sec01)) s1 = 3 * sec01;
-    }
-  }
-
-  let s2 = sec12;
-  if (c.hasNext) {
-    const sec23 = (frames[idx + 2][field] - v2) * c.invDt23;
-    if (sec12 * sec23 <= 0) {
-      s2 = 0;
-    } else {
-      s2 = (sec12 + sec23) * 0.5;
-      if (Math.abs(s2) > 3 * Math.abs(sec12)) s2 = 3 * sec12;
-      if (Math.abs(s2) > 3 * Math.abs(sec23)) s2 = 3 * sec23;
-    }
-  }
-
+  const s1 = c.hasPrev ? clampMonotoneSlope((v1 - frames[idx - 1][field]) * c.invDt01, sec12) : sec12;
+  const s2 = c.hasNext ? clampMonotoneSlope(sec12, (frames[idx + 2][field] - v2) * c.invDt23) : sec12;
   return c.h00 * v1 + c.h10 * s1 + c.h01 * v2 + c.h11 * s2;
 }

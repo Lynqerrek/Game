@@ -10,17 +10,20 @@ import {
   createChestExitFrames,
 } from './chestFrames';
 import { CONTROLLER_CONSTANTS } from './constants';
-import { createHermiteCursor, evalHermiteField, prepareHermiteCursor } from './curves';
+import { evalHermiteField } from './curves';
 import {
+  advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
+  createHideAnimClock,
   finishHideEnterState,
   finishHideExitState,
   HidePhase,
   prepareHideExitPose,
+  resetHideAnimClock,
   updateHiddenIdleBreath,
 } from './hideCommon';
 import {
@@ -29,7 +32,6 @@ import {
   createAnimVariation,
   createCameraOffsetPose,
   dampCameraFov,
-  dampPoseActionLook,
   DEG2RAD,
   hasRayHit,
   randomizeAnimVariation,
@@ -48,13 +50,12 @@ export class ChestHandler {
   public activeCandidate: HidingChest | null = null;
 
   private readonly rayHits: THREE.Intersection[] = [];
-  private readonly cursor = createHermiteCursor();
+  private readonly clock = createHideAnimClock();
   private readonly enterFrames: ChestFrame[] = createChestEnterFrames();
   private readonly exitFrames: ChestFrame[] = createChestExitFrames();
   private readonly animVar = createAnimVariation();
   private readonly pose = createCameraOffsetPose();
   private readonly anchors = createHideAnchors();
-  private timer = 0;
 
   public isAnimating(): boolean {
     return this.phase === 'entering' || this.phase === 'exiting';
@@ -155,7 +156,7 @@ export class ChestHandler {
     this.activeChest = c;
     this.activeCandidate = null;
     this.phase = 'entering';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -189,7 +190,7 @@ export class ChestHandler {
 
     c.lidCollider.disabled = true;
     this.phase = 'exiting';
-    this.timer = 0;
+    resetHideAnimClock(this.clock);
     return true;
   }
 
@@ -200,18 +201,11 @@ export class ChestHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
-    const baseDur = CONTROLLER_CONSTANTS.CHEST_ENTER_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = this.enterFrames;
-    const cur = this.cursor;
-    prepareHermiteCursor(frames, evalT, cur);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 17 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.CHEST_ENTER_DURATION, 17, dt);
+    const { cursor: cur, uNorm, env, micro } = clock;
     const turnBias = Math.sin(THREE.MathUtils.clamp((uNorm - 0.35) / 0.65, 0, 1) * Math.PI);
 
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'path'), 0, 1);
@@ -235,7 +229,7 @@ export class ChestHandler {
     c.lidPivot.rotation.x = -lidDeg * DEG2RAD;
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       this.phase = 'hidden';
       finishHideEnterState(state, this.anchors, c.floorY, this.pose);
       state.currentHeight = 0.72;
@@ -251,18 +245,11 @@ export class ChestHandler {
       return;
     }
 
-    this.timer += dt;
-    dampPoseActionLook(this.pose, dt);
     const v = this.animVar;
-    const baseDur = CONTROLLER_CONSTANTS.CHEST_EXIT_DURATION;
-    const evalT = Math.min(baseDur, this.timer / v.durScale);
-    const uNorm = evalT / baseDur;
     const frames = this.exitFrames;
-    const cur = this.cursor;
-    prepareHermiteCursor(frames, evalT, cur);
-
-    const env = Math.sin(uNorm * Math.PI);
-    const micro = Math.sin(uNorm * 15 + v.phase) * env;
+    const clock = this.clock;
+    advanceHideAnimClock(clock, this.pose, v, frames, CONTROLLER_CONSTANTS.CHEST_EXIT_DURATION, 15, dt);
+    const { cursor: cur, env, micro } = clock;
     const pathAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'path'), 0, 1);
     const lookAlpha = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'yawAlpha'), 0, 1);
     const a = this.anchors;
@@ -285,7 +272,7 @@ export class ChestHandler {
     c.lidPivot.rotation.x = -lidDeg * DEG2RAD;
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
 
-    if (this.timer >= baseDur * v.durScale) {
+    if (clock.done) {
       c.lidPivot.rotation.x = 0;
       c.lidCollider.disabled = false;
       this.phase = 'none';

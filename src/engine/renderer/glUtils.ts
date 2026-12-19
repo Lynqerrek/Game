@@ -20,26 +20,41 @@ export function scheduleAfterDraw(
   isDisposed: () => boolean,
   onTimer: (id: number) => void,
   cb: () => void,
-): void {
+): () => void {
   const gl = renderer.getContext() as WebGL2RenderingContext;
   if (!gl || typeof gl.fenceSync !== 'function') {
-    onTimer(window.setTimeout(cb, 80));
-    return;
+    const id = window.setTimeout(cb, 80);
+    onTimer(id);
+    return () => {
+      clearTimeout(id);
+    };
   }
   const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
+  let timerId = 0;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    clearTimeout(timerId);
+    if (sync) gl.deleteSync(sync);
+  };
   const poll = () => {
-    if (isDisposed()) {
-      if (sync) gl.deleteSync(sync);
+    if (cleaned || isDisposed()) {
+      cleanup();
       return;
     }
     const status = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
     if (status === gl.UNSIGNALED) {
-      onTimer(window.setTimeout(poll, 5));
+      timerId = window.setTimeout(poll, 5);
+      onTimer(timerId);
     } else {
-      if (sync) gl.deleteSync(sync);
-      onTimer(window.setTimeout(cb, 80));
+      cleanup();
+      timerId = window.setTimeout(cb, 80);
+      onTimer(timerId);
     }
   };
-  onTimer(window.setTimeout(poll, 5));
+  timerId = window.setTimeout(poll, 5);
+  onTimer(timerId);
+  return cleanup;
 }

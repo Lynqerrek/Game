@@ -14,6 +14,44 @@ const SHOULDER_HALF_W = 0.16;
 const CROUCH_EYE_Y = 0.54;
 const CROUCH_TORSO_Y = 0.36;
 
+function collectVisionBlockers(
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  colliders: ColliderBox[],
+  buffer: ColliderBox[],
+): void {
+  collectNearbyColliders(minX, maxX, minZ, maxZ, colliders, buffer);
+  let write = 0;
+  for (let i = 0; i < buffer.length; i++) {
+    const b = buffer[i];
+    if (!isEnemyVisionBlocker(b)) continue;
+    if (b.maxY < minY || b.minY > maxY) continue;
+    buffer[write++] = b;
+  }
+  buffer.length = write;
+}
+
+function isSegmentClearCached(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  blockers: ColliderBox[],
+): boolean {
+  for (let i = 0; i < blockers.length; i++) {
+    if (segmentIntersectsAABB(ax, ay, az, bx, by, bz, blockers[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function hasLineOfSight3D(
   ax: number,
   ay: number,
@@ -24,23 +62,18 @@ export function hasLineOfSight3D(
   colliders: ColliderBox[],
   buffer: ColliderBox[],
 ): boolean {
-  const minX = Math.min(ax, bx);
-  const maxX = Math.max(ax, bx);
-  const minZ = Math.min(az, bz);
-  const maxZ = Math.max(az, bz);
-  collectNearbyColliders(minX, maxX, minZ, maxZ, colliders, buffer);
-  for (let i = 0; i < buffer.length; i++) {
-    const b = buffer[i];
-    if (!isEnemyVisionBlocker(b)) continue;
-    if (segmentIntersectsAABB(ax, ay, az, bx, by, bz, b)) {
-      return false;
-    }
-  }
-  return true;
+  const minX = ax < bx ? ax : bx;
+  const maxX = ax > bx ? ax : bx;
+  const minY = ay < by ? ay : by;
+  const maxY = ay > by ? ay : by;
+  const minZ = az < bz ? az : bz;
+  const maxZ = az > bz ? az : bz;
+  collectVisionBlockers(minX, maxX, minY, maxY, minZ, maxZ, colliders, buffer);
+  return isSegmentClearCached(ax, ay, az, bx, by, bz, buffer);
 }
 
 /**
- * Multi-point visibility sensor:
+ * Multi-point visibility sensor (zero-allocation, single-pass broadphase):
  * - Standing behind a table (0.76m), chest (0.78m), cabinet (0.945m), or vault wall (1.12m)
  *   exposes head, eyes, and shoulders above the cover so the enemy spots you clearly.
  * - Crouching behind a table keeps you hidden below the 0.76m tabletop.
@@ -64,9 +97,14 @@ export function detectPlayer(
   out.distance = Infinity;
 
   if (player.isHidden) return out;
+  const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
   // Brief natural blink window: momentarily misses new visual acquisition at peak closure
-  if (eyeBlink > 0.85) return out;
+  if (safeBlink > 0.85) return out;
   if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(z) ||
+    !Number.isFinite(yaw) ||
     !Number.isFinite(player.posX) ||
     !Number.isFinite(player.posZ) ||
     !Number.isFinite(player.feetY)
@@ -81,14 +119,15 @@ export function detectPlayer(
   const dz = player.posZ - z;
   const distSq = dx * dx + dz * dz;
 
+  const safePitch = Number.isFinite(eyePitch) ? eyePitch : 0;
   // Vertical gaze trade-off:
   // - Looking UP (eyePitch < -0.14): better range on higher targets, weaker low crouch sight.
   // - Looking DOWN (eyePitch > 0.14): sharper low crouch sight, weaker overhead balcony sight.
   let maxSight = player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand;
-  if (eyePitch < -0.14) {
+  if (safePitch < -0.14) {
     if (player.isCrouched && dy < 0.4) maxSight *= 0.55;
     else if (dy > 0.8) maxSight *= 1.2;
-  } else if (eyePitch > 0.14) {
+  } else if (safePitch > 0.14) {
     if (player.isCrouched && dy < 0.5) maxSight *= 1.22;
     else if (dy > 1.2) maxSight *= 0.55;
   }
@@ -106,47 +145,88 @@ export function detectPlayer(
   const eyeY = y + config.eyeHeight;
 
   if (player.isCrouched) {
-    // Check crouched head/eyes and low torso
-    const targetYs = [player.feetY + CROUCH_EYE_Y, player.feetY + CROUCH_TORSO_Y];
-    for (let i = 0; i < targetYs.length; i++) {
-      const ty = targetYs[i];
-      if (hasLineOfSight3D(x, eyeY, z, player.posX, ty, player.posZ, colliders, losBuffer)) {
-        out.visible = true;
-        out.pointX = player.posX;
-        out.pointY = ty;
-        out.pointZ = player.posZ;
-        out.distance = dist;
-        return out;
-      }
-    }
-    return out;
-  }
-
-  // Standing: check head top, eye level, chest, and both shoulders so peeking
-  // over/behind tables, chests, cabinets, or vault walls is reliably spotted.
-  const centerHeights = [
-    player.feetY + STAND_EYE_Y,
-    player.feetY + STAND_HEAD_Y,
-    player.feetY + STAND_CHEST_Y,
-  ];
-  for (let i = 0; i < centerHeights.length; i++) {
-    const ty = centerHeights[i];
-    if (hasLineOfSight3D(x, eyeY, z, player.posX, ty, player.posZ, colliders, losBuffer)) {
+    const tyEye = player.feetY + CROUCH_EYE_Y;
+    const tyTorso = player.feetY + CROUCH_TORSO_Y;
+    collectVisionBlockers(
+      x < player.posX ? x : player.posX,
+      x > player.posX ? x : player.posX,
+      Math.min(eyeY, tyTorso),
+      Math.max(eyeY, tyEye),
+      z < player.posZ ? z : player.posZ,
+      z > player.posZ ? z : player.posZ,
+      colliders,
+      losBuffer,
+    );
+    if (isSegmentClearCached(x, eyeY, z, player.posX, tyEye, player.posZ, losBuffer)) {
       out.visible = true;
       out.pointX = player.posX;
-      out.pointY = ty;
+      out.pointY = tyEye;
       out.pointZ = player.posZ;
       out.distance = dist;
       return out;
     }
+    if (isSegmentClearCached(x, eyeY, z, player.posX, tyTorso, player.posZ, losBuffer)) {
+      out.visible = true;
+      out.pointX = player.posX;
+      out.pointY = tyTorso;
+      out.pointZ = player.posZ;
+      out.distance = dist;
+      return out;
+    }
+    return out;
+  }
+
+  // Standing: single broadphase query expanded by shoulder half-width covers all 5 rays
+  const checkShoulders = dist > 0.25;
+  const padXZ = checkShoulders ? SHOULDER_HALF_W : 0;
+  const tyHead = player.feetY + STAND_HEAD_Y;
+  const tyEye = player.feetY + STAND_EYE_Y;
+  const tyChest = player.feetY + STAND_CHEST_Y;
+  collectVisionBlockers(
+    (x < player.posX ? x : player.posX) - padXZ,
+    (x > player.posX ? x : player.posX) + padXZ,
+    Math.min(eyeY, tyChest),
+    Math.max(eyeY, tyHead),
+    (z < player.posZ ? z : player.posZ) - padXZ,
+    (z > player.posZ ? z : player.posZ) + padXZ,
+    colliders,
+    losBuffer,
+  );
+
+  // Test head first when looking over cover, then eye level, then chest
+  const p0 = safePitch > 0.05 || dy < -0.35 ? tyHead : tyEye;
+  const p1 = p0 === tyHead ? tyEye : tyHead;
+  if (isSegmentClearCached(x, eyeY, z, player.posX, p0, player.posZ, losBuffer)) {
+    out.visible = true;
+    out.pointX = player.posX;
+    out.pointY = p0;
+    out.pointZ = player.posZ;
+    out.distance = dist;
+    return out;
+  }
+  if (isSegmentClearCached(x, eyeY, z, player.posX, p1, player.posZ, losBuffer)) {
+    out.visible = true;
+    out.pointX = player.posX;
+    out.pointY = p1;
+    out.pointZ = player.posZ;
+    out.distance = dist;
+    return out;
+  }
+  if (isSegmentClearCached(x, eyeY, z, player.posX, tyChest, player.posZ, losBuffer)) {
+    out.visible = true;
+    out.pointX = player.posX;
+    out.pointY = tyChest;
+    out.pointZ = player.posZ;
+    out.distance = dist;
+    return out;
   }
 
   // Shoulder offsets perpendicular to the view ray
-  if (dist > 0.25) {
+  if (checkShoulders) {
     const px = (-dz / dist) * SHOULDER_HALF_W;
     const pz = (dx / dist) * SHOULDER_HALF_W;
     const sy = player.feetY + STAND_SHOULDER_Y;
-    if (hasLineOfSight3D(x, eyeY, z, player.posX + px, sy, player.posZ + pz, colliders, losBuffer)) {
+    if (isSegmentClearCached(x, eyeY, z, player.posX + px, sy, player.posZ + pz, losBuffer)) {
       out.visible = true;
       out.pointX = player.posX + px;
       out.pointY = sy;
@@ -154,7 +234,7 @@ export function detectPlayer(
       out.distance = dist;
       return out;
     }
-    if (hasLineOfSight3D(x, eyeY, z, player.posX - px, sy, player.posZ - pz, colliders, losBuffer)) {
+    if (isSegmentClearCached(x, eyeY, z, player.posX - px, sy, player.posZ - pz, losBuffer)) {
       out.visible = true;
       out.pointX = player.posX - px;
       out.pointY = sy;

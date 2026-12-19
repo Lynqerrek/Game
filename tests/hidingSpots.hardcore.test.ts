@@ -381,4 +381,175 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
       rig.dispose();
     }
   });
+
+  it('uses faster, anxiety-filled hiding animations and tense breathing when actively chased', () => {
+    const rig = createFullSceneRig();
+    const origRandom = Math.random;
+    try {
+      const withFixedRandom = <T>(fn: () => T): T => {
+        Math.random = () => 0.5;
+        try {
+          return fn();
+        } finally {
+          Math.random = origRandom;
+        }
+      };
+
+      const runSpot = (
+        label: string,
+        setup: () => void,
+        isAnimating: (ps: ReturnType<typeof rig.step>) => boolean,
+        isHidden: (ps: ReturnType<typeof rig.step>) => boolean,
+        checkClosed: () => void,
+        chased: boolean,
+        dropChaseMidEnter = false,
+      ) => {
+        return withFixedRandom(() => {
+          setup();
+          rig.controller.setChased(chased);
+          let ps = rig.step(2, 1 / 60);
+          assert.equal(ps.canHide, true, `${label}: should detect spot`);
+          rig.tapKey('KeyE');
+
+          let frames = 0;
+          let prevRoll = rig.camera.rotation.z;
+          let maxRollDelta = 0;
+          let fovSum = 0;
+          for (let i = 0; i < 180; i++) {
+            if (dropChaseMidEnter && i === 6) {
+              rig.controller.setChased(false);
+            }
+            ps = rig.step(1, 1 / 60);
+            assertAllFinite(rig, `${label} chased=${chased} frame ${i}`);
+            frames++;
+            const dRoll = Math.abs(rig.camera.rotation.z - prevRoll);
+            if (i > 1) maxRollDelta = Math.max(maxRollDelta, dRoll);
+            prevRoll = rig.camera.rotation.z;
+            fovSum += rig.camera.fov;
+            if (!isAnimating(ps)) break;
+          }
+          const avgFov = fovSum / frames;
+          assert.equal(isHidden(ps), true, `${label}: should finish hidden (chased=${chased})`);
+          checkClosed();
+          const px = rig.state.posX;
+          const pz = rig.state.posZ;
+
+          // Exit cleanly so next spot starts fresh
+          rig.controller.setChased(chased);
+          rig.tapKey('KeyE');
+          let exitFrames = 0;
+          for (let i = 0; i < 180; i++) {
+            ps = rig.step(1, 1 / 60);
+            assertAllFinite(rig, `${label} exit chased=${chased} frame ${i}`);
+            exitFrames++;
+            if (!isAnimating(ps) && !ps.isHiding) break;
+          }
+          assert.equal(ps.isHiding, false, `${label}: should finish exited`);
+          checkClosed();
+          rig.controller.setChased(false);
+          return { frames, exitFrames, maxRollDelta, avgFov, px, pz };
+        });
+      };
+
+      const locker = rig.built.lockers[0];
+      const cab = rig.built.cabinets[0];
+      const bed = rig.built.beds[0];
+      const chest = rig.built.chests[0];
+
+      const spots = [
+        {
+          label: 'locker',
+          setup: () =>
+            rig.teleport(locker.centerX + locker.outX * 1.4, 0, locker.centerZ + locker.outZ * 1.4, locker.intoYaw, 0),
+          isAnimating: (ps: ReturnType<typeof rig.step>) => ps.isLockerAnimating,
+          isHidden: (ps: ReturnType<typeof rig.step>) => ps.isHiding,
+          checkClosed: () => assert.ok(Math.abs(locker.doorPivot.rotation.y) < 1e-4),
+        },
+        {
+          label: 'cabinet',
+          setup: () =>
+            rig.teleport(cab.centerX + cab.outX * 1.4, 0, cab.centerZ + cab.outZ * 1.4, cab.intoYaw, -0.4),
+          isAnimating: (ps: ReturnType<typeof rig.step>) => ps.isCabinetAnimating,
+          isHidden: (ps: ReturnType<typeof rig.step>) => ps.isHiding,
+          checkClosed: () => assert.ok(Math.abs(cab.leftDoorPivot.rotation.y) < 1e-4),
+        },
+        {
+          label: 'bed',
+          setup: () =>
+            rig.teleport(bed.centerX + bed.sideX * (bed.halfW + 0.7), 0, bed.centerZ, Math.PI * 0.5, -0.45),
+          isAnimating: (ps: ReturnType<typeof rig.step>) => ps.isBedAnimating,
+          isHidden: (ps: ReturnType<typeof rig.step>) => ps.isBedHiding,
+          checkClosed: () => {},
+        },
+        {
+          label: 'chest',
+          setup: () =>
+            rig.teleport(
+              chest.centerX + chest.outX * chest.frontAnchorDist,
+              0,
+              chest.centerZ + chest.outZ * chest.frontAnchorDist,
+              chest.intoYaw,
+              -0.55,
+            ),
+          isAnimating: (ps: ReturnType<typeof rig.step>) => ps.isChestAnimating,
+          isHidden: (ps: ReturnType<typeof rig.step>) => ps.isChestHiding,
+          checkClosed: () => assert.ok(Math.abs(chest.lidPivot.rotation.x) < 1e-4),
+        },
+      ];
+
+      for (const spot of spots) {
+        const calm = runSpot(spot.label, spot.setup, spot.isAnimating, spot.isHidden, spot.checkClosed, false);
+        // Drop chase mid-enter to ensure panicked animation stays committed through completion
+        const panic = runSpot(spot.label, spot.setup, spot.isAnimating, spot.isHidden, spot.checkClosed, true, true);
+        assert.ok(
+          panic.frames < calm.frames * 0.78,
+          `${spot.label}: chased enter (${panic.frames}f) must be much faster than calm (${calm.frames}f)`,
+        );
+        assert.ok(
+          panic.exitFrames < calm.exitFrames * 0.88,
+          `${spot.label}: chased exit (${panic.exitFrames}f) must be faster than calm (${calm.exitFrames}f)`,
+        );
+        assert.ok(
+          panic.maxRollDelta > calm.maxRollDelta * 1.25,
+          `${spot.label}: chased enter must show stronger anxious tremor (panic=${panic.maxRollDelta.toFixed(4)}, calm=${calm.maxRollDelta.toFixed(4)})`,
+        );
+        assert.ok(
+          panic.avgFov > calm.avgFov + 1.0,
+          `${spot.label}: chased enter must include adrenaline FOV rush (panic=${panic.avgFov.toFixed(2)}, calm=${calm.avgFov.toFixed(2)})`,
+        );
+        assert.ok(
+          Math.hypot(panic.px - calm.px, panic.pz - calm.pz) < 1e-3,
+          `${spot.label}: panicked entry must settle at exact same resting anchor`,
+        );
+      }
+
+      // Verify faster stressed hidden breathing inside locker while actively chased
+      withFixedRandom(() => {
+        rig.teleport(locker.centerX + locker.outX * 1.4, 0, locker.centerZ + locker.outZ * 1.4, locker.intoYaw, 0);
+        rig.controller.setChased(false);
+        rig.step(2, 1 / 60);
+        rig.tapKey('KeyE');
+        for (let i = 0; i < 150 && rig.step(1, 1 / 60).isLockerAnimating; i++) {
+          // settle calm
+        }
+        const calmStart = rig.state.idleBreathPhase;
+        rig.step(60, 1 / 60);
+        const calmBreathDelta = rig.state.idleBreathPhase - calmStart;
+
+        rig.controller.setChased(true);
+        rig.step(15, 1 / 60); // ramp panicLevel up
+        const chasedStart = rig.state.idleBreathPhase;
+        rig.step(60, 1 / 60);
+        const chasedBreathDelta = rig.state.idleBreathPhase - chasedStart;
+        assert.ok(
+          chasedBreathDelta > calmBreathDelta * 1.8,
+          `Hidden breathing must be much faster while chased (chased=${chasedBreathDelta.toFixed(3)}, calm=${calmBreathDelta.toFixed(3)})`,
+        );
+        rig.controller.setChased(false);
+      });
+    } finally {
+      Math.random = origRandom;
+      rig.dispose();
+    }
+  });
 });

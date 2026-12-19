@@ -18,6 +18,7 @@ import {
   advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
+  applyPanicHideMotion,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -27,7 +28,7 @@ import {
   HidePhase,
   prepareHideExitPose,
   resetHideAnimClock,
-  updateHiddenIdleBreath,
+  updatePanicHiddenBreath,
 } from './hideCommon';
 import {
   applyPoseActionLook,
@@ -152,7 +153,7 @@ export class CabinetHandler {
     this.activeCabinet = c;
     this.activeCandidate = null;
     this.phase = 'entering';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, false);
     return true;
   }
 
@@ -176,7 +177,7 @@ export class CabinetHandler {
 
     c.doorCollider.disabled = true;
     this.phase = 'exiting';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, true);
     return true;
   }
 
@@ -213,13 +214,14 @@ export class CabinetHandler {
       v.sign * CABINET_ENTER_TURN_ROLL * turnBias +
       micro * CABINET_MICRO_ROLL_ENTER;
     this.pose.yawOffset = evalHermiteField(frames, cur, 'yaw') * v.sway * v.sign;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 1);
 
     setCabinetDoorAngles(
       c,
       evalHermiteField(frames, cur, 'leftDoorDeg'),
       evalHermiteField(frames, cur, 'rightDoorDeg'),
     );
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       this.phase = 'hidden';
@@ -262,13 +264,14 @@ export class CabinetHandler {
       v.sign * CABINET_EXIT_TURN_ROLL * env +
       micro * CABINET_MICRO_ROLL_EXIT;
     this.pose.yawOffset = evalHermiteField(frames, cur, 'yaw') * v.sway * v.sign;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 0.72);
 
     setCabinetDoorAngles(
       c,
       evalHermiteField(frames, cur, 'leftDoorDeg'),
       evalHermiteField(frames, cur, 'rightDoorDeg'),
     );
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       setCabinetDoorAngles(c, 0, 0);
@@ -280,7 +283,7 @@ export class CabinetHandler {
   }
 
   public updateHidden(dt: number, camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
-    updateHiddenIdleBreath(state, dt, 1.4, 0.0018, 15, 0.667);
+    updatePanicHiddenBreath(state, this.clock, dt, 1.4, 0.0018, 15, 0.667);
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + CONTROLLER_CONSTANTS.CABINET_FOV_SHIFT, 16, dt);
   }
 

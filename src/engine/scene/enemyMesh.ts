@@ -273,6 +273,11 @@ export function buildEnemyMesh(
 
   scene.add(root);
 
+  let lastMood: EnemyVisualMood | null = null;
+  let currentFillAlpha = 0.14;
+  let currentEdgeAlpha = 0.26;
+  const targetFovColor = FOV_COLOR_PATROL.clone();
+
   const setPose: EnemyMeshHandle['setPose'] = (
     x,
     y,
@@ -287,24 +292,29 @@ export function buildEnemyMesh(
     root.position.set(x, y, z);
     root.rotation.y = yaw;
 
+    const safeYaw = Number.isFinite(eyeYawOffset) ? eyeYawOffset : 0;
+    const safePitch = Number.isFinite(eyePitch) ? eyePitch : 0;
+    const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
+    const safeFocus = Number.isFinite(eyeFocus) ? eyeFocus : 0;
+
     // Rotate monster pupils AND the visible FOV cone identically to match actual gaze direction
     eyesGroup.visible = mood !== 'idle';
-    fovCone.rotation.y = eyeYawOffset;
-    const clampedEyeYaw = THREE.MathUtils.clamp(eyeYawOffset, -0.58, 0.58);
-    const clampedEyePitch = THREE.MathUtils.clamp(eyePitch, -0.40, 0.42);
-    const blinkT = THREE.MathUtils.clamp(eyeBlink, 0, 1);
-    const focusT = THREE.MathUtils.clamp(eyeFocus, 0, 1);
+    fovCone.rotation.y = safeYaw;
+    const clampedEyeYaw = THREE.MathUtils.clamp(safeYaw, -0.58, 0.58);
+    const clampedEyePitch = THREE.MathUtils.clamp(safePitch, -0.40, 0.42);
+    const blinkT = THREE.MathUtils.clamp(safeBlink, 0, 1);
+    const focusT = THREE.MathUtils.clamp(safeFocus, 0, 1);
 
     // Keep the center circle small inside the black eye; slightly tighter when focused
     const sizeBase = mood === 'chase' ? 1.02 - focusT * 0.14 : mood === 'search' ? 1.0 : 0.96;
     const blinkSqY = Math.max(0.06, 1 - blinkT * 0.94);
 
-    // Vertical gaze readability on the floor FOV cone:
-    // looking down concentrates floor visibility; looking up softens ground reach slightly.
-    const downBoost = clampedEyePitch > 0.14 ? 1.18 : 1.0;
-    const upDim = clampedEyePitch < -0.14 ? 0.68 : 1.0;
-    const pitchAlphaMult = downBoost * upDim * (blinkT > 0.85 ? 0.35 : 1.0);
-    fovCone.scale.set(1, 1, clampedEyePitch > 0.14 ? 0.88 : clampedEyePitch < -0.14 ? 1.06 : 1.0);
+    // Smooth vertical & blink readability on the floor FOV cone (zero sudden alpha/scale pops)
+    const downT = THREE.MathUtils.smoothstep(clampedEyePitch, 0.08, 0.22);
+    const upT = THREE.MathUtils.smoothstep(-clampedEyePitch, 0.08, 0.22);
+    const blinkFade = 1 - blinkT * 0.58;
+    const pitchAlphaMult = 1 + downT * 0.18 - upT * 0.32;
+    fovCone.scale.set(1, 1, 1 - downT * 0.12 + upT * 0.06);
 
     for (let i = 0; i < eyeballPivots.length; i++) {
       const side = i === 0 ? -1 : 1;
@@ -313,47 +323,68 @@ export function buildEnemyMesh(
       pupilScales[i].scale.set(sizeBase, sizeBase * blinkSqY, 1);
     }
 
-    if (mood === 'chase') {
-      material.color.copy(COLOR_CHASE);
-      pupilHaloMat.color.setHex(0xe61919);
-      pupilHaloMat.opacity = 0.18;
-      pupilOrbMat.color.setHex(0xe61919);
-      pupilCoreMat.color.setHex(0xff2a2a);
-      pupilGlintMat.color.setHex(0xff9a9a);
-      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_CHASE);
-      fovMaterial.uniforms.uFillAlpha.value = (0.20 + focusT * 0.05) * pitchAlphaMult;
-      fovMaterial.uniforms.uEdgeAlpha.value = (0.34 + focusT * 0.05) * pitchAlphaMult;
-    } else if (mood === 'search') {
-      material.color.copy(COLOR_SEARCH);
-      pupilHaloMat.color.setHex(0xffffff);
-      pupilHaloMat.opacity = 0.14;
-      pupilOrbMat.color.setHex(0xffffff);
-      pupilCoreMat.color.setHex(0xffffff);
-      pupilGlintMat.color.setHex(0xffffff);
-      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_SEARCH);
-      fovMaterial.uniforms.uFillAlpha.value = 0.17 * pitchAlphaMult;
-      fovMaterial.uniforms.uEdgeAlpha.value = 0.30 * pitchAlphaMult;
-    } else if (mood === 'idle') {
-      material.color.copy(COLOR_DISABLED);
-      pupilHaloMat.color.setHex(0xffffff);
-      pupilHaloMat.opacity = 0.08;
-      pupilOrbMat.color.setHex(0xffffff);
-      pupilCoreMat.color.setHex(0xffffff);
-      pupilGlintMat.color.setHex(0xffffff);
-      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_DISABLED);
-      fovMaterial.uniforms.uFillAlpha.value = 0.05;
-      fovMaterial.uniforms.uEdgeAlpha.value = 0.11;
-    } else {
-      material.color.copy(COLOR_PATROL);
-      pupilHaloMat.color.setHex(0xffffff);
-      pupilHaloMat.opacity = 0.12;
-      pupilOrbMat.color.setHex(0xffffff);
-      pupilCoreMat.color.setHex(0xffffff);
-      pupilGlintMat.color.setHex(0xffffff);
-      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_PATROL);
-      fovMaterial.uniforms.uFillAlpha.value = 0.14 * pitchAlphaMult;
-      fovMaterial.uniforms.uEdgeAlpha.value = 0.26 * pitchAlphaMult;
+    if (mood !== lastMood) {
+      const isInitial = lastMood === null;
+      lastMood = mood;
+      if (mood === 'chase') {
+        material.color.copy(COLOR_CHASE);
+        pupilHaloMat.color.setHex(0xe61919);
+        pupilHaloMat.opacity = 0.18;
+        pupilOrbMat.color.setHex(0xe61919);
+        pupilCoreMat.color.setHex(0xff2a2a);
+        pupilGlintMat.color.setHex(0xff9a9a);
+        targetFovColor.copy(FOV_COLOR_CHASE);
+      } else if (mood === 'search') {
+        material.color.copy(COLOR_SEARCH);
+        pupilHaloMat.color.setHex(0xffffff);
+        pupilHaloMat.opacity = 0.14;
+        pupilOrbMat.color.setHex(0xffffff);
+        pupilCoreMat.color.setHex(0xffffff);
+        pupilGlintMat.color.setHex(0xffffff);
+        targetFovColor.copy(FOV_COLOR_SEARCH);
+      } else if (mood === 'idle') {
+        material.color.copy(COLOR_DISABLED);
+        pupilHaloMat.color.setHex(0xffffff);
+        pupilHaloMat.opacity = 0.08;
+        pupilOrbMat.color.setHex(0xffffff);
+        pupilCoreMat.color.setHex(0xffffff);
+        pupilGlintMat.color.setHex(0xffffff);
+        targetFovColor.copy(FOV_COLOR_DISABLED);
+      } else {
+        material.color.copy(COLOR_PATROL);
+        pupilHaloMat.color.setHex(0xffffff);
+        pupilHaloMat.opacity = 0.12;
+        pupilOrbMat.color.setHex(0xffffff);
+        pupilCoreMat.color.setHex(0xffffff);
+        pupilGlintMat.color.setHex(0xffffff);
+        targetFovColor.copy(FOV_COLOR_PATROL);
+      }
+      if (isInitial) {
+        fovMaterial.uniforms.uColor.value.copy(targetFovColor);
+      }
     }
+
+    let desiredFill = 0.14 * pitchAlphaMult;
+    let desiredEdge = 0.26 * pitchAlphaMult;
+    if (mood === 'chase') {
+      desiredFill = (0.20 + focusT * 0.05) * pitchAlphaMult;
+      desiredEdge = (0.34 + focusT * 0.05) * pitchAlphaMult;
+    } else if (mood === 'search') {
+      desiredFill = 0.17 * pitchAlphaMult;
+      desiredEdge = 0.30 * pitchAlphaMult;
+    } else if (mood === 'idle') {
+      desiredFill = 0.05;
+      desiredEdge = 0.11;
+    }
+
+    // Smooth blend eliminates sudden FOV brightness/color snaps on mood transitions,
+    // while blinkFade applies directly since eyeBlink itself is already smoothly animated.
+    currentFillAlpha += (desiredFill - currentFillAlpha) * 0.22;
+    currentEdgeAlpha += (desiredEdge - currentEdgeAlpha) * 0.22;
+    const effectiveBlink = mood === 'idle' ? 1.0 : blinkFade;
+    fovMaterial.uniforms.uColor.value.lerp(targetFovColor, 0.18);
+    fovMaterial.uniforms.uFillAlpha.value = currentFillAlpha * effectiveBlink;
+    fovMaterial.uniforms.uEdgeAlpha.value = currentEdgeAlpha * effectiveBlink;
   };
 
   return {

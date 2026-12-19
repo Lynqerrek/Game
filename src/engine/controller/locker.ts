@@ -6,6 +6,7 @@ import {
   advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
+  applyPanicHideMotion,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -15,7 +16,7 @@ import {
   HidePhase,
   prepareHideExitPose,
   resetHideAnimClock,
-  updateHiddenIdleBreath,
+  updatePanicHiddenBreath,
 } from './hideCommon';
 import {
   createLockerEnterFrames,
@@ -141,7 +142,7 @@ export class LockerHandler {
     this.activeLocker = l;
     this.activeCandidate = null;
     this.phase = 'entering';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, false);
     return true;
   }
 
@@ -169,7 +170,7 @@ export class LockerHandler {
 
     l.doorCollider.disabled = true;
     this.phase = 'exiting';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, true);
     return true;
   }
 
@@ -203,9 +204,10 @@ export class LockerHandler {
       v.sign * LOCKER_ENTER_TURN_ROLL * turnBias +
       micro * LOCKER_MICRO_ROLL_ENTER;
     this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 1);
 
     l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteField(frames, c, 'doorDeg'), 0, 108) * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       this.phase = 'hidden';
@@ -243,9 +245,10 @@ export class LockerHandler {
       v.sign * LOCKER_EXIT_TURN_ROLL * env +
       micro * LOCKER_MICRO_ROLL_EXIT;
     this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 0.72);
 
     l.doorPivot.rotation.y = -THREE.MathUtils.clamp(evalHermiteField(frames, c, 'doorDeg'), 0, 108) * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
@@ -264,7 +267,7 @@ export class LockerHandler {
     state.currentHeight = moveTowards(state.currentHeight, targetHeight, CONTROLLER_CONSTANTS.CROUCH_LINEAR_RATE * dt);
     state.currentEyeHeight = THREE.MathUtils.damp(state.currentEyeHeight, targetEye, 18, dt);
 
-    updateHiddenIdleBreath(state, dt, 1.45, state.wantCrouch ? 0.0016 : 0.0024, 16, 0.5);
+    updatePanicHiddenBreath(state, this.clock, dt, 1.45, state.wantCrouch ? 0.0016 : 0.0024, 16, 0.5);
 
     const targetFov =
       CONTROLLER_CONSTANTS.FOV +

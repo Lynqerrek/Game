@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import { resolveEnemyAIConfig } from '../src/engine/ai/config';
+import { EnemyGazeController } from '../src/engine/ai/gaze';
+import { EnemyNavGrid } from '../src/engine/ai/navGrid';
 import { SimpleEnemyAI } from '../src/engine/ai/SimpleEnemyAI';
 import { computeItemImpactNoise } from '../src/engine/ai/sound';
 import { detectPlayer } from '../src/engine/ai/vision';
@@ -1108,6 +1110,423 @@ describe('Simple Enemy AI', () => {
       const climbPose = rig.controller.getPlayerPose();
       assert.equal(climbPose.isHidden, false, 'Player must be spottable mid-ladder climb');
       assert.ok(climbPose.feetY > ladder.bottomY + 0.05, `Expected live ladder feetY to climb above floor, got ${climbPose.feetY.toFixed(2)}`);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('keeps the eye system clearance-aware, vertically smart on balcony noises, narrow-FOV safe, and NaN-proof', () => {
+    const gaze = new EnemyGazeController();
+    const out = { eyeYawOffset: 0, eyePitch: 0, gazeYaw: 0, eyeBlink: 0, eyeFocus: 0 };
+
+    // Left wall blocked: search/patrol scans must favor positive (+X / right) open space
+    let rightSamples = 0;
+    let leftSamples = 0;
+    for (let i = 0; i < 60 * 5; i++) {
+      gaze.update(
+        {
+          dt: 1 / 60,
+          elapsed: i / 60,
+          state: 'patrol',
+          prevState: 'patrol',
+          bodyX: 0,
+          bodyY: 0,
+          bodyZ: 0,
+          bodyYaw: 0,
+          eyeHeight: 1.48,
+          maxEyeYawRad: 0.78,
+          isPaused: true,
+          isSearchArrived: false,
+          visionVisible: false,
+          visionDistance: Infinity,
+          targetX: 0,
+          targetY: 0,
+          targetZ: 0,
+          hasTarget: false,
+          hasCornerLookAhead: false,
+          cornerX: 0,
+          cornerZ: 0,
+          sightRangeStand: 12.2,
+          leftBlocked: true,
+          rightBlocked: false,
+        },
+        out,
+      );
+      if (out.eyeYawOffset > 0.15) rightSamples++;
+      if (out.eyeYawOffset < -0.15) leftSamples++;
+    }
+    assert.ok(
+      rightSamples > 0 && leftSamples === 0,
+      `Expected blocked-left scan to stay on the open right side (right=${rightSamples}, left=${leftSamples})`,
+    );
+
+    // Narrow maxEyeYawRad must stay strictly clamped inside [-0.35, 0.35]
+    gaze.reset();
+    for (let i = 0; i < 60 * 4; i++) {
+      gaze.update(
+        {
+          dt: 1 / 60,
+          elapsed: i / 60,
+          state: 'patrol',
+          prevState: 'patrol',
+          bodyX: 0,
+          bodyY: 0,
+          bodyZ: 0,
+          bodyYaw: 0,
+          eyeHeight: 1.48,
+          maxEyeYawRad: 0.35,
+          isPaused: true,
+          isSearchArrived: false,
+          visionVisible: false,
+          visionDistance: Infinity,
+          targetX: 0,
+          targetY: 0,
+          targetZ: 0,
+          hasTarget: false,
+          hasCornerLookAhead: false,
+          cornerX: 0,
+          cornerZ: 0,
+          sightRangeStand: 12.2,
+        },
+        out,
+      );
+      assert.ok(Math.abs(out.eyeYawOffset) <= 0.35 + 1e-6, `Narrow FOV eye exceeded clamp: ${out.eyeYawOffset}`);
+    }
+
+    // Live visible target immediately cancels an active idle glance
+    gaze.reset();
+    gaze.triggerGlanceToward(-5, 0, 0, 0, 2.0, 0);
+    gaze.update(
+      {
+        dt: 1 / 60,
+        elapsed: 0.1,
+        state: 'search',
+        prevState: 'search',
+        bodyX: 0,
+        bodyY: 0,
+        bodyZ: 0,
+        bodyYaw: 0,
+        eyeHeight: 1.48,
+        maxEyeYawRad: 0.78,
+        isPaused: false,
+        isSearchArrived: false,
+        visionVisible: true,
+        visionDistance: 4.0,
+        targetX: 4.0,
+        targetY: 1.4,
+        targetZ: 2.0,
+        hasTarget: true,
+        hasCornerLookAhead: false,
+        cornerX: 0,
+        cornerZ: 0,
+        sightRangeStand: 12.2,
+      },
+      out,
+    );
+    assert.ok(out.eyeYawOffset > 0, `Live target should cancel stale left glance, got ${out.eyeYawOffset}`);
+
+    // Non-finite inputs must never corrupt gaze, vision, or mesh transforms
+    gaze.update(
+      {
+        dt: Number.NaN,
+        elapsed: 1,
+        state: 'patrol',
+        prevState: 'patrol',
+        bodyX: 0,
+        bodyY: 0,
+        bodyZ: 0,
+        bodyYaw: 0,
+        eyeHeight: 1.48,
+        maxEyeYawRad: Number.NaN,
+        isPaused: false,
+        isSearchArrived: false,
+        visionVisible: false,
+        visionDistance: Infinity,
+        targetX: 0,
+        targetY: 0,
+        targetZ: 0,
+        hasTarget: false,
+        hasCornerLookAhead: false,
+        cornerX: 0,
+        cornerZ: 0,
+        sightRangeStand: 12.2,
+      },
+      out,
+    );
+    assert.ok(Number.isFinite(out.eyeYawOffset) && Number.isFinite(out.eyePitch));
+
+    const cfg = resolveEnemyAIConfig();
+    const vOut = { visible: false, pointX: 0, pointY: 0, pointZ: 0, distance: Infinity };
+    detectPlayer(
+      0,
+      0,
+      0,
+      0,
+      { posX: 0, feetY: 0, posZ: 3, isCrouched: false, isHidden: false },
+      [],
+      [],
+      cfg,
+      vOut,
+      Number.NaN,
+      Number.NaN,
+    );
+    assert.equal(vOut.visible, true);
+
+    const scene = new THREE.Scene();
+    const mesh = buildEnemyMesh(scene);
+    mesh.setPose(0, 0, 0, 0, 'patrol', Number.NaN, Number.NaN, Number.NaN, Number.NaN);
+    const fovCone = mesh.root.getObjectByName('EnemyFovCone') as THREE.Mesh;
+    assert.ok(Number.isFinite(fovCone.rotation.y) && Number.isFinite(fovCone.scale.z));
+    mesh.dispose();
+
+    // Elevated noise (balcony y=3.36) should immediately tilt eyes upward (negative eyePitch)
+    const ai = new SimpleEnemyAI([], {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 0, z: 6 },
+      ],
+    });
+    assert.equal(ai.alertToNoise(0, 4.0, { y: 3.36, radius: 24, loudness: 1.0, kind: 'item_drop' }), true);
+    const hidden = { posX: -12, feetY: 0, posZ: -12, isCrouched: true, isHidden: true };
+    let snap = ai.update(1 / 60, hidden);
+    for (let i = 0; i < 6; i++) {
+      snap = ai.update(1 / 60, hidden);
+    }
+    assert.ok(snap.eyePitch < -0.1, `Expected upward eyePitch toward elevated balcony noise, got ${snap.eyePitch.toFixed(3)}`);
+  });
+
+  it('climbs BOTH staircases from the side while patrolling or searching (never chasing), even on defaulted y=0 stair noises', () => {
+    const rig = createFullSceneRig();
+    const hidden = { posX: -12, feetY: 0, posZ: -12, isCrouched: true, isHidden: true };
+    try {
+      // Search mode (not chasing): approach big & small stairs from BOTH sides and mid-riser heights
+      const searchCases: ReadonlyArray<[string, number, number, number, number, number]> = [
+        ['big WEST side step0', 10.2, 11.4, 12.0, -1.5, 3.36],
+        ['big WEST side step3', 10.2, 9.4, 12.0, -1.5, 3.36],
+        ['big EAST side step0', 14.0, 11.4, 12.0, -1.5, 3.36],
+        ['big EAST side step3', 14.0, 9.4, 12.0, -1.5, 3.36],
+        ['big WEST side to step3 (0.96m)', 10.4, 10.5, 12.4, 9.4, 0.96],
+        ['big WEST side to mid-stair with y=0', 10.2, 10.2, 12.4, 8.8, 0],
+        ['small WEST side step0', 5.5, 3.0, 7.5, 0.2, 0.72],
+        ['small WEST side step1', 5.5, 1.8, 7.5, 0.2, 0.72],
+        ['small EAST side step0', 9.5, 3.0, 7.5, 0.2, 0.72],
+        ['small EAST side step1', 9.5, 1.8, 7.5, 0.2, 0.72],
+        ['small WEST side to step1 with y=0', 5.5, 2.0, 7.5, 1.8, 0],
+      ];
+
+      for (const [label, sx, sz, gx, gz, gy] of searchCases) {
+        const ai = new SimpleEnemyAI(rig.built.colliders, {
+          enabled: true,
+          doors: rig.built.doors,
+          waypoints: [
+            { x: sx, z: sz },
+            { x: sx, z: sz },
+          ],
+        });
+        assert.equal(ai.alertToNoise(gx, gz, { y: gy, radius: 40, loudness: 1.0, kind: 'item_drop' }), true);
+        let maxY = 0;
+        for (let i = 0; i < 60 * 14; i++) {
+          const s = ai.update(1 / 60, hidden);
+          assert.notEqual(s.state, 'chase', `${label} must stay non-chasing`);
+          if (s.y > maxY) maxY = s.y;
+        }
+        const expectedY = gy > 0 ? gy - 0.12 : 0.42;
+        assert.ok(maxY >= expectedY, `${label}: expected to climb stairs to >=${expectedY.toFixed(2)}m, got ${maxY.toFixed(2)}m`);
+      }
+
+      // Patrol mode (not chasing, not searching): waypoints on stair treads / balcony reached from the side
+      const patrolCases: ReadonlyArray<[string, number, number, number, number, number]> = [
+        ['patrol big WEST -> step3', 10.2, 9.4, 12.4, 9.4, 0.96],
+        ['patrol big EAST -> step2', 14.0, 10.1, 12.4, 10.1, 0.72],
+        ['patrol small WEST -> platform', 5.5, 2.0, 7.5, 0.2, 0.72],
+        ['patrol small EAST -> platform', 9.5, 2.0, 7.5, 0.2, 0.72],
+      ];
+      for (const [label, sx, sz, gx, gz, expectedY] of patrolCases) {
+        const ai = new SimpleEnemyAI(rig.built.colliders, {
+          enabled: true,
+          doors: rig.built.doors,
+          waypoints: [
+            { x: sx, z: sz, pause: 0 },
+            { x: gx, z: gz, pause: 0 },
+          ],
+        });
+        let maxY = 0;
+        for (let i = 0; i < 60 * 12; i++) {
+          const s = ai.update(1 / 60, hidden);
+          if (s.y > maxY) maxY = s.y;
+        }
+        assert.ok(
+          maxY >= expectedY - 0.12,
+          `${label}: expected patrol to climb stairs to >=${(expectedY - 0.12).toFixed(2)}m, got ${maxY.toFixed(2)}m`,
+        );
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('prevents FOV cone and NPC position/yaw/alpha snapping across scans, state switches, blinks, and stairs', () => {
+    const rig = createFullSceneRig();
+    const scene = new THREE.Scene();
+    const mesh = buildEnemyMesh(scene);
+    const fovCone = mesh.root.getObjectByName('EnemyFovCone') as THREE.Mesh;
+    const fovMat = fovCone.material as THREE.ShaderMaterial;
+
+    try {
+      const ai = new SimpleEnemyAI(rig.built.colliders, {
+        enabled: true,
+        doors: rig.built.doors,
+        mesh,
+        waypoints: [
+          { x: 10.2, z: 11.4, pause: 0.4 },
+          { x: 12.0, z: -1.5, pause: 0.4 },
+        ],
+      });
+
+      const hidden = { posX: -12, feetY: 0, posZ: -12, isCrouched: true, isHidden: true };
+      // Warm up 2 frames to initialize mesh state
+      let prev = ai.update(1 / 60, hidden);
+      let prevScaleZ = fovCone.scale.z;
+      let prevAlpha = fovMat.uniforms.uFillAlpha.value as number;
+
+      let maxDPos = 0;
+      let maxDYaw = 0;
+      let maxDEyeYaw = 0;
+      let maxDEyePitch = 0;
+      let maxDScaleZ = 0;
+      let maxDAlpha = 0;
+
+      for (let i = 0; i < 60 * 12; i++) {
+        // Trigger noises, mood flips, and visibility transitions mid-run
+        if (i === 90) {
+          ai.alertToNoise(12.0, -1.5, { y: 3.36, radius: 35, loudness: 1.0, kind: 'item_drop' });
+        }
+        if (i === 240) {
+          ai.alertToNoise(4.0, 4.0, { y: 0, radius: 35, loudness: 1.0, kind: 'item_drop' });
+        }
+        const player =
+          i >= 340 && i <= 420
+            ? { posX: prev.x + Math.sin(prev.yaw) * 2.4, feetY: prev.y, posZ: prev.z + Math.cos(prev.yaw) * 2.4, isCrouched: false, isHidden: false }
+            : hidden;
+        const s = ai.update(1 / 60, player);
+
+        const dPos = Math.hypot(s.x - prev.x, s.z - prev.z);
+        let dYaw = s.yaw - prev.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        const dEyeYaw = Math.abs(s.eyeYawOffset - prev.eyeYawOffset);
+        const dEyePitch = Math.abs(s.eyePitch - prev.eyePitch);
+        const dScaleZ = Math.abs(fovCone.scale.z - prevScaleZ);
+        const dAlpha = Math.abs((fovMat.uniforms.uFillAlpha.value as number) - prevAlpha);
+
+        if (dPos > maxDPos) maxDPos = dPos;
+        if (Math.abs(dYaw) > maxDYaw) maxDYaw = Math.abs(dYaw);
+        if (dEyeYaw > maxDEyeYaw) maxDEyeYaw = dEyeYaw;
+        if (dEyePitch > maxDEyePitch) maxDEyePitch = dEyePitch;
+        if (dScaleZ > maxDScaleZ) maxDScaleZ = dScaleZ;
+        if (dAlpha > maxDAlpha) maxDAlpha = dAlpha;
+
+        assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z) && Number.isFinite(s.yaw));
+        assert.ok(Number.isFinite(fovCone.rotation.y) && Number.isFinite(fovCone.scale.z));
+
+        prev = { ...s };
+        prevScaleZ = fovCone.scale.z;
+        prevAlpha = fovMat.uniforms.uFillAlpha.value as number;
+      }
+
+      // Per-frame ceilings at 60Hz (zero jarring teleports/pops)
+      assert.ok(maxDPos < 0.06, `NPC position snapped: maxDPos=${maxDPos.toFixed(4)}m/frame`);
+      assert.ok(maxDYaw < 0.14, `NPC yaw snapped: maxDYaw=${maxDYaw.toFixed(4)}rad/frame`);
+      assert.ok(maxDEyeYaw < 0.16, `FOV cone yaw snapped: maxDEyeYaw=${maxDEyeYaw.toFixed(4)}rad/frame`);
+      assert.ok(maxDEyePitch < 0.09, `Eye pitch snapped: maxDEyePitch=${maxDEyePitch.toFixed(4)}rad/frame`);
+      assert.ok(maxDScaleZ < 0.05, `FOV cone scale snapped: maxDScaleZ=${maxDScaleZ.toFixed(4)}/frame`);
+      assert.ok(maxDAlpha < 0.065, `FOV cone alpha popped: maxDAlpha=${maxDAlpha.toFixed(4)}/frame`);
+    } finally {
+      mesh.dispose();
+      rig.dispose();
+    }
+  });
+
+  it('survives hardcore pathfinding stress, NaN queries, and 4,000-frame multi-state AI chaos fuzzing without glitches', () => {
+    const rig = createFullSceneRig();
+    try {
+      const cfg = resolveEnemyAIConfig();
+      const nav = new EnemyNavGrid(rig.built.colliders, cfg, undefined, rig.built.doors);
+      nav.ensureBaked();
+
+      // NaN / Infinity safety on navGrid
+      const out: Array<{ x: number; z: number }> = [];
+      assert.equal(nav.findPath(Number.NaN, 0, 1, 1, 0, out), false);
+      assert.equal(nav.findPath(0, 0, Number.POSITIVE_INFINITY, 1, 0, out), false);
+      assert.equal(nav.isWorldWalkable(Number.NaN, 0, 0), false);
+      assert.equal(nav.resolveGroundY(Number.NaN, 0, 0), 0);
+      assert.ok(nav.resolveGroundY(12.4, 8.8, 0) > 0.7, 'resolveGroundY must snap solid stair x/z up onto the tread surface');
+
+      // Diverse arena routes including doors, vault flank, crouch arch bypass, both stairs & balcony
+      const routes: ReadonlyArray<[number, number, number, number, number, number]> = [
+        [0, 5.5, 0, -5.5, 0, 0],
+        [-5.5, -5.0, -5.5, -10.5, 0, 0],
+        [10.2, 10.5, 12.0, -1.5, 0, 3.36],
+        [14.0, 10.5, 12.0, -1.5, 0, 3.36],
+        [12.0, -1.5, -5.0, 7.0, 3.36, 0],
+        [5.5, 2.0, 7.5, 0.2, 0, 0.72],
+        [9.5, 2.0, 7.5, 0.2, 0, 0.72],
+        [7.5, 0.2, 12.0, -1.5, 0.72, 3.36],
+        [8.2, -7.0, -2.4, 0.8, 0, 0],
+        [-5.4, 7.4, 8.2, -1.6, 0, 0],
+      ];
+      for (const [sx, sz, gx, gz, sy, gy] of routes) {
+        assert.equal(nav.findPath(sx, sz, gx, gz, sy, out, gy), true, `Expected valid route (${sx},${sz},${sy}) -> (${gx},${gz},${gy})`);
+        assert.ok(out.length > 0 && out.length < 40, `Expected compact smoothed path, got len=${out.length}`);
+        for (const p of out) {
+          assert.ok(Number.isFinite(p.x) && Number.isFinite(p.z));
+          assert.ok(p.x >= cfg.arenaMin && p.x <= cfg.arenaMax);
+          assert.ok(p.z >= cfg.arenaMin && p.z <= cfg.arenaMax);
+        }
+      }
+
+      // Deterministic 4,000-frame chaos fuzzer across noises, toggles, ghost flips, hiding, and extreme deltas
+      let seed = 0x5f3759df;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0x100000000;
+      };
+      const ai = new SimpleEnemyAI(rig.built.colliders, { enabled: true, doors: rig.built.doors });
+      let px = 0;
+      let pz = 4;
+      let prev = ai.getPosition();
+
+      for (let i = 0; i < 4000; i++) {
+        if (i % 45 === 0) {
+          const nx = -12 + rand() * 24;
+          const nz = -12 + rand() * 24;
+          const ny = rand() < 0.25 ? 3.36 : 0;
+          ai.alertToNoise(nx, nz, { y: ny, radius: 10 + rand() * 25, loudness: rand(), kind: rand() < 0.5 ? 'item_drop' : 'door' });
+        }
+        if (i % 270 === 0) ai.toggleGhostMode();
+        if (i % 380 === 0) {
+          ai.setEnabled(false);
+          ai.setEnabled(true);
+        }
+        px = Math.max(-13, Math.min(13, px + (rand() - 0.5) * 0.4));
+        pz = Math.max(-13, Math.min(13, pz + (rand() - 0.5) * 0.4));
+        const rawDt = i % 199 === 0 ? Number.NaN : i % 137 === 0 ? -0.5 : i % 111 === 0 ? 5.0 : 1 / 60;
+        const s = ai.update(rawDt, {
+          posX: px,
+          feetY: rand() < 0.1 ? 3.36 : 0,
+          posZ: pz,
+          isCrouched: rand() < 0.4,
+          isHidden: rand() < 0.2,
+        });
+        assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z));
+        assert.ok(Number.isFinite(s.yaw) && Number.isFinite(s.gazeYaw) && Number.isFinite(s.eyeYawOffset) && Number.isFinite(s.eyePitch));
+        assert.ok(s.x >= cfg.arenaMin - 1e-4 && s.x <= cfg.arenaMax + 1e-4);
+        assert.ok(s.z >= cfg.arenaMin - 1e-4 && s.z <= cfg.arenaMax + 1e-4);
+        assert.ok(s.y >= -1e-4 && s.y <= 3.6);
+        assert.ok(Math.hypot(s.x - prev.x, s.z - prev.z) <= 0.35, `Chaos step teleported unexpectedly at frame ${i}`);
+        prev = { x: s.x, y: s.y, z: s.z, yaw: s.yaw };
+      }
     } finally {
       rig.dispose();
     }

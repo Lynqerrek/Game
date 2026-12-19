@@ -184,6 +184,14 @@ export class StealthController {
     this.input.setKeybindings(bindings);
   }
 
+  public setChased(chased: boolean): void {
+    this.state.isChased = chased;
+  }
+
+  public isChased(): boolean {
+    return this.state.isChased;
+  }
+
   private resetPublicState(): ControllerState {
     const ps = this.publicState;
     ps.isCrouched = false;

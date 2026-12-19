@@ -6,7 +6,7 @@ import {
 } from './collision';
 import { DEFAULT_WAYPOINTS, resolveEnemyAIConfig } from './config';
 import { tryOpenDoorAhead } from './doorHandler';
-import { EnemyGazeController, type GazeResult } from './gaze';
+import { EnemyGazeController, type GazeResult, type GazeUpdateInput } from './gaze';
 import { approachAngle, clamp } from './math';
 import { EnemyNavGrid } from './navGrid';
 import { evaluateSoundHearing } from './sound';
@@ -22,7 +22,7 @@ import type {
   SimpleEnemyAIOptions,
   Vec2,
 } from './types';
-import { detectPlayer } from './vision';
+import { detectPlayer, hasLineOfSight3D } from './vision';
 import type { EnemyMeshHandle, EnemyVisualMood } from '../scene/enemyMesh';
 import type { ColliderBox, SceneDoor } from '../types';
 
@@ -71,7 +71,36 @@ export class SimpleEnemyAI {
     eyeBlink: 0,
     eyeFocus: 0,
   };
+  private readonly gazeInput: GazeUpdateInput = {
+    dt: 0,
+    elapsed: 0,
+    state: 'patrol',
+    prevState: 'patrol',
+    bodyX: 0,
+    bodyY: 0,
+    bodyZ: 0,
+    bodyYaw: 0,
+    eyeHeight: 1.48,
+    maxEyeYawRad: 0.78,
+    isPaused: false,
+    isSearchArrived: false,
+    visionVisible: false,
+    visionDistance: Infinity,
+    targetX: 0,
+    targetY: 0,
+    targetZ: 0,
+    hasTarget: false,
+    hasCornerLookAhead: false,
+    cornerX: 0,
+    cornerZ: 0,
+    sightRangeStand: 12.2,
+    leftBlocked: false,
+    rightBlocked: false,
+  };
   private prevState: EnemyAIState = 'patrol';
+  private sideProbeTimer = 0;
+  private sideLeftBlocked = false;
+  private sideRightBlocked = false;
 
   private readonly nearbyColliders: ColliderBox[] = [];
   private readonly losColliders: ColliderBox[] = [];
@@ -145,6 +174,7 @@ export class SimpleEnemyAI {
   private stuckTimer = 0;
   private avoidSide = 1;
   private avoidFlipCooldown = 0;
+  private steerOffsetSmoothed = 0;
   private goalUnwalkable = false;
 
   private readonly snapshot: EnemyAISnapshot;
@@ -319,7 +349,11 @@ export class SimpleEnemyAI {
         this.pendingNoiseLoudness = event.loudness;
         this.pendingNoiseTime = this.elapsed;
         if (!this.visionResult.visible) {
-          this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.35);
+          const nPitch = -Math.atan2(
+            event.y + 0.35 - (this.y + this.config.eyeHeight),
+            Math.max(0.4, Math.hypot(noiseX - this.x, noiseZ - this.z)),
+          );
+          this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.35, nPitch);
         }
       }
       return false;
@@ -350,11 +384,16 @@ export class SimpleEnemyAI {
     this.lastNoiseX = noiseX;
     this.lastNoiseZ = noiseZ;
     this.hasPendingNoise = false;
+    const rawY = Number.isFinite(event.y) ? Math.max(0, event.y) : this.y;
     this.lastKnownX = clamp(noiseX, this.config.arenaMin, this.config.arenaMax);
-    this.lastKnownY = Number.isFinite(event.y) ? Math.max(0, event.y) : 0;
+    this.lastKnownY = this.navGrid.resolveGroundY(this.lastKnownX, noiseZ, rawY);
     this.lastKnownZ = clamp(noiseZ, this.config.arenaMin, this.config.arenaMax);
     this.sawPlayerHide = false;
-    this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.65);
+    const noisePitch = -Math.atan2(
+      this.lastKnownY + 0.35 - (this.y + this.config.eyeHeight),
+      Math.max(0.4, Math.hypot(noiseX - this.x, noiseZ - this.z)),
+    );
+    this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.65, noisePitch);
     this.gaze.triggerBlink();
     this.enterSearchState(false);
     return true;
@@ -384,6 +423,7 @@ export class SimpleEnemyAI {
     this.sawPlayerHide = false;
     this.stuckTimer = 0;
     this.avoidFlipCooldown = 0;
+    this.steerOffsetSmoothed = 0;
     this.goalUnwalkable = false;
     this.timeSinceSeen = 0;
     this.lastKnownX = this.x;
@@ -409,6 +449,9 @@ export class SimpleEnemyAI {
     this.pendingNoiseTime = -999;
     this.clearPath();
     this.gaze.reset();
+    this.sideProbeTimer = 0;
+    this.sideLeftBlocked = false;
+    this.sideRightBlocked = false;
     this.gazeResult.eyeYawOffset = 0;
     this.gazeResult.eyePitch = 0;
     this.gazeResult.gazeYaw = this.yaw;
@@ -611,37 +654,77 @@ export class SimpleEnemyAI {
     const hasGazeTarget = lockLivePlayer || this.state === 'chase' || this.state === 'search';
     const gazeTargetX = lockLivePlayer ? player.posX : this.lastKnownX;
     const gazeTargetZ = lockLivePlayer ? player.posZ : this.lastKnownZ;
+    // Track the exact exposed body point when visible; otherwise look toward the remembered elevation
+    // (fixes staring at the ground floor when a target is upstairs on the balcony).
     const gazeTargetY = lockLivePlayer
-      ? player.feetY + (player.isCrouched ? 0.54 : 1.4)
-      : this.y + (this.state === 'search' ? 0.35 : this.config.eyeHeight);
+      ? vision.pointY
+      : this.lastKnownY + (this.state === 'search' ? 0.65 : 1.1);
 
-    this.gaze.update(
-      {
-        dt,
-        elapsed: this.elapsed,
-        state: this.state,
-        prevState: this.prevState,
-        bodyX: this.x,
-        bodyY: this.y,
-        bodyZ: this.z,
-        bodyYaw: this.yaw,
-        eyeHeight: this.config.eyeHeight,
-        maxEyeYawRad: this.config.maxEyeYawRad,
-        isPaused: this.pauseTimer > 0,
-        isSearchArrived: this.searchArrived,
-        visionVisible: vision.visible && !playerIgnoredUnreachable,
-        visionDistance: vision.distance,
-        targetX: gazeTargetX,
-        targetY: gazeTargetY,
-        targetZ: gazeTargetZ,
-        hasTarget: hasGazeTarget,
-        hasCornerLookAhead,
-        cornerX,
-        cornerZ,
-        sightRangeStand: this.config.sightRangeStand,
-      },
-      this.gazeResult,
-    );
+    // Throttled zero-alloc side wall probes so patrol/search eye sweeps prefer open rooms/doorways
+    const needsSideProbe =
+      (this.state === 'patrol' || (this.state === 'search' && this.searchArrived)) &&
+      this.colliders.length > 0;
+    if (needsSideProbe) {
+      this.sideProbeTimer -= dt;
+      if (this.sideProbeTimer <= 0) {
+        this.sideProbeTimer = 0.22;
+        const eyeY = this.y + this.config.eyeHeight;
+        const probeDist = 1.55;
+        const leftYaw = this.yaw - 0.62;
+        const rightYaw = this.yaw + 0.62;
+        this.sideLeftBlocked = !hasLineOfSight3D(
+          this.x,
+          eyeY,
+          this.z,
+          this.x + Math.sin(leftYaw) * probeDist,
+          eyeY,
+          this.z + Math.cos(leftYaw) * probeDist,
+          this.colliders,
+          this.losColliders,
+        );
+        this.sideRightBlocked = !hasLineOfSight3D(
+          this.x,
+          eyeY,
+          this.z,
+          this.x + Math.sin(rightYaw) * probeDist,
+          eyeY,
+          this.z + Math.cos(rightYaw) * probeDist,
+          this.colliders,
+          this.losColliders,
+        );
+      }
+    } else {
+      this.sideLeftBlocked = false;
+      this.sideRightBlocked = false;
+    }
+
+    const gi = this.gazeInput;
+    gi.dt = dt;
+    gi.elapsed = this.elapsed;
+    gi.state = this.state;
+    gi.prevState = this.prevState;
+    gi.bodyX = this.x;
+    gi.bodyY = this.y;
+    gi.bodyZ = this.z;
+    gi.bodyYaw = this.yaw;
+    gi.eyeHeight = this.config.eyeHeight;
+    gi.maxEyeYawRad = this.config.maxEyeYawRad;
+    gi.isPaused = this.pauseTimer > 0;
+    gi.isSearchArrived = this.searchArrived;
+    gi.visionVisible = vision.visible && !playerIgnoredUnreachable;
+    gi.visionDistance = vision.distance;
+    gi.targetX = gazeTargetX;
+    gi.targetY = gazeTargetY;
+    gi.targetZ = gazeTargetZ;
+    gi.hasTarget = hasGazeTarget;
+    gi.hasCornerLookAhead = hasCornerLookAhead;
+    gi.cornerX = cornerX;
+    gi.cornerZ = cornerZ;
+    gi.sightRangeStand = this.config.sightRangeStand;
+    gi.leftBlocked = this.sideLeftBlocked;
+    gi.rightBlocked = this.sideRightBlocked;
+
+    this.gaze.update(gi, this.gazeResult);
     this.prevState = this.state;
 
     const distToPlayer =
@@ -657,12 +740,15 @@ export class SimpleEnemyAI {
       verticalOverlap &&
       distToPlayer <= this.config.canAttackDistance;
 
-    // Smooth visual vertical glide over stair risers (keeps authoritative `this.y` exact)
-    if (Math.abs(this.y - this.visualY) > 1.2) {
+    // Smooth visual vertical glide over stair risers (capped rate prevents vertical pops)
+    const yDiff = this.y - this.visualY;
+    if (Math.abs(yDiff) > 1.2) {
       this.visualY = this.y;
     } else {
-      const yAlpha = 1 - Math.exp(-dt * 14);
-      this.visualY += (this.y - this.visualY) * yAlpha;
+      const yAlpha = dt > 0 ? 1 - Math.exp(-dt * 10.5) : 0;
+      const maxVertStep = Math.max(0.01, 2.2 * dt);
+      const stepY = clamp(yDiff * yAlpha, -maxVertStep, maxVertStep);
+      this.visualY += stepY;
       if (Math.abs(this.y - this.visualY) < 0.002) {
         this.visualY = this.y;
       }
@@ -812,7 +898,8 @@ export class SimpleEnemyAI {
       const dz = this.lastKnownZ - this.z;
       const distSq = dx * dx + dz * dz;
       const dyAbs = Math.abs(this.lastKnownY - this.y);
-      if ((distSq > 0.45 * 0.45 || dyAbs > 0.85) && this.stuckTimer < 2.2) {
+      // Require vertical arrival within one 0.24m riser so she finishes stepping onto target stairs
+      if ((distSq > 0.45 * 0.45 || dyAbs > 0.18) && this.stuckTimer < 2.2) {
         const reachedEdge = this.followPathTo(
           this.lastKnownX,
           this.lastKnownZ,
@@ -950,11 +1037,12 @@ export class SimpleEnemyAI {
 
   private updatePatrol(dt: number): void {
     const wp = this.waypoints[this.waypointIndex];
+    const wpY = this.navGrid.resolveGroundY(wp.x, wp.z, 0);
     const dx = wp.x - this.x;
     const dz = wp.z - this.z;
     const distSq = dx * dx + dz * dz;
 
-    if (distSq <= 0.44 * 0.44) {
+    if (distSq <= 0.44 * 0.44 && Math.abs(wpY - this.y) <= 0.18) {
       const pauseDuration = wp.pause ?? 0;
       if (this.pauseTimer < pauseDuration) {
         if (this.pauseTimer === 0) {
@@ -981,12 +1069,16 @@ export class SimpleEnemyAI {
     this.followPathTo(
       wp.x,
       wp.z,
-      0,
+      wpY,
       this.config.patrolSpeed,
       this.config.turnRatePatrol,
       this.config.navRepathPatrol,
       dt,
     );
+
+    if (this.stuckTimer > 0.35 && this.repathTimer > 0.15) {
+      this.repathTimer = 0.15;
+    }
 
     if (this.stuckTimer > 1.6) {
       this.stuckTimer = 0;
@@ -1068,6 +1160,27 @@ export class SimpleEnemyAI {
       if (ndx * ndx + ndz * ndz <= reach * reach) {
         this.pathIndex++;
         continue;
+      }
+      // Smooth corner cut: if the next waypoint ahead is directly reachable along a valid slope,
+      // advance early so she rounds doorways, corners, and stair side entrances in one smooth arc.
+      if (!isLast && ndx * ndx + ndz * ndz <= 1.25 * 1.25) {
+        const nextNode = this.path[this.pathIndex + 1];
+        const nextY = this.navGrid.resolveGroundY(nextNode.x, nextNode.z, goalY);
+        if (
+          Math.abs(nextY - this.y) <= this.config.stepClearance + 0.18 &&
+          this.navGrid.isSegmentWalkableSlope(
+            this.x,
+            this.z,
+            this.y,
+            nextNode.x,
+            nextNode.z,
+            nextY,
+            this.config.radius + this.config.navAgentMargin,
+          )
+        ) {
+          this.pathIndex++;
+          continue;
+        }
       }
       break;
     }
@@ -1160,7 +1273,10 @@ export class SimpleEnemyAI {
       }
 
       const farDist = Math.min(0.58, dist);
-      if (farDist > nearDist + 0.08) {
+      // Skip the extended flat look-ahead probe while actively stepping onto a stair riser
+      // so the second riser 0.58m ahead doesn't falsely trigger a sideways steer-away off the stairs.
+      const steppingUp = nearSupportY > this.y + 0.05 && nearSupportY <= this.y + this.config.stepClearance;
+      if (!steppingUp && farDist > nearDist + 0.08) {
         const fx = this.x + sx * farDist;
         const fz = this.z + sz * farDist;
         const farSupportY = findEnemySupportY(
@@ -1188,12 +1304,13 @@ export class SimpleEnemyAI {
       return false;
     };
 
+    let targetSteerOffset = 0;
     if (probeDirBlocked(moveAngle)) {
       let foundClear = false;
       for (let i = 0; i < STEER_ANGLE_OFFSETS.length; i++) {
-        const cand = moveAngle + STEER_ANGLE_OFFSETS[i] * this.avoidSide;
-        if (!probeDirBlocked(cand)) {
-          moveAngle = cand;
+        const offset = STEER_ANGLE_OFFSETS[i] * this.avoidSide;
+        if (!probeDirBlocked(moveAngle + offset)) {
+          targetSteerOffset = offset;
           foundClear = true;
           break;
         }
@@ -1205,7 +1322,17 @@ export class SimpleEnemyAI {
       }
     }
 
-    this.yaw = approachAngle(this.yaw, moveAngle, turnRate * dt);
+    // Damp steering offset smoothly so body yaw never snaps ±30° back and forth on obstacles/stair edges
+    const steerLerp = dt > 0 ? 1 - Math.exp(-12 * dt) : 0;
+    this.steerOffsetSmoothed += (targetSteerOffset - this.steerOffsetSmoothed) * steerLerp;
+    if (Math.abs(this.steerOffsetSmoothed) < 0.01 && targetSteerOffset === 0) {
+      this.steerOffsetSmoothed = 0;
+    }
+    const desiredAngle = moveAngle + (targetSteerOffset !== 0 ? targetSteerOffset : this.steerOffsetSmoothed);
+    this.yaw = approachAngle(this.yaw, desiredAngle, turnRate * dt);
+    if (targetSteerOffset !== 0) {
+      moveAngle += targetSteerOffset;
+    }
 
     const step = Math.min(speed * dt, dist);
     const prevX = this.x;

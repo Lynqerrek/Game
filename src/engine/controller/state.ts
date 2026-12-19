@@ -47,6 +47,7 @@ export interface PlayerMotionState {
   fallVarScale: number;
   fallRollBias: number;
   fallAirSwayPhase: number;
+  isChased: boolean;
 }
 
 export function createInitialMotionState(spawn?: Partial<PlayerSpawnConfig>): PlayerMotionState {
@@ -101,6 +102,7 @@ export function createInitialMotionState(spawn?: Partial<PlayerSpawnConfig>): Pl
     fallVarScale: 1,
     fallRollBias: 1,
     fallAirSwayPhase: 0,
+    isChased: false,
   };
 }
 

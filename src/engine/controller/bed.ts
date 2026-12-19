@@ -16,6 +16,7 @@ import {
   advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
+  applyPanicHideMotion,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -25,6 +26,7 @@ import {
   HidePhase,
   prepareHideExitPose,
   resetHideAnimClock,
+  updatePanicHiddenBreath,
 } from './hideCommon';
 import {
   applyPoseActionLook,
@@ -154,7 +156,7 @@ export class BedHandler {
     this.activeBed = b;
     this.activeCandidate = null;
     this.phase = 'entering';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, false);
     return true;
   }
 
@@ -181,7 +183,7 @@ export class BedHandler {
     prepareHideExitPose(this.pose, a, originY, state);
 
     this.phase = 'exiting';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, true);
     return true;
   }
 
@@ -215,8 +217,9 @@ export class BedHandler {
       v.sign * BED_ENTER_TURN_ROLL * turnBias +
       micro * BED_MICRO_ROLL;
     this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway * v.sign;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 1);
 
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       this.phase = 'hidden';
@@ -256,8 +259,9 @@ export class BedHandler {
       v.sign * BED_EXIT_TURN_ROLL * env +
       micro * BED_MICRO_ROLL;
     this.pose.yawOffset = evalHermiteField(frames, c, 'yaw') * v.sway * v.sign;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 0.72);
 
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, c, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       this.phase = 'none';
@@ -304,7 +308,20 @@ export class BedHandler {
       }
     }
 
-    updateBedSlideBob(state, dt, inX, actualSpeed);
+    if (actualSpeed < 0.01 && (state.isChased || this.clock.panicLevel > 0.01)) {
+      updatePanicHiddenBreath(state, this.clock, dt, 1.5, 0.0017, 16, 0.6);
+    } else {
+      updateBedSlideBob(state, dt, inX, actualSpeed);
+      if (state.isChased) {
+        this.clock.panicLevel = THREE.MathUtils.damp(this.clock.panicLevel, 1, 8.0, dt);
+      } else if (this.clock.panicLevel > 0) {
+        this.clock.panicLevel = THREE.MathUtils.damp(this.clock.panicLevel, 0, 0.38, dt);
+        if (this.clock.panicLevel < 1e-3) {
+          this.clock.panicLevel = 0;
+          this.clock.panicked = false;
+        }
+      }
+    }
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + CONTROLLER_CONSTANTS.BED_FOV_SHIFT, 16, dt);
   }
 

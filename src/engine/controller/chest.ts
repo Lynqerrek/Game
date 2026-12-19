@@ -15,6 +15,7 @@ import {
   advanceHideAnimClock,
   applyClampedHideLook,
   applyHideSplitYaw,
+  applyPanicHideMotion,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -24,7 +25,7 @@ import {
   HidePhase,
   prepareHideExitPose,
   resetHideAnimClock,
-  updateHiddenIdleBreath,
+  updatePanicHiddenBreath,
 } from './hideCommon';
 import {
   applyPoseActionLook,
@@ -156,7 +157,7 @@ export class ChestHandler {
     this.activeChest = c;
     this.activeCandidate = null;
     this.phase = 'entering';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, false);
     return true;
   }
 
@@ -190,7 +191,7 @@ export class ChestHandler {
 
     c.lidCollider.disabled = true;
     this.phase = 'exiting';
-    resetHideAnimClock(this.clock);
+    resetHideAnimClock(this.clock, state.isChased, true);
     return true;
   }
 
@@ -224,10 +225,11 @@ export class ChestHandler {
       v.sign * CHEST_ENTER_TURN_ROLL * turnBias +
       micro * CHEST_MICRO_ROLL_ENTER;
     this.pose.yawOffset = evalHermiteField(frames, cur, 'yaw') * v.sway * v.sign;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 1);
 
     const lidDeg = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'lidDeg'), 0, 108);
     c.lidPivot.rotation.x = -lidDeg * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       this.phase = 'hidden';
@@ -267,10 +269,11 @@ export class ChestHandler {
       v.sign * CHEST_EXIT_TURN_ROLL * env +
       micro * CHEST_MICRO_ROLL_EXIT;
     this.pose.yawOffset = evalHermiteField(frames, cur, 'yaw') * v.sway * v.sign;
+    const panicFov = applyPanicHideMotion(this.pose, clock, v, 0.72);
 
     const lidDeg = THREE.MathUtils.clamp(evalHermiteField(frames, cur, 'lidDeg'), 0, 108);
     c.lidPivot.rotation.x = -lidDeg * DEG2RAD;
-    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov'), 16, dt);
+    dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + evalHermiteField(frames, cur, 'fov') + panicFov, 16, dt);
 
     if (clock.done) {
       c.lidPivot.rotation.x = 0;
@@ -282,7 +285,7 @@ export class ChestHandler {
   }
 
   public updateHidden(dt: number, camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
-    updateHiddenIdleBreath(state, dt, 1.4, 0.0020, 15, 0.65);
+    updatePanicHiddenBreath(state, this.clock, dt, 1.4, 0.0020, 15, 0.65);
     dampCameraFov(camera, state, CONTROLLER_CONSTANTS.FOV + CONTROLLER_CONSTANTS.CHEST_FOV_SHIFT, 16, dt);
   }
 

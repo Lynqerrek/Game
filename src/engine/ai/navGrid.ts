@@ -297,6 +297,7 @@ export class EnemyNavGrid {
   }
 
   public isWorldWalkable(x: number, z: number, y = 0): boolean {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(y)) return false;
     this.ensureBaked();
     const c = this.worldToCol(x);
     const r = this.worldToRow(z);
@@ -312,6 +313,38 @@ export class EnemyNavGrid {
       }
     }
     return false;
+  }
+
+  /**
+   * Resolves the real walkable floor/stair-tread elevation at (x, z) closest to `hintY`.
+   * Prevents noises/goals dropped on solid stair treads without an explicit `y` from
+   * snapping to ground level beside the staircase.
+   */
+  public resolveGroundY(x: number, z: number, hintY = 0): number {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return 0;
+    const safeHint = Number.isFinite(hintY) ? hintY : 0;
+    this.ensureBaked();
+    const c = this.worldToCol(x);
+    const r = this.worldToRow(z);
+    if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return safeHint;
+    const base = r * this.cols + c;
+
+    // Check elevated layer first if hintY matches closely
+    if (this.hasElevatedLayer) {
+      const top = this.layerSize + base;
+      if (this.walkable[top] === 1 && Math.abs(this.surfaceY[top] - safeHint) <= 1.2) {
+        return this.surfaceY[top];
+      }
+    }
+
+    // Only snap grounded layer when hintY is near/under a solid tread (never drag balcony/air noises down to 0)
+    if (this.walkable[base] === 1) {
+      const h = this.surfaceY[base];
+      if (Math.abs(h - safeHint) <= 0.65 || (safeHint < h && h > 0.05)) {
+        return h;
+      }
+    }
+    return safeHint;
   }
 
   /**
@@ -361,10 +394,12 @@ export class EnemyNavGrid {
       }
       if (nextIdx < 0) return false;
 
-      // On sloped stair shortcuts, keep well inside the stair width (clearance >= 2)
-      // so the AI enters stairs from the front center and never clips side risers.
+      // Keep elevated stair shortcuts strictly inside the stair width (clearance >= 2)
+      // so the AI never clips high side risers, while still permitting smooth side entry onto
+      // the low 0.24m bottom step (h <= 0.28m) from floor level.
       const isSlope = Math.abs(by - ay) > 0.05 || Math.abs(nextY - curY) > 0.05;
-      if (isSlope && s < steps && this.clearance[nextIdx] < 2) {
+      const isHighSlope = nextY > 0.28 || curY > 0.28;
+      if (isSlope && isHighSlope && s < steps && this.clearance[nextIdx] < 2) {
         return false;
       }
 
@@ -416,6 +451,16 @@ export class EnemyNavGrid {
     goalY = startY,
   ): boolean {
     outPath.length = 0;
+    if (
+      !Number.isFinite(startX) ||
+      !Number.isFinite(startZ) ||
+      !Number.isFinite(goalX) ||
+      !Number.isFinite(goalZ) ||
+      !Number.isFinite(startY) ||
+      !Number.isFinite(goalY)
+    ) {
+      return false;
+    }
     this.ensureBaked();
 
     const startIdx = this.findNearestWalkableAtY(
@@ -529,11 +574,27 @@ export class EnemyNavGrid {
             }
           }
 
-          // Strongly favor open centers over wall/stair-edge cells to prevent scraping & corner snagging
+          // Strongly favor open centers over wall/stair-edge cells, and soften penalty on low 0.24m
+          // bottom steps so side-entry onto stairs is smooth while upper steps stay centered.
           const clr = this.clearance[ni];
-          const edgePenalty = clr <= 1 ? 1.15 : clr === 2 ? 0.30 : clr === 3 ? 0.06 : 0;
+          const isLowStep = nh <= 0.28 && curH <= 0.28;
+          const edgePenalty =
+            clr <= 1 ? (isLowStep ? 0.35 : 1.15) : clr === 2 ? (isLowStep ? 0.12 : 0.30) : clr === 3 ? 0.06 : 0;
           const dyPenalty = dyAbs * 0.45;
-          const tentativeG = curG + DIRS_COST[d] + dyPenalty + edgePenalty;
+          // Small heading-change penalty eliminates needless zig-zags in open rooms and staircases
+          let turnPenalty = 0;
+          const parent = this.cameFrom[cur];
+          if (parent !== -1) {
+            const pCell = parent >= ls ? parent - ls : parent;
+            const pC = pCell % this.cols;
+            const pR = (pCell - pC) / this.cols;
+            const pdx = curC - pC;
+            const pdz = curR - pR;
+            if (pdx !== DIRS_X[d] || pdz !== DIRS_Z[d]) {
+              turnPenalty = 0.05;
+            }
+          }
+          const tentativeG = curG + DIRS_COST[d] + dyPenalty + edgePenalty + turnPenalty;
 
           if (this.stamp[ni] !== sid || tentativeG < this.gScore[ni]) {
             this.cameFrom[ni] = cur;

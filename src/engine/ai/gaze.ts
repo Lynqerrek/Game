@@ -24,6 +24,9 @@ export interface GazeUpdateInput {
   cornerX: number;
   cornerZ: number;
   sightRangeStand: number;
+  /** Optional wall-clearance hints so scans favor open hallways/doorways over drywall. */
+  leftBlocked?: boolean;
+  rightBlocked?: boolean;
 }
 
 export interface GazeResult {
@@ -62,6 +65,8 @@ export class EnemyGazeController {
   private scanStep = 0;
   private microPhase = 0;
   private saccadeBoost = 0;
+  private eyeYawVel = 0;
+  private eyePitchVel = 0;
 
   private glanceTimer = 0;
   private glanceWorldYaw = 0;
@@ -82,6 +87,8 @@ export class EnemyGazeController {
     this.scanStep = 0;
     this.microPhase = 0;
     this.saccadeBoost = 0;
+    this.eyeYawVel = 0;
+    this.eyePitchVel = 0;
     this.glanceTimer = 0;
     this.glanceWorldYaw = 0;
     this.glancePitch = 0;
@@ -116,6 +123,10 @@ export class EnemyGazeController {
     this.blinkTime = 0;
   }
 
+  public clearGlance(): void {
+    this.glanceTimer = 0;
+  }
+
   public triggerGlanceToward(
     worldX: number,
     worldZ: number,
@@ -124,17 +135,24 @@ export class EnemyGazeController {
     duration = 0.65,
     pitch = 0,
   ): void {
+    if (!Number.isFinite(worldX) || !Number.isFinite(worldZ)) return;
     const dx = worldX - bodyX;
     const dz = worldZ - bodyZ;
     if (dx * dx + dz * dz < 0.04) return;
     this.glanceWorldYaw = Math.atan2(dx, dz);
-    this.glancePitch = clamp(pitch, -0.35, 0.45);
-    this.glanceTimer = duration;
+    this.glancePitch = Number.isFinite(pitch) ? clamp(pitch, -0.35, 0.45) : 0;
+    this.glanceTimer = Number.isFinite(duration) ? Math.max(0, duration) : 0.65;
     this.saccadeBoost = 1.0;
   }
 
   public triggerLookBackAt(worldX: number, worldZ: number, bodyX: number, bodyZ: number, pitch = 0.08): void {
     this.triggerGlanceToward(worldX, worldZ, bodyX, bodyZ, 0.85, pitch);
+  }
+
+  private pickClearSide(preferredSign: number, leftBlocked: boolean, rightBlocked: boolean): number {
+    if (leftBlocked && !rightBlocked) return 1;
+    if (rightBlocked && !leftBlocked) return -1;
+    return preferredSign;
   }
 
   private stepBlink(dt: number, state: EnemyAIState, stateChanged: boolean): void {
@@ -180,7 +198,7 @@ export class EnemyGazeController {
 
   public update(input: GazeUpdateInput, out: GazeResult): GazeResult {
     const {
-      dt,
+      dt: rawDt,
       state,
       prevState,
       bodyX,
@@ -188,7 +206,7 @@ export class EnemyGazeController {
       bodyZ,
       bodyYaw,
       eyeHeight,
-      maxEyeYawRad,
+      maxEyeYawRad: rawMaxYaw,
       isPaused,
       isSearchArrived,
       visionVisible,
@@ -201,13 +219,22 @@ export class EnemyGazeController {
       cornerX,
       cornerZ,
       sightRangeStand,
+      leftBlocked = false,
+      rightBlocked = false,
     } = input;
+
+    const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.1) : 0;
+    const maxEyeYawRad = Number.isFinite(rawMaxYaw) ? Math.max(0, rawMaxYaw) : 0.78;
 
     const stateChanged = state !== prevState;
     if (stateChanged) {
       this.scanTimer = 0.08;
       this.scanStep = 0;
       this.saccadeBoost = 1.0;
+    }
+
+    if (visionVisible && hasTarget) {
+      this.glanceTimer = 0;
     }
 
     this.microPhase += dt * (state === 'chase' ? 3.2 : state === 'search' ? 2.1 : 1.35);
@@ -224,7 +251,7 @@ export class EnemyGazeController {
       desiredPitch = 0;
       desiredFocus = 0;
       turnSpeed = 3.2;
-    } else if (this.glanceTimer > 0 && !(state === 'chase' && visionVisible)) {
+    } else if (this.glanceTimer > 0) {
       // Crisp ear-to-eye reflex flick toward noise or brief over-the-shoulder look-back
       this.glanceTimer = Math.max(0, this.glanceTimer - dt);
       desiredOffset = clamp(
@@ -236,22 +263,24 @@ export class EnemyGazeController {
       desiredFocus = state === 'chase' ? 0.85 : 0.65;
       turnSpeed = 12.5;
     } else if ((state === 'chase' || visionVisible) && hasTarget) {
-      // Direct locked pursuit gaze with distance-scaled intensity and vertical crouch pitch
-      const dx = targetX - bodyX;
-      const dz = targetZ - bodyZ;
+      // Direct locked pursuit gaze when visible; peek into upcoming corners when chasing blind around walls
+      const aimX = !visionVisible && hasCornerLookAhead ? cornerX : targetX;
+      const aimZ = !visionVisible && hasCornerLookAhead ? cornerZ : targetZ;
+      const dx = aimX - bodyX;
+      const dz = aimZ - bodyZ;
       const horiz = Math.hypot(dx, dz);
       if (horiz > 0.05) {
         const worldYaw = Math.atan2(dx, dz);
         desiredOffset = clamp(normalizeAngle(worldYaw - bodyYaw), -maxEyeYawRad, maxEyeYawRad);
         const dy = targetY - (bodyY + eyeHeight);
-        desiredPitch = clamp(-Math.atan2(dy, horiz), -0.52, 0.55);
+        desiredPitch = clamp(-Math.atan2(dy, Math.max(0.25, Math.hypot(targetX - bodyX, targetZ - bodyZ))), -0.52, 0.55);
       }
       const distNorm =
         Number.isFinite(visionDistance) && sightRangeStand > 0
           ? clamp(1 - visionDistance / sightRangeStand, 0, 1)
           : 0.45;
       desiredFocus = visionVisible ? 0.72 + distNorm * 0.28 : 0.68;
-      turnSpeed = 13.5;
+      turnSpeed = visionVisible ? 13.5 : 10.5;
     } else if (state === 'search' && hasTarget && !isSearchArrived) {
       // Eyes track upcoming corner first when rounding doorways, otherwise lock onto noise/last-known spot
       const aimX = hasCornerLookAhead ? cornerX : targetX;
@@ -275,19 +304,23 @@ export class EnemyGazeController {
         const step = this.scanStep % 5;
         this.scanStep++;
         if (step === 0) {
-          this.scanTargetYaw = -(0.64 + Math.random() * 0.14) * scale;
+          const sign = this.pickClearSide(-1, leftBlocked, rightBlocked);
+          this.scanTargetYaw = sign * (0.64 + Math.random() * 0.14) * scale;
           this.scanTargetPitch = 0.08;
           this.scanTimer = 0.68 + Math.random() * 0.28;
         } else if (step === 1) {
-          this.scanTargetYaw = (0.64 + Math.random() * 0.14) * scale;
+          const sign = this.pickClearSide(1, leftBlocked, rightBlocked);
+          this.scanTargetYaw = sign * (0.64 + Math.random() * 0.14) * scale;
           this.scanTargetPitch = 0.06;
           this.scanTimer = 0.68 + Math.random() * 0.30;
         } else if (step === 2) {
-          this.scanTargetYaw = (Math.random() < 0.5 ? -1 : 1) * 0.34 * scale;
+          const sign = this.pickClearSide(Math.random() < 0.5 ? -1 : 1, leftBlocked, rightBlocked);
+          this.scanTargetYaw = sign * 0.34 * scale;
           this.scanTargetPitch = 0.22; // checks low under tables/furniture
           this.scanTimer = 0.56 + Math.random() * 0.24;
         } else if (step === 3) {
-          this.scanTargetYaw = (Math.random() < 0.5 ? -1 : 1) * 0.28 * scale;
+          const sign = this.pickClearSide(Math.random() < 0.5 ? -1 : 1, leftBlocked, rightBlocked);
+          this.scanTargetYaw = sign * 0.28 * scale;
           this.scanTargetPitch = -(0.24 + Math.random() * 0.14); // checks up toward stairs/balcony
           this.scanTimer = 0.62 + Math.random() * 0.28;
         } else {
@@ -317,23 +350,30 @@ export class EnemyGazeController {
       desiredFocus = 0.28;
       turnSpeed = 7.8;
     } else {
-      // Patrol: natural saccade + fixation sequence including occasional upward glances
+      // Patrol: natural saccade + fixation sequence favoring open directions and occasional upward glances
       this.scanTimer -= dt;
       if (this.scanTimer <= 0) {
         const maxScan = isPaused ? maxEyeYawRad : maxEyeYawRad * 0.80;
+        const minPauseScan = Math.min(0.46, maxScan * 0.65);
+        const spanPauseScan = Math.max(0, maxScan - minPauseScan);
+        const minWalkScan = Math.min(0.34, maxScan * 0.55);
+        const spanWalkScan = Math.max(0, maxScan - minWalkScan);
         const step = this.scanStep % 4;
         this.scanStep++;
         if (isPaused) {
           if (step === 0) {
-            this.scanTargetYaw = -(0.46 + Math.random() * (maxScan - 0.46));
+            const sign = this.pickClearSide(-1, leftBlocked, rightBlocked);
+            this.scanTargetYaw = sign * (minPauseScan + Math.random() * spanPauseScan);
             this.scanTargetPitch = 0.04;
             this.scanTimer = 0.62 + Math.random() * 0.32;
           } else if (step === 1) {
-            this.scanTargetYaw = 0.46 + Math.random() * (maxScan - 0.46);
+            const sign = this.pickClearSide(1, leftBlocked, rightBlocked);
+            this.scanTargetYaw = sign * (minPauseScan + Math.random() * spanPauseScan);
             this.scanTargetPitch = 0.06;
             this.scanTimer = 0.62 + Math.random() * 0.32;
           } else if (step === 2) {
-            this.scanTargetYaw = (Math.random() < 0.5 ? -1 : 1) * 0.22;
+            const sign = this.pickClearSide(Math.random() < 0.5 ? -1 : 1, leftBlocked, rightBlocked);
+            this.scanTargetYaw = sign * Math.min(0.22, maxScan);
             this.scanTargetPitch = -(0.20 + Math.random() * 0.14); // upward glance
             this.scanTimer = 0.60 + Math.random() * 0.30;
           } else {
@@ -349,15 +389,12 @@ export class EnemyGazeController {
             this.scanTimer = 0.68 + Math.random() * 0.50;
           } else if (roll < 0.40) {
             // Look up slightly toward higher landings/upper rooms while walking
-            this.scanTargetYaw = (Math.random() - 0.5) * 0.55;
+            this.scanTargetYaw = (Math.random() - 0.5) * Math.min(0.55, maxScan * 1.1);
             this.scanTargetPitch = -(0.18 + Math.random() * 0.16);
             this.scanTimer = 0.68 + Math.random() * 0.42;
-          } else if (roll < 0.70) {
-            this.scanTargetYaw = -(0.34 + Math.random() * (maxScan - 0.34));
-            this.scanTargetPitch = 0.02 + Math.random() * 0.05;
-            this.scanTimer = 0.78 + Math.random() * 0.60;
           } else {
-            this.scanTargetYaw = 0.34 + Math.random() * (maxScan - 0.34);
+            const sign = this.pickClearSide(roll < 0.70 ? -1 : 1, leftBlocked, rightBlocked);
+            this.scanTargetYaw = sign * (minWalkScan + Math.random() * spanWalkScan);
             this.scanTargetPitch = 0.02 + Math.random() * 0.05;
             this.scanTimer = 0.78 + Math.random() * 0.60;
           }
@@ -385,14 +422,54 @@ export class EnemyGazeController {
       );
     }
 
-    // Saccade speed boost snaps eyes swiftly onto new targets, then holds cleanly
-    const effectiveSpeed = turnSpeed * (1 + this.saccadeBoost * 0.9);
-    const lerp = Math.min(1, Math.max(0, dt * effectiveSpeed));
-    this.eyeYawOffset += (desiredOffset - this.eyeYawOffset) * lerp;
-    this.eyePitch += (desiredPitch - this.eyePitch) * lerp;
+    // Frame-rate independent smooth eye motion with angular velocity caps so the FOV cone
+    // sweeps naturally instead of snapping 15-20 degrees in a single frame.
+    const isUrgent = (state === 'chase' && visionVisible) || this.glanceTimer > 0;
+    const maxYawRate =
+      state === 'disabled'
+        ? 3.0
+        : isUrgent
+          ? 8.2
+          : state === 'search'
+            ? 4.6
+            : hasCornerLookAhead && !isPaused
+              ? 4.8
+              : 3.8;
+    const maxPitchRate = isUrgent ? 4.2 : 2.6;
 
-    const focusRate = desiredFocus > this.eyeFocus ? 6.5 : 2.2;
-    this.eyeFocus += (desiredFocus - this.eyeFocus) * Math.min(1, Math.max(0, dt * focusRate));
+    const effectiveSpeed = turnSpeed * (1 + this.saccadeBoost * 0.45);
+    const lerp = dt > 0 ? 1 - Math.exp(-effectiveSpeed * dt) : 0;
+    const maxYawStep = maxYawRate * dt;
+    const maxPitchStep = maxPitchRate * dt;
+
+    // Blend damped exponential step clamped by max angular velocity (zero snap, zero overshoot)
+    const rawYawDelta = (desiredOffset - this.eyeYawOffset) * lerp;
+    const targetYawStep = clamp(rawYawDelta, -maxYawStep, maxYawStep);
+    const velRate = isUrgent ? 58 : 22;
+    const velAlpha = dt > 0 ? 1 - Math.exp(-velRate * dt) : 0;
+    const targetYawVel = dt > 1e-6 ? targetYawStep / dt : 0;
+    this.eyeYawVel += (targetYawVel - this.eyeYawVel) * velAlpha;
+    const appliedYawDelta = clamp(this.eyeYawVel * dt, -maxYawStep, maxYawStep);
+    this.eyeYawOffset = clamp(this.eyeYawOffset + appliedYawDelta, -maxEyeYawRad, maxEyeYawRad);
+    if (Math.abs(desiredOffset - this.eyeYawOffset) < 0.0005 && Math.abs(this.eyeYawVel) < 0.05) {
+      this.eyeYawOffset = desiredOffset;
+      this.eyeYawVel = 0;
+    }
+
+    const rawPitchDelta = (desiredPitch - this.eyePitch) * lerp;
+    const targetPitchStep = clamp(rawPitchDelta, -maxPitchStep, maxPitchStep);
+    const targetPitchVel = dt > 1e-6 ? targetPitchStep / dt : 0;
+    this.eyePitchVel += (targetPitchVel - this.eyePitchVel) * velAlpha;
+    const appliedPitchDelta = clamp(this.eyePitchVel * dt, -maxPitchStep, maxPitchStep);
+    this.eyePitch = clamp(this.eyePitch + appliedPitchDelta, -0.52, 0.55);
+    if (Math.abs(desiredPitch - this.eyePitch) < 0.0005 && Math.abs(this.eyePitchVel) < 0.05) {
+      this.eyePitch = desiredPitch;
+      this.eyePitchVel = 0;
+    }
+
+    const focusRate = desiredFocus > this.eyeFocus ? 5.2 : 2.0;
+    const focusLerp = dt > 0 ? 1 - Math.exp(-focusRate * dt) : 0;
+    this.eyeFocus += (desiredFocus - this.eyeFocus) * focusLerp;
 
     out.eyeYawOffset = this.eyeYawOffset;
     out.eyePitch = this.eyePitch;

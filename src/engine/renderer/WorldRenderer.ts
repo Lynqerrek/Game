@@ -303,6 +303,9 @@ export function createWorldEngine(
     prevHardLanding = state.isHardLanding;
 
     const aiSnapshot = enemyAI.update(dt, playerPose);
+    controller.setChased(
+      aiSnapshot.enabled && !aiSnapshot.ghostMode && aiSnapshot.state === 'chase',
+    );
     controller.resolveExternalCircleCollider(
       aiSnapshot.x,
       aiSnapshot.y,
@@ -369,21 +372,25 @@ export function createWorldEngine(
     getContext: () => modContext,
     setAiEnabled: (enabled: boolean) => {
       enemyAI.setEnabled(enabled);
+      if (!enabled) controller.setChased(false);
       emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false, enemyAI.isGhostMode());
     },
     isAiEnabled: () => enemyAI.isEnabled(),
     toggleAi: () => {
       const next = enemyAI.toggle();
+      if (!next) controller.setChased(false);
       emitAiChange(next, enemyAI.getState(), false, enemyAI.isGhostMode());
       return next;
     },
     setGhostMode: (ghost: boolean) => {
       enemyAI.setGhostMode(ghost);
+      if (ghost) controller.setChased(false);
       emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false, enemyAI.isGhostMode());
     },
     isGhostMode: () => enemyAI.isGhostMode(),
     toggleGhostMode: () => {
       const next = enemyAI.toggleGhostMode();
+      if (next) controller.setChased(false);
       emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false, next);
       return next;
     },

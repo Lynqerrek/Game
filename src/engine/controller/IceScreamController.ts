@@ -229,6 +229,23 @@ export class IceScreamController {
     return this.systems.pickup.recoveryCount;
   }
 
+  public getPlayerPose(): {
+    posX: number;
+    feetY: number;
+    posZ: number;
+    isCrouched: boolean;
+    isHidden: boolean;
+  } {
+    const sys = this.systems;
+    return {
+      posX: this.state.posX,
+      feetY: this.state.feetY,
+      posZ: this.state.posZ,
+      isCrouched: this.publicState.isCrouched,
+      isHidden: isInsideAnyHidingSpot(sys),
+    };
+  }
+
   public requestPointerLock(): void {
     this.input.requestPointerLock();
   }

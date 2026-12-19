@@ -7,6 +7,8 @@ import { IceScreamController } from '../controller/IceScreamController';
 import { createDefaultControllerState } from '../controller/state';
 import { ModConfigOverrides, ResolvedWorldConfig } from '../modding/config';
 import { composeMods, GameMod, ModRuntimeContext, ModSceneContext } from '../modding/registry';
+import { EnemyAIState, SimpleEnemyAI } from '../ai/SimpleEnemyAI';
+import { buildEnemyMesh } from '../scene/enemyMesh';
 import { ScenePropDescriptor } from '../scene/propRegistry';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ControllerState } from '../types';
@@ -40,6 +42,11 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isSquinting',
 ];
 
+export interface AiHudState {
+  enabled: boolean;
+  state: EnemyAIState;
+}
+
 export interface WorldEngineOptions {
   mods?: readonly GameMod[];
   config?: ModConfigOverrides;
@@ -47,12 +54,17 @@ export interface WorldEngineOptions {
   includeArena?: boolean;
   extendScene?: (ctx: ModSceneContext) => void;
   includeRegisteredMods?: boolean;
+  aiEnabled?: boolean;
+  onAiChange?: (ai: AiHudState) => void;
 }
 
 export interface WorldEngineHandle {
   controller: IceScreamController;
   config: ResolvedWorldConfig;
   getContext: () => ModRuntimeContext;
+  setAiEnabled: (enabled: boolean) => void;
+  isAiEnabled: () => boolean;
+  toggleAi: () => boolean;
   dispose: () => void;
 }
 
@@ -154,6 +166,26 @@ export function createWorldEngine(
       scene,
     },
   );
+  const enemyMesh = buildEnemyMesh(scene);
+  const enemyAI = new SimpleEnemyAI(built.colliders, {
+    enabled: options.aiEnabled ?? true,
+    mesh: enemyMesh,
+  });
+  let prevAiEnabled = enemyAI.isEnabled();
+  let prevAiState: EnemyAIState = enemyAI.getState();
+  const emitAiChange = (enabled: boolean, state: EnemyAIState) => {
+    if (enabled === prevAiEnabled && state === prevAiState) {
+      return;
+    }
+    prevAiEnabled = enabled;
+    prevAiState = state;
+    options.onAiChange?.({ enabled, state });
+  };
+  options.onAiChange?.({
+    enabled: prevAiEnabled,
+    state: prevAiState,
+  });
+
   const modContext = controller.getModContext();
   const cleanupMods = composed.initAll(modContext);
 
@@ -206,6 +238,9 @@ export function createWorldEngine(
     lastTime = now;
 
     const state = controller.update(dt);
+    const aiSnapshot = enemyAI.update(dt, controller.getPlayerPose());
+    emitAiChange(aiSnapshot.enabled, aiSnapshot.state);
+
     const recoveryCount = controller.getItemRecoveryCount();
     const sceneDynamic =
       state.isLockerAnimating ||
@@ -256,6 +291,16 @@ export function createWorldEngine(
     controller,
     config,
     getContext: () => modContext,
+    setAiEnabled: (enabled: boolean) => {
+      enemyAI.setEnabled(enabled);
+      emitAiChange(enemyAI.isEnabled(), enemyAI.getState());
+    },
+    isAiEnabled: () => enemyAI.isEnabled(),
+    toggleAi: () => {
+      const next = enemyAI.toggle();
+      emitAiChange(next, enemyAI.getState());
+      return next;
+    },
     dispose: () => {
       disposed = true;
       cancelScheduledDraw?.();
@@ -266,6 +311,7 @@ export function createWorldEngine(
       window.removeEventListener('resize', handleResize);
       cleanupMods();
       controller.dispose();
+      enemyMesh.dispose();
       built.dispose();
       glowPass.dispose();
       lighting.dispose();

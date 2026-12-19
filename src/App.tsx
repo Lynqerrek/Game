@@ -2,12 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { PostureHud } from './components/hud/PostureHud';
 import { ReticleOverlay } from './components/hud/ReticleOverlay';
 import { DEFAULT_HUD_PROMPTS, HudPromptConfig } from './engine/modding/config';
-import { createWorldEngine } from './engine/renderer/WorldRenderer';
+import { AiHudState, createWorldEngine, WorldEngineHandle } from './engine/renderer/WorldRenderer';
 import { ControllerState } from './engine/types';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<WorldEngineHandle | null>(null);
   const [hudPrompts, setHudPrompts] = useState<HudPromptConfig>(DEFAULT_HUD_PROMPTS);
+  const [aiState, setAiState] = useState<AiHudState>({
+    enabled: true,
+    state: 'patrol',
+  });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
     isFalling: false,
@@ -38,7 +43,10 @@ export default function App() {
     const container = mountRef.current;
     if (!container) return;
 
-    const engine = createWorldEngine(container, setState);
+    const engine = createWorldEngine(container, setState, {
+      onAiChange: setAiState,
+    });
+    engineRef.current = engine;
     if (
       engine.config.hudPrompts.pickup !== DEFAULT_HUD_PROMPTS.pickup ||
       engine.config.hudPrompts.vault !== DEFAULT_HUD_PROMPTS.vault ||
@@ -51,8 +59,39 @@ export default function App() {
     ) {
       setHudPrompts(engine.config.hudPrompts);
     }
-    return () => engine.dispose();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.code !== 'KeyK') return;
+      engine.toggleAi();
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      engineRef.current = null;
+      engine.dispose();
+    };
   }, []);
+
+  const handleToggleAi = () => {
+    engineRef.current?.toggleAi();
+  };
+
+  const aiLabel = !aiState.enabled
+    ? 'AI: Off [K]'
+    : aiState.state === 'chase'
+      ? 'AI: Hunt [K]'
+      : aiState.state === 'search'
+        ? 'AI: Search [K]'
+        : 'AI: On [K]';
+
+  const aiToneClass = !aiState.enabled
+    ? 'text-slate-400 border-white/15'
+    : aiState.state === 'chase'
+      ? 'text-[#f2a0a0] border-[#8c2d2d]/70'
+      : aiState.state === 'search'
+        ? 'text-[#f0c597] border-[#8a5d2d]/60'
+        : 'text-slate-100 border-white/25';
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
@@ -70,6 +109,15 @@ export default function App() {
           state.isVaulting
         }
       />
+
+      <button
+        type="button"
+        onClick={handleToggleAi}
+        aria-pressed={aiState.enabled}
+        className={`font-fell-sc fixed top-[2.4vh] right-[2.4vh] z-30 cursor-pointer border bg-[#0d1017]/80 px-3.5 py-1.5 text-[20px] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${aiToneClass}`}
+      >
+        {aiLabel}
+      </button>
     </main>
   );
 }

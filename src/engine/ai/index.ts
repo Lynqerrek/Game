@@ -1,0 +1,26 @@
+export { SimpleEnemyAI } from './SimpleEnemyAI';
+export { DEFAULT_WAYPOINTS, resolveEnemyAIConfig } from './config';
+export {
+  isCircleBlockedForEnemy,
+  isEnemyMovementBlocker,
+  isEnemyVisionBlocker,
+  isSegmentClearForEnemy,
+  resolveEnemyCollisions,
+} from './collision';
+export { tryOpenDoorAhead } from './doorHandler';
+export { EnemyNavGrid } from './navGrid';
+export { computeItemImpactNoise, evaluateSoundHearing } from './sound';
+export { detectPlayer, hasLineOfSight3D } from './vision';
+export type {
+  EnemyAIConfig,
+  EnemyAIPlayerTarget,
+  EnemyAISnapshot,
+  EnemyAIState,
+  EnemyNoiseOptions,
+  EnemySoundEvent,
+  EnemyVisionResult,
+  EnemyWaypoint,
+  SimpleEnemyAIOptions,
+  SoundEventKind,
+  Vec2,
+} from './types';

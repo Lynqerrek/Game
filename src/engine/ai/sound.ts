@@ -1,0 +1,111 @@
+import { collectNearbyColliders } from '../controller/collision';
+import type { ColliderBox } from '../types';
+import { isEnemyVisionBlocker } from './collision';
+import { segmentIntersectsAABB } from './math';
+import type { EnemyAIConfig, EnemySoundEvent, SoundEventKind } from './types';
+
+/**
+ * Computes hearing radius from a dropped item's actual physical impact speed.
+ * - Soft drop onto a table (~1-2 m/s): ~7-9m radius
+ * - Normal standing floor drop (~4.5-6 m/s): ~17-20m radius (loud clatter!)
+ * - High balcony drop (>7 m/s): up to ~26m radius
+ */
+export function computeItemImpactNoise(
+  speed: number,
+  kind: 'surface' | 'wall',
+): { radius: number; loudness: number; kind: SoundEventKind } {
+  if (kind === 'wall') {
+    const t = Math.min(1, Math.max(0, (speed - 1.0) / 5.5));
+    return {
+      radius: 8.5 + t * 8.5,
+      loudness: 0.65 + t * 0.35,
+      kind: 'item_wall',
+    };
+  }
+  const t = Math.min(1, Math.max(0, (speed - 0.85) / 6.0));
+  return {
+    radius: 7.5 + t * 18.5,
+    loudness: 0.6 + t * 0.6,
+    kind: 'item_drop',
+  };
+}
+
+/**
+ * Counts how many opaque walls or closed doors lie between a sound source and
+ * the enemy's ears so walls gently muffle quieter noises (like doors) while
+ * loud dropped items still carry clearly across rooms.
+ */
+function countSoundOccluders(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  colliders: ColliderBox[],
+  buffer: ColliderBox[],
+): number {
+  const minX = Math.min(ax, bx);
+  const maxX = Math.max(ax, bx);
+  const minZ = Math.min(az, bz);
+  const maxZ = Math.max(az, bz);
+  collectNearbyColliders(minX, maxX, minZ, maxZ, colliders, buffer);
+
+  let hits = 0;
+  for (let i = 0; i < buffer.length; i++) {
+    const b = buffer[i];
+    if (!isEnemyVisionBlocker(b)) continue;
+    // Only full walls/closed doors muffle sound; low tables/chests do not
+    if (b.maxY < 1.35) continue;
+    if (segmentIntersectsAABB(ax, ay, az, bx, by, bz, b)) {
+      hits++;
+      if (hits >= 3) break;
+    }
+  }
+  return hits;
+}
+
+/**
+ * Evaluates whether the enemy actually hears `event` from her current position.
+ * Returns effective urgency (0 if unheard, >0 if heard).
+ */
+export function evaluateSoundHearing(
+  enemyX: number,
+  enemyY: number,
+  enemyZ: number,
+  event: EnemySoundEvent,
+  colliders: ColliderBox[],
+  buffer: ColliderBox[],
+  config: EnemyAIConfig,
+): { heard: boolean; distance: number; effectiveRadius: number } {
+  const dx = event.x - enemyX;
+  const dz = event.z - enemyZ;
+  const dy = event.y - enemyY;
+  const dist = Math.hypot(dx, dy * 0.75, dz);
+
+  const baseRadius = event.radius * config.hearingMultiplier;
+  if (dist > baseRadius) {
+    return { heard: false, distance: dist, effectiveRadius: baseRadius };
+  }
+
+  // Soft wall/closed-door muffling: louder sounds (like dropped items) still travel far
+  const occluders = countSoundOccluders(
+    enemyX,
+    enemyY + config.eyeHeight,
+    enemyZ,
+    event.x,
+    event.y + 0.25,
+    event.z,
+    colliders,
+    buffer,
+  );
+  const attenuationPerWall = event.kind === 'door' ? 0.80 : 0.88;
+  const atten = Math.max(0.60, Math.pow(attenuationPerWall, occluders));
+  const effectiveRadius = baseRadius * atten;
+
+  return {
+    heard: dist <= effectiveRadius,
+    distance: dist,
+    effectiveRadius,
+  };
+}

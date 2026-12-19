@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
-import { IceScreamController } from '../src/engine/controller/IceScreamController';
+import { StealthController } from '../src/engine/controller/StealthController';
 import {
   applyControllerConstants,
   clearRegisteredMods,
@@ -86,7 +86,7 @@ describe('Modding & Modularity', () => {
     unregisterSceneProp(customType);
   });
 
-  it('wires custom keybindings, spawn, and lifecycle hooks into IceScreamController', () => {
+  it('wires custom keybindings, spawn, and lifecycle hooks into StealthController', () => {
     const env = installMockDomEnv();
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.08, 120);
@@ -109,7 +109,7 @@ describe('Modding & Modularity', () => {
     let intercepted = false;
     let disposed = false;
 
-    const controller = new IceScreamController(
+    const controller = new StealthController(
       camera,
       env.canvasElement as unknown as HTMLElement,
       [],

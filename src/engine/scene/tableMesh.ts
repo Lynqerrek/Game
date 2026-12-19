@@ -9,7 +9,7 @@ import {
   ResourceTracker,
   SharedSceneMaterials,
 } from './meshHelpers';
-import { attachGrannyItemGlow } from './pickupGlow';
+import { attachItemGlow } from './pickupGlow';
 
 export interface TableWithTestItemBuildContext {
   scene: THREE.Scene;
@@ -87,7 +87,7 @@ export function buildTableWithTestItem({
     matBlackBrick,
   );
 
-  const glow = attachGrannyItemGlow({
+  const glow = attachItemGlow({
     track,
     parent: brickGroup,
     itemMeshes: [brickMesh],

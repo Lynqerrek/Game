@@ -3,11 +3,13 @@ import {
   applyControllerConstants,
   CONTROLLER_CONSTANTS,
 } from '../controller/constants';
-import { IceScreamController } from '../controller/IceScreamController';
+import type { DropImpactEvent } from '../controller/pickupDrop';
+import { StealthController } from '../controller/StealthController';
 import { createDefaultControllerState } from '../controller/state';
 import { ModConfigOverrides, ResolvedWorldConfig } from '../modding/config';
 import { composeMods, GameMod, ModRuntimeContext, ModSceneContext } from '../modding/registry';
 import { EnemyAIState, SimpleEnemyAI } from '../ai/SimpleEnemyAI';
+import { computeItemImpactNoise } from '../ai/sound';
 import { buildEnemyMesh } from '../scene/enemyMesh';
 import { ScenePropDescriptor } from '../scene/propRegistry';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
@@ -45,6 +47,7 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
 export interface AiHudState {
   enabled: boolean;
   state: EnemyAIState;
+  canAttack: boolean;
 }
 
 export interface WorldEngineOptions {
@@ -59,7 +62,7 @@ export interface WorldEngineOptions {
 }
 
 export interface WorldEngineHandle {
-  controller: IceScreamController;
+  controller: StealthController;
   config: ResolvedWorldConfig;
   getContext: () => ModRuntimeContext;
   setAiEnabled: (enabled: boolean) => void;
@@ -146,7 +149,7 @@ export function createWorldEngine(
           }
         : undefined,
   });
-  const controller = new IceScreamController(
+  const controller = new StealthController(
     camera,
     canvas,
     built.colliders,
@@ -166,24 +169,45 @@ export function createWorldEngine(
       scene,
     },
   );
-  const enemyMesh = buildEnemyMesh(scene);
+  const enemyMesh = buildEnemyMesh(scene, {
+    fovHalfAngleRad: 1.08,
+    sightRange: 12.2,
+  });
   const enemyAI = new SimpleEnemyAI(built.colliders, {
     enabled: options.aiEnabled ?? true,
+    doors: built.doors,
     mesh: enemyMesh,
   });
   let prevAiEnabled = enemyAI.isEnabled();
   let prevAiState: EnemyAIState = enemyAI.getState();
-  const emitAiChange = (enabled: boolean, state: EnemyAIState) => {
-    if (enabled === prevAiEnabled && state === prevAiState) {
+  let prevAiCanAttack = false;
+  let prevDoorRev = controller.getDoorRevision();
+  const impactBuffer: DropImpactEvent[] = [];
+  const emitAiChange = (
+    enabled: boolean,
+    state: EnemyAIState,
+    canAttack: boolean,
+  ) => {
+    if (
+      enabled === prevAiEnabled &&
+      state === prevAiState &&
+      canAttack === prevAiCanAttack
+    ) {
       return;
     }
     prevAiEnabled = enabled;
     prevAiState = state;
-    options.onAiChange?.({ enabled, state });
+    prevAiCanAttack = canAttack;
+    options.onAiChange?.({
+      enabled,
+      state,
+      canAttack,
+    });
   };
   options.onAiChange?.({
     enabled: prevAiEnabled,
     state: prevAiState,
+    canAttack: prevAiCanAttack,
   });
 
   const modContext = controller.getModContext();
@@ -238,8 +262,47 @@ export function createWorldEngine(
     lastTime = now;
 
     const state = controller.update(dt);
-    const aiSnapshot = enemyAI.update(dt, controller.getPlayerPose());
-    emitAiChange(aiSnapshot.enabled, aiSnapshot.state);
+    const playerPose = controller.getPlayerPose();
+
+    // Door noise & actual physical item impact sounds attract the stalker enemy
+    const doorRev = controller.getDoorRevision();
+    if (doorRev !== prevDoorRev) {
+      prevDoorRev = doorRev;
+      for (let i = 0; i < built.doors.length; i++) {
+        const d = built.doors[i];
+        if (Math.hypot(d.centerX - playerPose.posX, d.centerZ - playerPose.posZ) <= 3.2) {
+          enemyAI.alertToNoise(d.centerX, d.centerZ, {
+            radius: 8.5,
+            loudness: 0.55,
+            kind: 'door',
+          });
+          break;
+        }
+      }
+    }
+    if (controller.drainItemImpactEvents(impactBuffer) > 0) {
+      for (let i = 0; i < impactBuffer.length; i++) {
+        const ev = impactBuffer[i];
+        const noise = computeItemImpactNoise(ev.speed, ev.kind);
+        enemyAI.alertToNoise(ev.x, ev.z, {
+          y: ev.y,
+          radius: noise.radius,
+          loudness: noise.loudness,
+          kind: noise.kind,
+        });
+      }
+      impactBuffer.length = 0;
+    }
+
+    const aiSnapshot = enemyAI.update(dt, playerPose);
+    controller.resolveExternalCircleCollider(
+      aiSnapshot.x,
+      aiSnapshot.y,
+      aiSnapshot.z,
+      enemyAI.getRadius(),
+      enemyAI.getHeight(),
+    );
+    emitAiChange(aiSnapshot.enabled, aiSnapshot.state, aiSnapshot.canAttack);
 
     const recoveryCount = controller.getItemRecoveryCount();
     const sceneDynamic =
@@ -293,12 +356,12 @@ export function createWorldEngine(
     getContext: () => modContext,
     setAiEnabled: (enabled: boolean) => {
       enemyAI.setEnabled(enabled);
-      emitAiChange(enemyAI.isEnabled(), enemyAI.getState());
+      emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false);
     },
     isAiEnabled: () => enemyAI.isEnabled(),
     toggleAi: () => {
       const next = enemyAI.toggle();
-      emitAiChange(next, enemyAI.getState());
+      emitAiChange(next, enemyAI.getState(), false);
       return next;
     },
     dispose: () => {

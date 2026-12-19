@@ -25,6 +25,7 @@ import {
 import { BedHandler } from './bed';
 import { CabinetHandler } from './cabinet';
 import { ChestHandler } from './chest';
+import { collectNearbyColliders, resolveHorizontalCollisions } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { DoorHandler } from './door';
 import { ControllerInputHandler } from './input';
@@ -33,6 +34,7 @@ import { stepFreeLocomotion } from './locomotion';
 import { LockerHandler } from './locker';
 import { RaySyncState } from './math';
 import { PickupHandler } from './pickup';
+import type { DropImpactEvent } from './pickupDrop';
 import {
   cloneDefaultWorldConfig,
   KeybindingsConfig,
@@ -54,7 +56,7 @@ export interface ControllerOptions {
   scene?: THREE.Scene;
 }
 
-export class IceScreamController {
+export class StealthController {
   public static readonly FOV = CONTROLLER_CONSTANTS.FOV;
 
   public readonly camera: THREE.PerspectiveCamera;
@@ -229,6 +231,14 @@ export class IceScreamController {
     return this.systems.pickup.recoveryCount;
   }
 
+  public getDoorRevision(): number {
+    return this.systems.door.revision;
+  }
+
+  public drainItemImpactEvents(out: DropImpactEvent[]): number {
+    return this.systems.pickup.drainImpactEvents(out);
+  }
+
   public getPlayerPose(): {
     posX: number;
     feetY: number;
@@ -244,6 +254,60 @@ export class IceScreamController {
       isCrouched: this.publicState.isCrouched,
       isHidden: isInsideAnyHidingSpot(sys),
     };
+  }
+
+  /**
+   * Pushes the player outside a solid dynamic cylinder (e.g. enemy AI) so
+   * the player cannot walk through the enemy like a ghost, while respecting walls.
+   */
+  public resolveExternalCircleCollider(
+    cx: number,
+    cy: number,
+    cz: number,
+    otherRadius: number,
+    otherHeight: number,
+  ): void {
+    const sys = this.systems;
+    if (isAnyScriptedActionAnimating(sys) || isInsideAnyHidingSpot(sys)) return;
+    if (sys.vault.isVaulting || sys.ladder.isClimbing) return;
+
+    const s = this.state;
+    const minY = s.feetY;
+    const maxY = s.feetY + s.currentHeight;
+    if (cy + otherHeight <= minY || cy >= maxY) return;
+
+    const minDist = CONTROLLER_CONSTANTS.RADIUS + otherRadius;
+    const dx = s.posX - cx;
+    const dz = s.posZ - cz;
+    const distSq = dx * dx + dz * dz;
+    if (distSq >= minDist * minDist) return;
+
+    if (distSq > 1e-8) {
+      const dist = Math.sqrt(distSq);
+      const push = minDist - dist;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      s.posX += nx * push;
+      s.posZ += nz * push;
+      const vn = s.velX * nx + s.velZ * nz;
+      if (vn < 0) {
+        s.velX -= vn * nx;
+        s.velZ -= vn * nz;
+      }
+    } else {
+      s.posZ += minDist;
+    }
+
+    collectNearbyColliders(
+      s.posX - CONTROLLER_CONSTANTS.RADIUS - 0.5,
+      s.posX + CONTROLLER_CONSTANTS.RADIUS + 0.5,
+      s.posZ - CONTROLLER_CONSTANTS.RADIUS - 0.5,
+      s.posZ + CONTROLLER_CONSTANTS.RADIUS + 0.5,
+      this.colliders,
+      this.nearbyColliders,
+    );
+    resolveHorizontalCollisions(s, this.nearbyColliders);
+    routeCameraSync(this.camera, s, sys);
   }
 
   public requestPointerLock(): void {

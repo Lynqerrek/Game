@@ -5,7 +5,7 @@ import { CONTROLLER_CONSTANTS } from '../src/engine/controller/constants';
 import { assertAllFinite, createFullSceneRig } from './helpers/testHarness';
 
 describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
-  it('picks up test item with E, F, or Space (not LMB) and holds it in Granny-style camera viewmodel', () => {
+  it('picks up test item with E, F, or Space (not LMB) and holds it in classic camera viewmodel', () => {
     const aimAtItem = (rig: ReturnType<typeof createFullSceneRig>) => {
       const item = rig.built.pickups[0];
       assert.ok(item, 'Scene must contain test pickup item on table');
@@ -462,7 +462,7 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
     }
   });
 
-  it('produces varied non-repetitive Granny-style drops and recovers soft-locked items automatically', () => {
+  it('produces varied non-repetitive drops and recovers soft-locked items automatically', () => {
     const rig = createFullSceneRig();
     try {
       const item = rig.built.pickups[0];
@@ -707,11 +707,11 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
     }
   });
 
-  it('renders 2D Granny-style glimmer strictly under item silhouette without changing item color', () => {
+  it('renders 2D glimmer strictly under item silhouette without changing item color', () => {
     const rig = createFullSceneRig();
     try {
       const item = rig.built.pickups[0];
-      assert.ok(item.glow, 'Pickup item should attach a Granny glow handle');
+      assert.ok(item.glow, 'Pickup item should attach a glow handle');
 
       const visibleItemMeshes: THREE.Mesh[] = [];
       const glimmerSprites: THREE.Sprite[] = [];

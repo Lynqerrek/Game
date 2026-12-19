@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CONTROLLER_CONSTANTS } from '../../src/engine/controller/constants';
-import { IceScreamController } from '../../src/engine/controller/IceScreamController';
+import { StealthController } from '../../src/engine/controller/StealthController';
 import { PlayerMotionState } from '../../src/engine/controller/state';
 import { buildMovementTestScene, BuiltScene } from '../../src/engine/scene/SceneBuilder';
 import { ColliderBox, ControllerState } from '../../src/engine/types';
@@ -124,7 +124,7 @@ export interface ControllerTestRig {
   viewModelScene: THREE.Scene;
   viewModelCamera: THREE.PerspectiveCamera;
   built: BuiltScene;
-  controller: IceScreamController;
+  controller: StealthController;
   state: PlayerMotionState;
   lastPublicState: ControllerState;
   env: MockDomEnv;
@@ -158,7 +158,7 @@ export function createFullSceneRig(): ControllerTestRig {
   } as unknown as THREE.WebGLRenderer;
 
   const built = buildMovementTestScene(scene, mockRenderer);
-  const controller = new IceScreamController(
+  const controller = new StealthController(
     camera,
     env.canvasElement as unknown as HTMLElement,
     built.colliders,

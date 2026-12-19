@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ColliderBox, PickupItem } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { hasRayHit, RaySyncState } from './math';
-import { ActiveDrop, spawnItemDrop, stepWorldDrops } from './pickupDrop';
+import { ActiveDrop, DropImpactEvent, spawnItemDrop, stepWorldDrops } from './pickupDrop';
 import { findSceneRoot } from './pickupPhysics';
 import {
   recoverPickupItem,
@@ -23,6 +23,7 @@ export class PickupHandler {
   private readonly nearbyColliders: ColliderBox[] = [];
   private readonly recoveryColliders: ColliderBox[] = [];
   private readonly activeDrops: ActiveDrop[] = [];
+  private readonly pendingImpacts: DropImpactEvent[] = [];
   private readonly viewModel = new HeldViewModelAnimator();
   private readonly verifiedRest = new WeakMap<
     PickupItem,
@@ -44,12 +45,23 @@ export class PickupHandler {
   public dispose(): void {
     this.heldPivot.removeFromParent();
     this.activeDrops.length = 0;
+    this.pendingImpacts.length = 0;
     this.safeAnchor = null;
     this.recoveryCount = 0;
   }
 
   public hasActiveDrops(): boolean {
     return this.activeDrops.length > 0;
+  }
+
+  public drainImpactEvents(out: DropImpactEvent[]): number {
+    const count = this.pendingImpacts.length;
+    if (count === 0) return 0;
+    for (let i = 0; i < count; i++) {
+      out.push(this.pendingImpacts[i]);
+    }
+    this.pendingImpacts.length = 0;
+    return count;
   }
 
   public recordSafeAnchor(state: PlayerMotionState, colliders: ColliderBox[]): void {
@@ -254,8 +266,17 @@ export class PickupHandler {
   }
 
   public updateWorldDrops(dt: number, colliders: ColliderBox[]): void {
-    stepWorldDrops(dt, this.activeDrops, colliders, this.nearbyColliders, (item) =>
-      this.recoverItem(item, colliders),
+    stepWorldDrops(
+      dt,
+      this.activeDrops,
+      colliders,
+      this.nearbyColliders,
+      (item) => this.recoverItem(item, colliders),
+      (event) => {
+        if (this.pendingImpacts.length < 16) {
+          this.pendingImpacts.push(event);
+        }
+      },
     );
   }
 

@@ -99,7 +99,7 @@ export function buildArenaGeometry({
   addBlock(-15, 2.7, 0, 0.5, 5.4, 29.5, matWall);
   addBlock(15, 2.7, 0, 0.5, 5.4, 29.5, matWall);
 
-  // Narrow Granny-style vault wall directly ahead of spawn (1.55m wide, 1.12m tall)
+  // Narrow vault wall directly ahead of spawn (1.55m wide, 1.12m tall)
   addVaultPiece(0, 0.52, 2.225, 1.55, 1.04, 0.42, matVaultWall);
   addVaultPiece(0, 1.08, 2.225, 1.63, 0.08, 0.5, matVaultLedge);
 

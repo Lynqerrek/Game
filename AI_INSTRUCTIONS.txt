@@ -1,15 +1,15 @@
 AI DEVELOPMENT GUIDE — READ THIS FIRST BEFORE MAKING ANY CHANGES
 
 PROJECT VISION & INTENDED FEEL:
-This project is a 3D first-person horror prototype deliberately built to recreate the classic, old-school feel of OG mobile stealth-horror games such as Granny (DVloper) and Ice Scream (Keplerians).
+This project is a 3D first-person horror prototype deliberately built to recreate the classic, old-school feel of OG mobile stealth-horror games.
 
 PRESERVE THESE CORE FEEL & DESIGN PRINCIPLES:
 1. Old-School Mobile-Horror Movement (DO NOT "modernize" into a generic smooth AAA FPS):
-   - Keep the weighty, deliberate, slightly stiff Unity CharacterController feel (`IceScreamController.ts`):
+   - Keep the weighty, deliberate, slightly stiff Unity CharacterController feel (`StealthController.ts`):
      - Grounded walking and crouching speeds (`2.13 m/s` standing, `1.09 m/s` crouched) with fast acceleration and instant stop on key release (no slippery ice-skating inertia).
      - Linear crouch height transition with overhead clearance blocking.
      - 65° base FOV with subtle movement modulation and detailed multi-axis headbobbing.
-     - Heavy gravity and scripted, keyframed camera animations for Granny-style vaulting and big-height fall knockdowns/stuns (non-repeating real-time collapse, keeping the player's facing yaw direction while animating pitch/roll/height).
+     - Heavy gravity and scripted, keyframed camera animations for vaulting and big-height fall knockdowns/stuns (non-repeating real-time collapse, keeping the player's facing yaw direction while animating pitch/roll/height).
    - Do NOT add modern shooter mechanics like sprinting, sliding, bunny-hopping, jump spam, or floaty air control unless explicitly requested.
 
 2. Classic Early-Unity Mobile Horror Atmosphere & UI:

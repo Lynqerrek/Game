@@ -12,6 +12,7 @@ export default function App() {
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
+    canAttack: false,
   });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
@@ -88,9 +89,9 @@ export default function App() {
   const aiToneClass = !aiState.enabled
     ? 'text-slate-400 border-white/15'
     : aiState.state === 'chase'
-      ? 'text-[#f2a0a0] border-[#8c2d2d]/70'
+      ? 'text-[#f8fafc] border-white/50'
       : aiState.state === 'search'
-        ? 'text-[#f0c597] border-[#8a5d2d]/60'
+        ? 'text-[#f0d8b2] border-[#9c8256]/60'
         : 'text-slate-100 border-white/25';
 
   return (
@@ -118,6 +119,15 @@ export default function App() {
       >
         {aiLabel}
       </button>
+
+      {aiState.enabled && aiState.canAttack && (
+        <div
+          role="status"
+          className="font-fell-sc pointer-events-none fixed top-[8.2vh] right-[2.4vh] z-30 border border-white/35 bg-[#0d1017]/85 px-3 py-1 text-[16px] leading-none tracking-wider text-slate-100"
+        >
+          In Range (0.7m)
+        </div>
+      )}
     </main>
   );
 }

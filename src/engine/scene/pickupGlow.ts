@@ -48,7 +48,7 @@ export interface PickupGlowOptions {
   phaseOffset?: number;
 }
 
-export function attachGrannyItemGlow({
+export function attachItemGlow({
   track,
   parent,
   itemMeshes,
@@ -98,7 +98,7 @@ export function attachGrannyItemGlow({
   );
 
   const sprite = new THREE.Sprite(spriteMat);
-  sprite.name = 'granny-item-glimmer';
+  sprite.name = 'item-glimmer';
   sprite.renderOrder = 2;
   sprite.userData.noShadow = true;
   sprite.userData.isGlimmer = true;

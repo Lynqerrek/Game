@@ -19,12 +19,21 @@ import { isPickupReachable } from './pickupRecovery';
 export type { ActiveDrop } from './pickupDropSpawn';
 export { spawnItemDrop } from './pickupDropSpawn';
 
+export interface DropImpactEvent {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  kind: 'surface' | 'wall';
+}
+
 export function stepWorldDrops(
   dt: number,
   activeDrops: ActiveDrop[],
   colliders: ColliderBox[],
   nearbyScratch: ColliderBox[],
   onRecover: (item: PickupItem) => void,
+  onImpact?: (event: DropImpactEvent) => void,
 ): void {
   if (activeDrops.length === 0 || dt <= 0) return;
 
@@ -46,6 +55,8 @@ export function stepWorldDrops(
     );
 
     let settled = false;
+    let emittedSurfaceImpact = false;
+    let emittedWallImpact = false;
     for (let s = 0; s < substeps; s++) {
       let effHalfH = computeOrientedHalfHeight(d.pitch, d.roll, d.halfW, d.halfH, d.halfD);
       const prevBottomY = d.y - effHalfH;
@@ -55,6 +66,11 @@ export function stepWorldDrops(
       d.z += d.vz * subDt;
       const wallRes = resolveItemHorizontal(d, d.y - effHalfH, d.y + effHalfH, d.radius, nearbyScratch);
       if (wallRes.hitWall) {
+        const wallNormalSpeed = Math.abs(wallRes.preVx * wallRes.nx + wallRes.preVz * wallRes.nz);
+        if (onImpact && !emittedWallImpact && wallNormalSpeed >= 1.2) {
+          emittedWallImpact = true;
+          onImpact({ x: d.x, y: d.y, z: d.z, speed: wallNormalSpeed, kind: 'wall' });
+        }
         const glanceTorque = (wallRes.nx * wallRes.preVz - wallRes.nz * wallRes.preVx) * 2.1;
         d.spinYaw = THREE.MathUtils.clamp(d.spinYaw * 0.5 + glanceTorque, -5.5, 5.5);
         d.spinPitch *= 0.48;
@@ -63,6 +79,7 @@ export function stepWorldDrops(
 
       let targetPitch = 0;
       let targetRoll = 0;
+      const preVy = d.vy;
       if (!d.onGround) {
         d.vy = Math.max(CONTROLLER_CONSTANTS.TERMINAL_FALL_SPEED, d.vy - ITEM_GRAVITY * subDt);
         d.y += d.vy * subDt;
@@ -115,10 +132,15 @@ export function stepWorldDrops(
       const supportY = probeItemSupportY(d.x, prevBottomY, d.z, 0.018, nearbyScratch);
       const contactTol = d.onGround ? 0.008 : 0;
       if (d.y - effHalfH <= supportY + contactTol) {
+        const impactVy = Math.abs(d.vy || preVy);
         d.y = supportY + effHalfH;
         d.vy = 0;
         if (!d.onGround) {
           d.onGround = true;
+          if (onImpact && !emittedSurfaceImpact && impactVy >= 0.85) {
+            emittedSurfaceImpact = true;
+            onImpact({ x: d.x, y: supportY, z: d.z, speed: impactVy, kind: 'surface' });
+          }
           const cornerTwist = (Math.sin(d.roll) * d.vz - Math.sin(d.pitch) * d.vx) * 2.2;
           const slideKeep = 0.44 + Math.random() * 0.12;
           d.vx *= slideKeep;
@@ -151,6 +173,11 @@ export function stepWorldDrops(
         d.onGround = false;
         const postWallRes = resolveItemHorizontal(d, d.y - effHalfH, d.y + effHalfH, d.radius, nearbyScratch);
         if (postWallRes.hitWall) {
+          const wallNormalSpeed = Math.abs(postWallRes.preVx * postWallRes.nx + postWallRes.preVz * postWallRes.nz);
+          if (onImpact && !emittedWallImpact && wallNormalSpeed >= 1.2) {
+            emittedWallImpact = true;
+            onImpact({ x: d.x, y: d.y, z: d.z, speed: wallNormalSpeed, kind: 'wall' });
+          }
           const glanceTorque =
             (postWallRes.nx * postWallRes.preVz - postWallRes.nz * postWallRes.preVx) * 2.1;
           d.spinYaw = THREE.MathUtils.clamp(d.spinYaw * 0.5 + glanceTorque, -5.5, 5.5);

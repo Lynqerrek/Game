@@ -100,7 +100,7 @@ void main() {
   float depthVis = smoothstep(uItemFrontDist - 0.08, uItemFrontDist - 0.015, pxDist);
   if (depthVis < 0.01) discard;
 
-  // Balanced classic Granny curve: clearly readable without blinding glare
+  // Balanced classic curve: clearly readable without blinding glare
   float rim = smoothstep(0.06, 0.44, blurVal);
   float soft = pow(clamp(blurVal * 2.0, 0.0, 1.0), 1.15);
 
@@ -127,7 +127,7 @@ void main() {
 }
 `;
 
-// Crisp twinkling 4-point Granny star glint, strictly depth-gated at both the corner anchor AND every ray pixel
+// Crisp twinkling 4-point star glint, strictly depth-gated at both the corner anchor AND every ray pixel
 const STAR_FRAG = /* glsl */ `
 ${LINEAR_DEPTH_GLSL}
 uniform sampler2D uMaskTex;

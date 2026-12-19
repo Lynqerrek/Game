@@ -120,12 +120,12 @@ export default function App() {
         }
       />
 
-      <div className="fixed top-[2.4vh] right-[2.4vh] z-30 flex flex-col items-end gap-1.5">
+      <div className="fixed top-[min(2.4vh,2vw)] right-[min(2.4vh,2vw)] z-30 flex flex-col items-end gap-[min(0.65vh,0.55vw)]">
         <button
           type="button"
           onClick={handleToggleAi}
           aria-pressed={aiState.enabled}
-          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-3.5 py-1.5 text-[20px] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${aiToneClass}`}
+          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-[min(1.4vh,1.15vw)] py-[min(0.62vh,0.5vw)] text-[clamp(11px,min(1.95vh,1.55vw),40px)] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${aiToneClass}`}
         >
           {aiLabel}
         </button>
@@ -134,7 +134,7 @@ export default function App() {
           type="button"
           onClick={handleToggleGhost}
           aria-pressed={aiState.ghostMode}
-          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-3 py-1 text-[16px] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${
+          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${
             aiState.ghostMode
               ? 'text-slate-100 border-white/50'
               : 'text-slate-400 border-white/15'
@@ -146,7 +146,7 @@ export default function App() {
         {aiState.enabled && !aiState.ghostMode && aiState.canAttack && (
           <div
             role="status"
-            className="font-fell-sc pointer-events-none border border-white/35 bg-[#0d1017]/85 px-3 py-1 text-[16px] leading-none tracking-wider text-slate-100"
+            className="font-fell-sc pointer-events-none border border-white/35 bg-[#0d1017]/85 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider text-slate-100"
           >
             In Range (0.7m)
           </div>

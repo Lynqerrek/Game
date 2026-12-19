@@ -26,7 +26,6 @@ import {
   collectVisionBlockersInBox,
   detectPlayer,
   hasLineOfSight3D,
-  raycastVisionDistance,
 } from './vision';
 import type { EnemyMeshHandle, EnemyVisualMood } from '../scene/enemyMesh';
 import type { ColliderBox, SceneDoor } from '../types';
@@ -121,6 +120,17 @@ export class SimpleEnemyAI {
   private lastLockedVisible = false;
   private readonly doorPeekScratch = { x: 0, z: 0 };
   private readonly fovRayDists = new Float32Array(129);
+  private fovBlockerMinX = new Float32Array(128);
+  private fovBlockerMaxX = new Float32Array(128);
+  private fovBlockerMinZ = new Float32Array(128);
+  private fovBlockerMaxZ = new Float32Array(128);
+  private lastFovX = Number.NaN;
+  private lastFovY = Number.NaN;
+  private lastFovZ = Number.NaN;
+  private lastFovYaw = Number.NaN;
+  private lastFovStateHash = -1;
+  private wpScores = new Float32Array(32);
+  private wpPool = new Int32Array(32);
   private sideProbeTimer = 0;
   private sideLeftBlocked = false;
   private sideRightBlocked = false;
@@ -531,6 +541,11 @@ export class SimpleEnemyAI {
     this.visionResult.visible = false;
     this.visionResult.distance = Infinity;
     this.fovRayDists.fill(this.config.sightRangeStand);
+    this.lastFovX = Number.NaN;
+    this.lastFovY = Number.NaN;
+    this.lastFovZ = Number.NaN;
+    this.lastFovYaw = Number.NaN;
+    this.lastFovStateHash = -1;
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
     }
@@ -555,12 +570,19 @@ export class SimpleEnemyAI {
     this.repathTimer = Math.max(0, this.repathTimer - dt);
     this.avoidFlipCooldown = Math.max(0, this.avoidFlipCooldown - dt);
 
-    // Clear ignored unreachable spot immediately once the player walks back into a reachable area
-    // or after the cooldown expires.
-    const playerReachable =
-      Number.isFinite(player.posX) &&
-      Number.isFinite(player.posZ) &&
-      this.isPlayerSpotReachable(player);
+    // Clear ignored unreachable spot lazily (only runs full nav check during chase or active ignore)
+    let playerReachableChecked = false;
+    let playerReachableVal = true;
+    const isPlayerReachable = (): boolean => {
+      if (!playerReachableChecked) {
+        playerReachableChecked = true;
+        playerReachableVal =
+          Number.isFinite(player.posX) &&
+          Number.isFinite(player.posZ) &&
+          this.isPlayerSpotReachable(player);
+      }
+      return playerReachableVal;
+    };
 
     if (this.ignoredSpotActive) {
       const stillNearIgnored =
@@ -569,7 +591,7 @@ export class SimpleEnemyAI {
         (player.posX - this.ignoredSpotX) * (player.posX - this.ignoredSpotX) +
           (player.posZ - this.ignoredSpotZ) * (player.posZ - this.ignoredSpotZ) <=
           UNREACHABLE_SPOT_RADIUS_SQ;
-      if (this.elapsed >= this.ignoredSpotUntil || (playerReachable && !stillNearIgnored)) {
+      if (this.elapsed >= this.ignoredSpotUntil || (!stillNearIgnored && isPlayerReachable())) {
         this.ignoredSpotActive = false;
       }
     }
@@ -607,10 +629,10 @@ export class SimpleEnemyAI {
 
     const playerIgnoredUnreachable =
       this.ignoredSpotActive &&
-      !playerReachable &&
       (player.posX - this.ignoredSpotX) * (player.posX - this.ignoredSpotX) +
         (player.posZ - this.ignoredSpotZ) * (player.posZ - this.ignoredSpotZ) <=
-        UNREACHABLE_SPOT_RADIUS_SQ;
+        UNREACHABLE_SPOT_RADIUS_SQ &&
+      !isPlayerReachable();
 
     const rawPlayerVisible = vision.visible && !playerIgnoredUnreachable;
     let lockedVisible = false;
@@ -777,7 +799,7 @@ export class SimpleEnemyAI {
     // if the player stays somewhere the AI cannot physically walk to, give up
     // and move on rather than staring or camping forever.
     if (this.state === 'chase') {
-      if (!playerReachable && !player.isHidden) {
+      if (!player.isHidden && !isPlayerReachable()) {
         const pathTailDistSq =
           this.path.length > 0
             ? (this.path[this.path.length - 1].x - player.posX) *
@@ -1217,29 +1239,36 @@ export class SimpleEnemyAI {
     if (n <= 1) return 0;
     if (n === 2) return (this.waypointIndex + 1) % 2;
 
+    if (n > this.wpScores.length) {
+      this.wpScores = new Float32Array(n);
+      this.wpPool = new Int32Array(n);
+    }
+
     let bestScore = -Infinity;
-    const candidates: Array<{ idx: number; score: number }> = [];
     for (let i = 0; i < n; i++) {
-      if (i === this.waypointIndex) continue;
-      if (i === this.prevWaypointIndex && n > 3) continue;
+      if (i === this.waypointIndex || (i === this.prevWaypointIndex && n > 3)) {
+        this.wpScores[i] = -Infinity;
+        continue;
+      }
       const wp = this.waypoints[i];
       const dist = Math.hypot(wp.x - this.x, wp.z - this.z);
       const age = Math.min(45, this.elapsed - this.waypointLastVisited[i]);
       // Favor unvisited rooms while adding gentle variety so routes aren't predictable loops
       const score = age * 1.4 + (dist > 3.0 ? 4.0 : 0.0) - dist * 0.18;
+      this.wpScores[i] = score;
       if (score > bestScore) bestScore = score;
-      candidates.push({ idx: i, score });
     }
 
     // Pick among the top candidates near the best score
-    const pool: number[] = [];
-    for (let i = 0; i < candidates.length; i++) {
-      if (candidates[i].score >= bestScore - 6.0) {
-        pool.push(candidates[i].idx);
+    let poolCount = 0;
+    const minScore = bestScore - 6.0;
+    for (let i = 0; i < n; i++) {
+      if (this.wpScores[i] >= minScore) {
+        this.wpPool[poolCount++] = i;
       }
     }
-    if (pool.length === 0) return (this.waypointIndex + 1) % n;
-    return pool[Math.floor(Math.random() * pool.length)];
+    if (poolCount === 0) return (this.waypointIndex + 1) % n;
+    return this.wpPool[Math.floor(Math.random() * poolCount)];
   }
 
   private updatePatrol(dt: number): void {
@@ -1646,34 +1675,161 @@ export class SimpleEnemyAI {
     return this.snapshot;
   }
 
+  private computeFovStateHash(): number {
+    let hash = this.navGrid.getDynamicHash();
+    const doors = this.doors;
+    for (let i = 0; i < doors.length; i++) {
+      hash = (hash * 31 + (doors[i].closedCollider.disabled ? 1 : 0)) | 0;
+    }
+    return hash;
+  }
+
   private updateFovRays(): void {
     if (!this.mesh) return;
+    const gazeYaw = this.gaze.getGazeYaw(this.yaw);
+    const stateHash = this.computeFovStateHash();
+    const unchanged =
+      stateHash === this.lastFovStateHash &&
+      Math.abs(this.x - this.lastFovX) < 1e-4 &&
+      Math.abs(this.y - this.lastFovY) < 1e-4 &&
+      Math.abs(this.z - this.lastFovZ) < 1e-4 &&
+      Math.abs(gazeYaw - this.lastFovYaw) < 1e-4;
+    if (unchanged) {
+      // Zero raycasts when stationary; enemyMesh skips GPU upload unless vertical pitch scale.z changed
+      this.mesh.setFovRays(this.fovRayDists);
+      return;
+    }
+    this.lastFovX = this.x;
+    this.lastFovY = this.y;
+    this.lastFovZ = this.z;
+    this.lastFovYaw = gazeYaw;
+    this.lastFovStateHash = stateHash;
+
     const sightRange = this.config.sightRangeStand;
     const eyeY = this.y + this.config.eyeHeight;
+    const halfFov = this.config.fovHalfAngleRad;
+    const startAng = gazeYaw - halfFov;
+    const endAng = gazeYaw + halfFov;
+
+    // Tight world-space AABB around the actual FOV sector instead of a full 2*R square
+    const sStart = Math.sin(startAng);
+    const cStart = Math.cos(startAng);
+    const sEnd = Math.sin(endAng);
+    const cEnd = Math.cos(endAng);
+    let minX = this.x;
+    let maxX = this.x;
+    let minZ = this.z;
+    let maxZ = this.z;
+    const lx = this.x + sStart * sightRange;
+    const lz = this.z + cStart * sightRange;
+    const rx = this.x + sEnd * sightRange;
+    const rz = this.z + cEnd * sightRange;
+    if (lx < minX) minX = lx;
+    if (lx > maxX) maxX = lx;
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (lz < minZ) minZ = lz;
+    if (lz > maxZ) maxZ = lz;
+    if (rz < minZ) minZ = rz;
+    if (rz > maxZ) maxZ = rz;
+    const TWO_PI = Math.PI * 2;
+    const angSpan = endAng - startAng;
+    const checkCardinal = (cardinal: number, sx: number, cz: number): void => {
+      let d = (cardinal - startAng) % TWO_PI;
+      if (d < 0) d += TWO_PI;
+      if (d <= angSpan) {
+        const px = this.x + sx * sightRange;
+        const pz = this.z + cz * sightRange;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+    };
+    checkCardinal(0, 0, 1);
+    checkCardinal(Math.PI * 0.5, 1, 0);
+    checkCardinal(Math.PI, 0, -1);
+    checkCardinal(-Math.PI * 0.5, -1, 0);
+
     collectVisionBlockersInBox(
-      this.x - sightRange,
-      this.x + sightRange,
-      this.y + 0.2,
-      eyeY + 0.3,
-      this.z - sightRange,
-      this.z + sightRange,
+      minX,
+      maxX,
+      eyeY - 0.01,
+      eyeY + 0.01,
+      minZ,
+      maxZ,
       this.colliders,
       this.losColliders,
     );
-    const gazeYaw = this.gaze.getGazeYaw(this.yaw);
-    const halfFov = this.config.fovHalfAngleRad;
-    const invSegments = 2 / 128;
+
+    // Pre-shift blocker slabs into contiguous Float32Arrays relative to eye origin (zero derefs per ray)
+    let blockerCount = 0;
+    const src = this.losColliders;
+    const srcLen = src.length;
+    if (srcLen > this.fovBlockerMinX.length) {
+      const cap = Math.max(srcLen, this.fovBlockerMinX.length * 2);
+      this.fovBlockerMinX = new Float32Array(cap);
+      this.fovBlockerMaxX = new Float32Array(cap);
+      this.fovBlockerMinZ = new Float32Array(cap);
+      this.fovBlockerMaxZ = new Float32Array(cap);
+    }
+    const bMinX = this.fovBlockerMinX;
+    const bMaxX = this.fovBlockerMaxX;
+    const bMinZ = this.fovBlockerMinZ;
+    const bMaxZ = this.fovBlockerMaxZ;
+    const ox = this.x;
+    const oz = this.z;
+    for (let j = 0; j < srcLen; j++) {
+      const b = src[j];
+      if (eyeY < b.minY || eyeY > b.maxY) continue;
+      bMinX[blockerCount] = b.minX - ox;
+      bMaxX[blockerCount] = b.maxX - ox;
+      bMinZ[blockerCount] = b.minZ - oz;
+      bMaxZ[blockerCount] = b.maxZ - oz;
+      blockerCount++;
+    }
+
+    if (blockerCount === 0) {
+      this.fovRayDists.fill(sightRange);
+      this.mesh.setFovRays(this.fovRayDists);
+      return;
+    }
+
+    // Angle-addition recurrence avoids 256 redundant sin/cos calls per frame
+    const dAng = (2 * halfFov) / 128;
+    const cosD = Math.cos(dAng);
+    const sinD = Math.sin(dAng);
+    let dirX = sStart;
+    let dirZ = cStart;
     for (let i = 0; i < 129; i++) {
-      const ang = gazeYaw + (i * invSegments - 1) * halfFov;
-      this.fovRayDists[i] = raycastVisionDistance(
-        this.x,
-        eyeY,
-        this.z,
-        Math.sin(ang),
-        Math.cos(ang),
-        sightRange,
-        this.losColliders,
-      );
+      const invX = Math.abs(dirX) > 1e-8 ? 1 / dirX : 1e12;
+      const invZ = Math.abs(dirZ) > 1e-8 ? 1 / dirZ : 1e12;
+      let best = sightRange;
+      for (let j = 0; j < blockerCount; j++) {
+        let tx1 = bMinX[j] * invX;
+        let tx2 = bMaxX[j] * invX;
+        if (tx1 > tx2) {
+          const tmp = tx1;
+          tx1 = tx2;
+          tx2 = tmp;
+        }
+        let tz1 = bMinZ[j] * invZ;
+        let tz2 = bMaxZ[j] * invZ;
+        if (tz1 > tz2) {
+          const tmp = tz1;
+          tz1 = tz2;
+          tz2 = tmp;
+        }
+        const tEnter = tx1 > tz1 ? tx1 : tz1;
+        const tExit = tx2 < tz2 ? tx2 : tz2;
+        if (tExit >= 0 && tEnter <= tExit && tEnter >= 0 && tEnter < best) {
+          best = tEnter;
+        }
+      }
+      this.fovRayDists[i] = best;
+      const nextX = dirX * cosD + dirZ * sinD;
+      dirZ = dirZ * cosD - dirX * sinD;
+      dirX = nextX;
     }
     this.mesh.setFovRays(this.fovRayDists);
   }

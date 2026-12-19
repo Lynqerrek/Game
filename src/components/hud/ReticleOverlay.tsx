@@ -81,27 +81,27 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state, prompts }: R
       {/* OG center dot reticle + high-contrast IM Fell English SC prompts */}
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
         <div
-          className="h-2 w-2 rounded-full bg-white/95 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75)] transition-transform duration-100"
+          className="h-[clamp(5px,min(0.75vh,0.6vw),16px)] w-[clamp(5px,min(0.75vh,0.6vw),16px)] rounded-full bg-white/95 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75)] transition-transform duration-100"
           style={{ transform: state.isCrouched ? 'scale(0.8)' : 'scale(1)' }}
         />
         {centerPrompt && (
-          <div className="font-fell-sc readable-center-text mt-4 text-[30px] leading-none tracking-wide">
+          <div className="font-fell-sc readable-center-text mt-[min(1.5vh,1.25vw)] text-[clamp(14px,min(2.8vh,2.25vw),58px)] leading-none tracking-wide">
             {centerPrompt}
           </div>
         )}
       </div>
 
       {showExitPrompt && (
-        <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
-          <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
+        <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
+          <div className="font-fell-sc readable-center-text text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
             {resolvedPrompts.exitHide}
           </div>
         </div>
       )}
 
       {showDropPrompt && (
-        <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
-          <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
+        <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
+          <div className="font-fell-sc readable-center-text text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
             {resolvedPrompts.drop}
           </div>
         </div>

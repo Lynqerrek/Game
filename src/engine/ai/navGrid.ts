@@ -52,7 +52,11 @@ export class EnemyNavGrid {
   private heapSize = 0;
 
   private readonly rawIndices: number[] = [];
-  private readonly rawCells: Array<{ x: number; z: number; y: number }> = [];
+  private rawCellX = new Float64Array(256);
+  private rawCellZ = new Float64Array(256);
+  private rawCellY = new Float64Array(256);
+  private readonly nonDoorColliders: ColliderBox[] = [];
+  private nonDoorCacheLen = -1;
   private hasElevatedLayer = false;
   private lastDoorHash = -1;
   private baked = false;
@@ -93,14 +97,28 @@ export class EnemyNavGrid {
     this.heapPos.fill(-1);
   }
 
-  private computeDynamicHash(): number {
-    let hash = 17;
-    for (let i = 0; i < this.colliders.length; i++) {
-      const b = this.colliders[i];
-      if (this.doorColliders.has(b)) continue;
-      hash = (hash * 31 + (b.disabled ? 1 : 0)) | 0;
+  public getDynamicHash(): number {
+    const len = this.colliders.length;
+    if (len !== this.nonDoorCacheLen) {
+      this.nonDoorColliders.length = 0;
+      for (let i = 0; i < len; i++) {
+        const b = this.colliders[i];
+        if (!this.doorColliders.has(b)) {
+          this.nonDoorColliders.push(b);
+        }
+      }
+      this.nonDoorCacheLen = len;
+    }
+    let hash = (17 * 31 + len) | 0;
+    const list = this.nonDoorColliders;
+    for (let i = 0; i < list.length; i++) {
+      hash = (hash * 31 + (list[i].disabled ? 1 : 0)) | 0;
     }
     return hash;
+  }
+
+  private computeDynamicHash(): number {
+    return this.getDynamicHash();
   }
 
   public ensureBaked(): void {
@@ -362,6 +380,18 @@ export class EnemyNavGrid {
     pad = this.config.radius + this.config.navAgentMargin,
   ): boolean {
     this.ensureBaked();
+    return this.isSegmentWalkableSlopeBaked(ax, az, ay, bx, bz, by, pad);
+  }
+
+  private isSegmentWalkableSlopeBaked(
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    by: number,
+    pad: number,
+  ): boolean {
     const dist = Math.hypot(bx - ax, bz - az);
     const stepLen = this.cellSize * 0.65;
     const steps = Math.max(2, Math.ceil(dist / stepLen));
@@ -494,7 +524,7 @@ export class EnemyNavGrid {
 
     // Fast path: unobstructed straight flat corridor OR straight staircase skips A* completely
     if (
-      this.isSegmentWalkableSlope(
+      this.isSegmentWalkableSlopeBaked(
         startX,
         startZ,
         this.surfaceY[startIdx],
@@ -626,17 +656,21 @@ export class EnemyNavGrid {
     }
     if (this.rawIndices.length === 0) return false;
 
-    this.rawCells.length = 0;
-    for (let i = this.rawIndices.length - 1; i >= 0; i--) {
-      const idx = this.rawIndices[i];
+    const rawLen = this.rawIndices.length;
+    if (rawLen > this.rawCellX.length) {
+      const cap = Math.max(rawLen, this.rawCellX.length * 2);
+      this.rawCellX = new Float64Array(cap);
+      this.rawCellZ = new Float64Array(cap);
+      this.rawCellY = new Float64Array(cap);
+    }
+    for (let k = 0; k < rawLen; k++) {
+      const idx = this.rawIndices[rawLen - 1 - k];
       const cell = idx >= ls ? idx - ls : idx;
       const c = cell % this.cols;
       const r = (cell - c) / this.cols;
-      this.rawCells.push({
-        x: this.cellCenterX(c),
-        z: this.cellCenterZ(r),
-        y: this.surfaceY[idx],
-      });
+      this.rawCellX[k] = this.cellCenterX(c);
+      this.rawCellZ[k] = this.cellCenterZ(r);
+      this.rawCellY[k] = this.surfaceY[idx];
     }
 
     // Slope-aware string-pulling smoothing:
@@ -645,22 +679,30 @@ export class EnemyNavGrid {
     let anchorZ = startZ;
     let anchorY = startH;
     let i = 0;
-    const rawLen = this.rawCells.length;
     while (i < rawLen) {
       let furthest = i;
-      // Search backward with bounded step jump for efficiency on long paths
       for (let j = rawLen - 1; j > i; j--) {
-        const pt = this.rawCells[j];
-        if (this.isSegmentWalkableSlope(anchorX, anchorZ, anchorY, pt.x, pt.z, pt.y, pad)) {
+        if (
+          this.isSegmentWalkableSlopeBaked(
+            anchorX,
+            anchorZ,
+            anchorY,
+            this.rawCellX[j],
+            this.rawCellZ[j],
+            this.rawCellY[j],
+            pad,
+          )
+        ) {
           furthest = j;
           break;
         }
       }
-      const next = this.rawCells[furthest];
-      outPath.push({ x: next.x, z: next.z });
-      anchorX = next.x;
-      anchorZ = next.z;
-      anchorY = next.y;
+      const nx = this.rawCellX[furthest];
+      const nz = this.rawCellZ[furthest];
+      outPath.push({ x: nx, z: nz });
+      anchorX = nx;
+      anchorZ = nz;
+      anchorY = this.rawCellY[furthest];
       i = furthest + 1;
     }
 

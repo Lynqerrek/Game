@@ -402,29 +402,54 @@ export function buildEnemyMesh(
   const targetCore = IRIS_WHITE.clone();
   const targetGlint = IRIS_WHITE.clone();
 
+  const lastRayDists = new Float32Array(FOV_SEGMENTS + 1).fill(-1);
+  let lastInvScaleZ = -1;
+  const ringFracs = new Float32Array(FOV_RINGS + 1);
+  for (let ri = 0; ri <= FOV_RINGS; ri++) {
+    ringFracs[ri] = ri / FOV_RINGS;
+  }
+
   const setFovRays: EnemyMeshHandle['setFovRays'] = (dists) => {
     const stride = FOV_SEGMENTS + 1;
     const invScaleZ = lastScaleZ > 0.1 ? 1 / lastScaleZ : 1;
+    const scaleChanged = Math.abs(invScaleZ - lastInvScaleZ) > 1e-5;
     const hitThreshold = sightRange * 0.985;
+    let posDirty = false;
+    let hitDirty = false;
     for (let si = 0; si <= FOV_SEGMENTS; si++) {
       const raw = si < dists.length ? dists[si] : sightRange;
       const clamped = Math.max(0.05, Math.min(sightRange, Number.isFinite(raw) ? raw : sightRange));
+      const prev = lastRayDists[si];
+      const rayChanged = Math.abs(clamped - prev) > 1e-4;
       const isHit = clamped < hitThreshold ? 1.0 : 0.0;
+      if (!rayChanged && !(scaleChanged && isHit > 0.5)) continue;
+      lastRayDists[si] = clamped;
+      const prevHit = fovHitArr[si];
+      const hitChanged = prevHit !== isHit;
       const sx = fovSin[si];
       const cz = fovCos[si];
-      for (let ri = 0; ri <= FOV_RINGS; ri++) {
-        const tR = ri / FOV_RINGS;
-        const rad = tR * clamped;
+      const zScale = isHit > 0.5 ? invScaleZ : 1.0;
+      if (hitChanged) {
+        fovHitArr[si] = isHit;
+        hitDirty = true;
+      }
+      // Ring 0 is always at the local origin (0, 0, 0)
+      for (let ri = 1; ri <= FOV_RINGS; ri++) {
+        const rad = ringFracs[ri] * clamped;
         const vIdx = ri * stride + si;
         const pIdx = vIdx * 3;
         fovPosArr[pIdx] = sx * rad;
         // Compensate vertical pitch scale.z so wall-clipped contacts stay glued to exact world walls
-        fovPosArr[pIdx + 2] = cz * rad * (isHit > 0.5 ? invScaleZ : 1.0);
-        fovHitArr[vIdx] = isHit;
+        fovPosArr[pIdx + 2] = cz * rad * zScale;
+        if (hitChanged) {
+          fovHitArr[vIdx] = isHit;
+        }
       }
+      posDirty = true;
     }
-    fovPosAttr.needsUpdate = true;
-    fovHitAttr.needsUpdate = true;
+    lastInvScaleZ = invScaleZ;
+    if (posDirty) fovPosAttr.needsUpdate = true;
+    if (hitDirty) fovHitAttr.needsUpdate = true;
   };
 
   const setPose: EnemyMeshHandle['setPose'] = (

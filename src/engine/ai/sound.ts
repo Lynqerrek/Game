@@ -14,15 +14,16 @@ export function computeItemImpactNoise(
   speed: number,
   kind: 'surface' | 'wall',
 ): { radius: number; loudness: number; kind: SoundEventKind } {
+  const safeSpeed = Number.isFinite(speed) ? Math.max(0, speed) : 0;
   if (kind === 'wall') {
-    const t = Math.min(1, Math.max(0, (speed - 1.0) / 5.5));
+    const t = Math.min(1, Math.max(0, (safeSpeed - 1.0) / 5.5));
     return {
       radius: 14.0 + t * 12.0,
       loudness: 0.75 + t * 0.35,
       kind: 'item_wall',
     };
   }
-  const t = Math.min(1, Math.max(0, (speed - 0.85) / 6.0));
+  const t = Math.min(1, Math.max(0, (safeSpeed - 0.85) / 6.0));
   return {
     radius: 18.0 + t * 20.0,
     loudness: 0.9 + t * 0.4,

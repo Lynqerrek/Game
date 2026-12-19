@@ -310,6 +310,17 @@ export class StealthController {
     otherRadius: number,
     otherHeight: number,
   ): void {
+    if (
+      !Number.isFinite(cx) ||
+      !Number.isFinite(cy) ||
+      !Number.isFinite(cz) ||
+      !Number.isFinite(otherRadius) ||
+      !Number.isFinite(otherHeight) ||
+      otherRadius <= 0 ||
+      otherHeight <= 0
+    ) {
+      return;
+    }
     const sys = this.systems;
     if (isAnyScriptedActionAnimating(sys) || isInsideAnyHidingSpot(sys)) return;
     if (sys.vault.isVaulting || sys.ladder.isClimbing) return;

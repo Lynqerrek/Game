@@ -20,15 +20,26 @@ export class DoorHandler {
     doors: SceneDoor[],
     raySync?: RaySyncState,
   ): SceneDoor | null {
+    if (doors.length === 0) return null;
+    if (!raySync?.ready) {
+      camera.updateMatrixWorld();
+    }
     const camX = camera.position.x;
     const camZ = camera.position.z;
     const maxCenterDist = CONTROLLER_CONSTANTS.DOOR_RAY_RANGE + 0.85;
+    const maxCenterDistSq = maxCenterDist * maxCenterDist;
+
+    const ce = camera.matrixWorld.elements;
+    const fwdX = -ce[8];
+    const fwdZ = -ce[10];
 
     for (let i = 0; i < doors.length; i++) {
       const d = doors[i];
-      if (d.isAnimating || Math.hypot(camX - d.centerX, camZ - d.centerZ) > maxCenterDist) {
-        continue;
-      }
+      if (d.isAnimating) continue;
+      const dx = d.centerX - camX;
+      const dz = d.centerZ - camZ;
+      if (dx * dx + dz * dz > maxCenterDistSq) continue;
+      if (dx * fwdX + dz * fwdZ < -0.95) continue;
       if (hasRayHit(camera, raycaster, CONTROLLER_CONSTANTS.DOOR_RAY_RANGE, d.interactMeshes, this.rayHits, raySync)) {
         return d;
       }

@@ -207,20 +207,19 @@ export function createWorldEngine(
 
     const state = controller.update(dt);
     const recoveryCount = controller.getItemRecoveryCount();
-    if (
-      !isSoftwareGl &&
-      (state.isLockerAnimating ||
-        prevState.isLockerAnimating ||
-        state.isCabinetAnimating ||
-        prevState.isCabinetAnimating ||
-        state.isChestAnimating ||
-        prevState.isChestAnimating ||
-        state.isDoorAnimating ||
-        prevState.isDoorAnimating ||
-        state.hasHeldItem !== prevState.hasHeldItem ||
-        controller.isItemDropping() ||
-        recoveryCount !== prevRecoveryCount)
-    ) {
+    const sceneDynamic =
+      state.isLockerAnimating ||
+      prevState.isLockerAnimating ||
+      state.isCabinetAnimating ||
+      prevState.isCabinetAnimating ||
+      state.isChestAnimating ||
+      prevState.isChestAnimating ||
+      state.isDoorAnimating ||
+      prevState.isDoorAnimating ||
+      state.hasHeldItem !== prevState.hasHeldItem ||
+      controller.isItemDropping() ||
+      recoveryCount !== prevRecoveryCount;
+    if (!isSoftwareGl && sceneDynamic) {
       renderer.shadowMap.needsUpdate = true;
     }
     prevRecoveryCount = recoveryCount;
@@ -229,10 +228,10 @@ export function createWorldEngine(
     glowPass.hideProxySprites(built.pickups);
     renderer.render(scene, camera);
     glowPass.restoreProxySprites();
-    glowPass.render(renderer, scene, camera, built.pickups);
+    glowPass.render(renderer, scene, camera, built.pickups, sceneDynamic);
     if (controller.isViewModelVisible()) {
       viewModelCamera.quaternion.copy(camera.quaternion);
-      viewModelCamera.updateMatrixWorld(true);
+      viewModelCamera.updateMatrixWorld();
       renderer.clearDepth();
       renderer.render(viewModelScene, viewModelCamera);
     }

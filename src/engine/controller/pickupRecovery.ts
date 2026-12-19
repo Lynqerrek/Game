@@ -65,6 +65,17 @@ export function updateSafeAnchor(
     return anchor;
   }
 
+  // Fast-path: skip collider query when standing still at the exact same safe anchor position
+  if (
+    anchor &&
+    Math.abs(state.posX - anchor.x) < 1e-4 &&
+    Math.abs(state.feetY - anchor.y) < 1e-4 &&
+    Math.abs(state.posZ - anchor.z) < 1e-4
+  ) {
+    anchor.yaw = state.yaw;
+    return anchor;
+  }
+
   collectNearbyColliders(
     state.posX - 0.8,
     state.posX + 0.8,
@@ -115,6 +126,7 @@ export function isPickupReachable(
   }
 
   const maxReach = CONTROLLER_CONSTANTS.PICKUP_RAY_RANGE - 0.12;
+  const maxReachSq = maxReach * maxReach;
   const targetY = y + 0.015;
   const itemBottomY = y - halfH;
 
@@ -123,10 +135,16 @@ export function isPickupReachable(
     const gy = probeWalkablePlayerGroundY(px, pz, y, scratch);
     if (itemBottomY > gy + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT + 0.12) return false;
 
+    const dx = x - px;
+    const dz = z - pz;
+    const horizSq = dx * dx + dz * dz;
+    if (horizSq > maxReachSq) return false;
+
     if (canPlayerFitPosture(px, gy, pz, CONTROLLER_CONSTANTS.STAND_HEIGHT, scratch)) {
       const eyeY = gy + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      const dy = targetY - eyeY;
       if (
-        Math.hypot(x - px, targetY - eyeY, z - pz) <= maxReach &&
+        horizSq + dy * dy <= maxReachSq &&
         hasClearLineOfSight(px, eyeY, pz, x, targetY, z, scratch)
       ) {
         return true;
@@ -135,8 +153,9 @@ export function isPickupReachable(
 
     if (canPlayerFitPosture(px, gy, pz, CONTROLLER_CONSTANTS.CROUCH_HEIGHT, scratch)) {
       const eyeY = gy + CONTROLLER_CONSTANTS.CROUCH_EYE_HEIGHT;
+      const dy = targetY - eyeY;
       if (
-        Math.hypot(x - px, targetY - eyeY, z - pz) <= maxReach &&
+        horizSq + dy * dy <= maxReachSq &&
         hasClearLineOfSight(px, eyeY, pz, x, targetY, z, scratch)
       ) {
         return true;

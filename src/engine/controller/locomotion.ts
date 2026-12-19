@@ -123,10 +123,11 @@ export function stepFreeLocomotion(
     (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
     (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
 
-  const len = Math.hypot(inX, inZ);
-  if (len > 1) {
-    inX /= len;
-    inZ /= len;
+  const lenSq = inX * inX + inZ * inZ;
+  if (lenSq > 1) {
+    const invLen = 1 / Math.sqrt(lenSq);
+    inX *= invLen;
+    inZ *= invLen;
   }
 
   if (s.landingRecoveryTimer > 0) {
@@ -155,12 +156,11 @@ export function stepFreeLocomotion(
     squintSpeedScale;
   const maxSpeed = baseMaxSpeed * (1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15));
 
-  const sinYaw = Math.sin(s.yaw);
-  const cosYaw = Math.cos(s.yaw);
-  const wishVx = (-sinYaw * inZ + cosYaw * inX) * maxSpeed;
-  const wishVz = (-cosYaw * inZ - sinYaw * inX) * maxSpeed;
-
-  if (len > 0) {
+  if (lenSq > 0) {
+    const sinYaw = Math.sin(s.yaw);
+    const cosYaw = Math.cos(s.yaw);
+    const wishVx = (-sinYaw * inZ + cosYaw * inX) * maxSpeed;
+    const wishVz = (-cosYaw * inZ - sinYaw * inX) * maxSpeed;
     const rate = s.isGrounded
       ? CONTROLLER_CONSTANTS.ACCEL_RATE
       : CONTROLLER_CONSTANTS.AIR_ACCEL_RATE;
@@ -185,8 +185,8 @@ export function stepFreeLocomotion(
       CONTROLLER_CONSTANTS.STEP_OFFSET;
 
   if (nearbyColliders.length > 0 || edgeBrakeActive) {
-    const moveDist = moveDx !== 0 || moveDz !== 0 ? Math.hypot(moveDx, moveDz) : 0;
-    const steps = moveDist > 0.08 ? Math.min(4, Math.ceil(moveDist / 0.08)) : 1;
+    const moveDistSq = moveDx * moveDx + moveDz * moveDz;
+    const steps = moveDistSq > 0.0064 ? Math.min(4, Math.ceil(Math.sqrt(moveDistSq) / 0.08)) : 1;
     const stepDx = moveDx / steps;
     const stepDz = moveDz / steps;
     for (let i = 0; i < steps; i++) {
@@ -214,8 +214,11 @@ export function stepFreeLocomotion(
 
   door.resolveSoftPush(dt, doors, s, nearbyColliders);
 
-  const actualMoveSpeed = dt > 1e-4 ? Math.hypot(s.posX - prevPosX, s.posZ - prevPosZ) / dt : 0;
-  const horizSpeed = Math.min(Math.hypot(s.velX, s.velZ), actualMoveSpeed);
+  const actualDx = s.posX - prevPosX;
+  const actualDz = s.posZ - prevPosZ;
+  const velSq = s.velX * s.velX + s.velZ * s.velZ;
+  const actualSpeedSq = dt > 1e-4 ? (actualDx * actualDx + actualDz * actualDz) / (dt * dt) : 0;
+  const horizSpeed = velSq === 0 || actualSpeedSq === 0 ? 0 : Math.sqrt(Math.min(velSq, actualSpeedSq));
 
   stepVerticalMotion(dt, s, nearbyColliders, stun);
 

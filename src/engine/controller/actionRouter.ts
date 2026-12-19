@@ -239,6 +239,69 @@ export function routeCameraSync(
   );
 }
 
+interface CandidateCache {
+  valid: boolean;
+  px: number;
+  py: number;
+  pz: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
+  isGrounded: boolean;
+  doorRev: number;
+  doorAnimating: boolean;
+  hasActiveDrops: boolean;
+  heldItem: PickupItem | null;
+  pickupCount: number;
+  pickupCoords: number[];
+  pickup: PickupItem | null;
+  vault: VaultWall | null;
+  door: SceneDoor | null;
+  ladder: ClimbLadder | null;
+  locker: HidingLocker | null;
+  cabinet: HidingCabinet | null;
+  bed: HidingBed | null;
+  chest: HidingChest | null;
+}
+
+const candidateCaches = new WeakMap<RaySyncState, CandidateCache>();
+
+function pickupsMatchCache(pickups: PickupItem[], cache: CandidateCache): boolean {
+  const len = pickups.length;
+  if (cache.pickupCount !== len) return false;
+  const coords = cache.pickupCoords;
+  for (let i = 0; i < len; i++) {
+    const p = pickups[i];
+    const base = i * 4;
+    const held = p.isHeld ? 1 : 0;
+    if (
+      coords[base] !== held ||
+      coords[base + 1] !== p.centerX ||
+      coords[base + 2] !== p.centerY ||
+      coords[base + 3] !== p.centerZ
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function storePickupsInCache(pickups: PickupItem[], cache: CandidateCache): void {
+  const len = pickups.length;
+  cache.pickupCount = len;
+  const coords = cache.pickupCoords;
+  coords.length = len * 4;
+  for (let i = 0; i < len; i++) {
+    const p = pickups[i];
+    const base = i * 4;
+    coords[base] = p.isHeld ? 1 : 0;
+    coords[base + 1] = p.centerX;
+    coords[base + 2] = p.centerY;
+    coords[base + 3] = p.centerZ;
+  }
+}
+
 export function updateFreeCandidates(
   camera: THREE.PerspectiveCamera,
   raycaster: THREE.Raycaster,
@@ -247,7 +310,49 @@ export function updateFreeCandidates(
   sys: ControllerSystems,
   refs: ControllerSceneRefs,
 ): void {
+  const px = camera.position.x;
+  const py = camera.position.y;
+  const pz = camera.position.z;
+  const qx = camera.quaternion.x;
+  const qy = camera.quaternion.y;
+  const qz = camera.quaternion.z;
+  const qw = camera.quaternion.w;
+  const doorRev = sys.door.revision;
+  const doorAnimating = sys.door.isAnyAnimating;
+  const hasActiveDrops = sys.pickup.hasActiveDrops();
+  const heldItem = sys.pickup.heldItem;
+
+  let cache = candidateCaches.get(raySync);
+  if (
+    cache &&
+    cache.valid &&
+    !doorAnimating &&
+    !hasActiveDrops &&
+    cache.px === px &&
+    cache.py === py &&
+    cache.pz === pz &&
+    cache.qx === qx &&
+    cache.qy === qy &&
+    cache.qz === qz &&
+    cache.qw === qw &&
+    cache.isGrounded === state.isGrounded &&
+    cache.doorRev === doorRev &&
+    cache.heldItem === heldItem &&
+    pickupsMatchCache(refs.pickups, cache)
+  ) {
+    sys.pickup.activeCandidate = cache.pickup;
+    sys.vault.activeCandidate = cache.vault;
+    sys.door.activeCandidate = cache.door;
+    sys.ladder.activeCandidate = cache.ladder;
+    sys.locker.activeCandidate = cache.locker;
+    sys.cabinet.activeCandidate = cache.cabinet;
+    sys.bed.activeCandidate = cache.bed;
+    sys.chest.activeCandidate = cache.chest;
+    return;
+  }
+
   raySync.ready = false;
+  camera.updateMatrixWorld();
   sys.vault.activeCandidate = null;
   sys.door.activeCandidate = null;
   sys.pickup.activeCandidate = null;
@@ -257,12 +362,74 @@ export function updateFreeCandidates(
   sys.bed.activeCandidate = null;
   sys.chest.activeCandidate = null;
 
-  if ((sys.pickup.activeCandidate = sys.pickup.findCandidate(camera, raycaster, refs.pickups, raySync))) return;
-  if ((sys.vault.activeCandidate = sys.vault.findCandidate(camera, raycaster, state, refs.vaultWalls, raySync))) return;
-  if ((sys.door.activeCandidate = sys.door.findCandidate(camera, raycaster, refs.doors, raySync))) return;
-  if ((sys.ladder.activeCandidate = sys.ladder.findCandidate(camera, raycaster, state, refs.ladders, raySync))) return;
-  if ((sys.locker.activeCandidate = sys.locker.findCandidate(camera, raycaster, state, refs.lockers, raySync))) return;
-  if ((sys.cabinet.activeCandidate = sys.cabinet.findCandidate(camera, raycaster, state, refs.cabinets, raySync))) return;
-  if ((sys.bed.activeCandidate = sys.bed.findCandidate(camera, raycaster, state, refs.beds, raySync))) return;
-  sys.chest.activeCandidate = sys.chest.findCandidate(camera, raycaster, state, refs.chests, raySync);
+  if ((sys.pickup.activeCandidate = sys.pickup.findCandidate(camera, raycaster, refs.pickups, raySync))) {
+    // matched pickup
+  } else if ((sys.vault.activeCandidate = sys.vault.findCandidate(camera, raycaster, state, refs.vaultWalls, raySync))) {
+    // matched vault
+  } else if ((sys.door.activeCandidate = sys.door.findCandidate(camera, raycaster, refs.doors, raySync))) {
+    // matched door
+  } else if ((sys.ladder.activeCandidate = sys.ladder.findCandidate(camera, raycaster, state, refs.ladders, raySync))) {
+    // matched ladder
+  } else if ((sys.locker.activeCandidate = sys.locker.findCandidate(camera, raycaster, state, refs.lockers, raySync))) {
+    // matched locker
+  } else if ((sys.cabinet.activeCandidate = sys.cabinet.findCandidate(camera, raycaster, state, refs.cabinets, raySync))) {
+    // matched cabinet
+  } else if ((sys.bed.activeCandidate = sys.bed.findCandidate(camera, raycaster, state, refs.beds, raySync))) {
+    // matched bed
+  } else {
+    sys.chest.activeCandidate = sys.chest.findCandidate(camera, raycaster, state, refs.chests, raySync);
+  }
+
+  if (!cache) {
+    cache = {
+      valid: !doorAnimating && !hasActiveDrops,
+      px,
+      py,
+      pz,
+      qx,
+      qy,
+      qz,
+      qw,
+      isGrounded: state.isGrounded,
+      doorRev,
+      doorAnimating,
+      hasActiveDrops,
+      heldItem,
+      pickupCount: 0,
+      pickupCoords: [],
+      pickup: sys.pickup.activeCandidate,
+      vault: sys.vault.activeCandidate,
+      door: sys.door.activeCandidate,
+      ladder: sys.ladder.activeCandidate,
+      locker: sys.locker.activeCandidate,
+      cabinet: sys.cabinet.activeCandidate,
+      bed: sys.bed.activeCandidate,
+      chest: sys.chest.activeCandidate,
+    };
+    storePickupsInCache(refs.pickups, cache);
+    candidateCaches.set(raySync, cache);
+  } else {
+    cache.valid = !doorAnimating && !hasActiveDrops;
+    cache.px = px;
+    cache.py = py;
+    cache.pz = pz;
+    cache.qx = qx;
+    cache.qy = qy;
+    cache.qz = qz;
+    cache.qw = qw;
+    cache.isGrounded = state.isGrounded;
+    cache.doorRev = doorRev;
+    cache.doorAnimating = doorAnimating;
+    cache.hasActiveDrops = hasActiveDrops;
+    cache.heldItem = heldItem;
+    storePickupsInCache(refs.pickups, cache);
+    cache.pickup = sys.pickup.activeCandidate;
+    cache.vault = sys.vault.activeCandidate;
+    cache.door = sys.door.activeCandidate;
+    cache.ladder = sys.ladder.activeCandidate;
+    cache.locker = sys.locker.activeCandidate;
+    cache.cabinet = sys.cabinet.activeCandidate;
+    cache.bed = sys.bed.activeCandidate;
+    cache.chest = sys.chest.activeCandidate;
+  }
 }

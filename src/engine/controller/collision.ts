@@ -25,6 +25,81 @@ export function circleIntersectsAABB(
   return circleIntersectsAABBSq(cx, cz, r * r, b);
 }
 
+const GRID_THRESHOLD = 24;
+const GRID_CELL_SIZE = 3.0;
+const INV_CELL_SIZE = 1 / GRID_CELL_SIZE;
+
+interface ColliderGridCache {
+  source: ColliderBox[];
+  length: number;
+  minCx: number;
+  maxCx: number;
+  minCz: number;
+  maxCz: number;
+  cols: number;
+  rows: number;
+  cells: Array<number[] | undefined>;
+  seenStamp: Int32Array;
+  stamp: number;
+}
+
+const gridCaches = new WeakMap<ColliderBox[], ColliderGridCache>();
+
+function buildColliderGrid(allColliders: ColliderBox[]): ColliderGridCache {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < allColliders.length; i++) {
+    const b = allColliders[i];
+    if (b.minX < minX) minX = b.minX;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.minZ < minZ) minZ = b.minZ;
+    if (b.maxZ > maxZ) maxZ = b.maxZ;
+  }
+  const minCx = Math.floor(minX * INV_CELL_SIZE);
+  const maxCx = Math.floor(maxX * INV_CELL_SIZE);
+  const minCz = Math.floor(minZ * INV_CELL_SIZE);
+  const maxCz = Math.floor(maxZ * INV_CELL_SIZE);
+  const cols = maxCx - minCx + 1;
+  const rows = maxCz - minCz + 1;
+  const cells = new Array<number[] | undefined>(cols * rows);
+
+  for (let i = 0; i < allColliders.length; i++) {
+    const b = allColliders[i];
+    const x0 = Math.floor(b.minX * INV_CELL_SIZE) - minCx;
+    const x1 = Math.floor(b.maxX * INV_CELL_SIZE) - minCx;
+    const z0 = Math.floor(b.minZ * INV_CELL_SIZE) - minCz;
+    const z1 = Math.floor(b.maxZ * INV_CELL_SIZE) - minCz;
+    for (let rz = z0; rz <= z1; rz++) {
+      const rowOffset = rz * cols;
+      for (let cx = x0; cx <= x1; cx++) {
+        const key = rowOffset + cx;
+        let bucket = cells[key];
+        if (!bucket) {
+          bucket = [];
+          cells[key] = bucket;
+        }
+        bucket.push(i);
+      }
+    }
+  }
+
+  return {
+    source: allColliders,
+    length: allColliders.length,
+    minCx,
+    maxCx,
+    minCz,
+    maxCz,
+    cols,
+    rows,
+    cells,
+    seenStamp: new Int32Array(allColliders.length),
+    stamp: 0,
+  };
+}
+
 export function collectNearbyColliders(
   minX: number,
   maxX: number,
@@ -34,12 +109,58 @@ export function collectNearbyColliders(
   out: ColliderBox[],
 ): void {
   out.length = 0;
-  for (let i = 0; i < allColliders.length; i++) {
-    const b = allColliders[i];
-    if (b.disabled || b.maxX < minX || b.minX > maxX || b.maxZ < minZ || b.minZ > maxZ) {
-      continue;
+  const len = allColliders.length;
+  if (len === 0) return;
+
+  if (len < GRID_THRESHOLD) {
+    for (let i = 0; i < len; i++) {
+      const b = allColliders[i];
+      if (b.disabled || b.maxX < minX || b.minX > maxX || b.maxZ < minZ || b.minZ > maxZ) {
+        continue;
+      }
+      out.push(b);
     }
-    out.push(b);
+    return;
+  }
+
+  let grid = gridCaches.get(allColliders);
+  if (!grid || grid.length !== len) {
+    grid = buildColliderGrid(allColliders);
+    gridCaches.set(allColliders, grid);
+  }
+
+  const x0 = Math.max(0, Math.floor(minX * INV_CELL_SIZE) - grid.minCx);
+  const x1 = Math.min(grid.cols - 1, Math.floor(maxX * INV_CELL_SIZE) - grid.minCx);
+  const z0 = Math.max(0, Math.floor(minZ * INV_CELL_SIZE) - grid.minCz);
+  const z1 = Math.min(grid.rows - 1, Math.floor(maxZ * INV_CELL_SIZE) - grid.minCz);
+  if (x0 > x1 || z0 > z1) return;
+
+  let stamp = grid.stamp + 1;
+  if (stamp >= 0x7fffffff) {
+    grid.seenStamp.fill(0);
+    stamp = 1;
+  }
+  grid.stamp = stamp;
+  const seen = grid.seenStamp;
+  const cells = grid.cells;
+  const cols = grid.cols;
+
+  for (let rz = z0; rz <= z1; rz++) {
+    const rowOffset = rz * cols;
+    for (let cx = x0; cx <= x1; cx++) {
+      const bucket = cells[rowOffset + cx];
+      if (!bucket) continue;
+      for (let k = 0; k < bucket.length; k++) {
+        const idx = bucket[k];
+        if (seen[idx] === stamp) continue;
+        seen[idx] = stamp;
+        const b = allColliders[idx];
+        if (b.disabled || b.maxX < minX || b.minX > maxX || b.maxZ < minZ || b.minZ > maxZ) {
+          continue;
+        }
+        out.push(b);
+      }
+    }
   }
 }
 

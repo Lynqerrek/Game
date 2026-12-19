@@ -147,12 +147,22 @@ export class PickupHandler {
     pickups: PickupItem[],
     raySync?: RaySyncState,
   ): PickupItem | null {
-    if (this.heldItem) return null;
+    if (this.heldItem || pickups.length === 0) return null;
 
+    if (!raySync?.ready) {
+      camera.updateMatrixWorld();
+    }
     const camX = camera.position.x;
     const camY = camera.position.y;
     const camZ = camera.position.z;
     const maxCenterDist = CONTROLLER_CONSTANTS.PICKUP_RAY_RANGE + 0.55;
+    const maxCenterDistSq = maxCenterDist * maxCenterDist;
+
+    // Extract camera forward from matrixWorld elements (column 2 negated) for facing cull
+    const ce = camera.matrixWorld.elements;
+    const fwdX = -ce[8];
+    const fwdY = -ce[9];
+    const fwdZ = -ce[10];
 
     let closest: PickupItem | null = null;
     let closestDist = Infinity;
@@ -161,12 +171,14 @@ export class PickupHandler {
       const item = pickups[i];
       if (item.isHeld) continue;
 
-      const distToCenter = Math.hypot(
-        camX - item.centerX,
-        camY - item.centerY,
-        camZ - item.centerZ,
-      );
-      if (distToCenter > maxCenterDist) continue;
+      const dx = item.centerX - camX;
+      const dy = item.centerY - camY;
+      const dz = item.centerZ - camZ;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > maxCenterDistSq) continue;
+
+      // Skip items strictly behind camera plane (allow generous -0.55 margin for hit box radius)
+      if (dx * fwdX + dy * fwdY + dz * fwdZ < -0.55) continue;
 
       if (
         hasRayHit(

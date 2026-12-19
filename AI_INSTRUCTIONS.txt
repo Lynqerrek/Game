@@ -31,3 +31,9 @@ PRESERVE THESE CORE FEEL & DESIGN PRINCIPLES:
    - Left-click can trigger any available action (doors, vaulting, climbing ladders, hiding/exiting, pickups).
    - Do NOT bind `E` (`KeyE`) to interact with everything.
 
+6. Pre-Commit Glitch-Free & CI Rule (MUST PASS BEFORE COMMITTING):
+   - Always make sure there are NO glitches, regressions, or broken states so commits and GitHub CI pass cleanly:
+     - Run `npm run lint` (`tsc --noEmit`), `npm test` (all engine, invariant, and glitch tests under `tests/`), and `npm run build` after changes, and fix every failure before finishing.
+     - Check for and prevent gameplay/engine glitches: NaN/Infinity values, wall/floor/prop clipping, stuck states or locked controls, broken camera/hiding/vault/ladder/door/pickup transitions, and AI pathing or sight bugs.
+     - Add or update tests in `tests/` whenever changing gameplay or fixing a bug so regressions cannot sneak back in.
+     - Keep `.github/workflows/deploy.yml` compatible with npm (do not assume `package-lock.json` exists unless committed) and do not commit unrelated lockfiles like `bun.lock`.

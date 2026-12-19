@@ -23,7 +23,6 @@ function computeDistanceFade(dist: number): number {
   return 1 - t * t * (3 - 2 * t);
 }
 
-// Normalized local box corner offsets (multiplied by half-extents) for natural edge star placement
 const STAR_ANCHORS: ReadonlyArray<{
   freq: number;
   phase: number;
@@ -43,7 +42,6 @@ void main() {
 }
 `;
 
-// 9-tap separable Gaussian blur with slightly wider dreamy Granny spread
 const BLUR_FRAG = /* glsl */ `
 uniform sampler2D uTex;
 uniform vec2 uDir;
@@ -65,12 +63,27 @@ void main() {
 }
 `;
 
-// Direct sRGB-space additive composite (no linearToOutputTexel inflation)
-// Stencil NotEqual keeps the item's own pixels 100% untouched; depthTest=false prevents table/floor clipping.
+const LINEAR_DEPTH_GLSL = /* glsl */ `
+${THREE.ShaderChunk.packing}
+uniform sampler2D uSceneDepthTex;
+uniform float uCameraNear;
+uniform float uCameraFar;
+
+float sampleSceneDist(vec2 uv) {
+  float d = texture2D(uSceneDepthTex, uv).x;
+  if (d >= 0.99999) return 1000.0;
+  return -perspectiveDepthToViewZ(d, uCameraNear, uCameraFar);
+}
+`;
+
+// Direct sRGB-space additive composite (no linearToOutputTexel inflation).
+// Stencil NotEqual keeps the item's own pixels 100% untouched; scene depth gating prevents halo bleed through walls/doors/furniture.
 const COMPOSITE_FRAG = /* glsl */ `
+${LINEAR_DEPTH_GLSL}
 uniform sampler2D uGlowTex;
 uniform sampler2D uMaskTex;
 uniform float uMaxOpacity;
+uniform float uItemFrontDist;
 varying vec2 vUv;
 
 void main() {
@@ -81,6 +94,11 @@ void main() {
   float halo = max(0.0, blurVal - rawMask * 0.22);
   if (halo < 0.004) discard;
 
+  // Occlude halo wherever a solid wall, door, locker, cabinet, or leg sits closer than the item
+  float pxDist = sampleSceneDist(vUv);
+  float depthVis = smoothstep(uItemFrontDist - 0.08, uItemFrontDist - 0.015, pxDist);
+  if (depthVis < 0.01) discard;
+
   // Balanced classic Granny curve: clearly readable without blinding glare
   float rim = smoothstep(0.06, 0.44, blurVal);
   float soft = pow(clamp(blurVal * 2.0, 0.0, 1.0), 1.15);
@@ -89,7 +107,7 @@ void main() {
   vec3 colOuter = vec3(0.94, 0.81, 0.50);
   vec3 color = mix(colOuter, colInner, rim);
 
-  float strength = (soft * 0.58 + rim * 0.28) * uMaxOpacity;
+  float strength = (soft * 0.58 + rim * 0.28) * uMaxOpacity * depthVis;
   gl_FragColor = vec4(color, clamp(strength, 0.0, 0.72));
 }
 `;
@@ -98,26 +116,35 @@ const STAR_VERT = /* glsl */ `
 uniform vec2 uCenterNdc;
 uniform vec2 uHalfSizeNdc;
 varying vec2 vLocal;
+varying vec2 vScreenUv;
 
 void main() {
   vLocal = uv * 2.0 - 1.0;
   vec2 pos = uCenterNdc + vLocal * uHalfSizeNdc;
+  vScreenUv = pos * 0.5 + 0.5;
   gl_Position = vec4(pos, 0.0, 1.0);
 }
 `;
 
-// Crisp twinkling 4-point Granny star glint, masked against uMaskTex so stars never shine through walls
+// Crisp twinkling 4-point Granny star glint, strictly depth-gated at both the corner anchor AND every ray pixel
 const STAR_FRAG = /* glsl */ `
+${LINEAR_DEPTH_GLSL}
 uniform sampler2D uMaskTex;
 uniform vec2 uAnchorUv;
 uniform vec2 uTexel;
 uniform float uTwinkle;
 uniform float uAngle;
+uniform float uStarDist;
 varying vec2 vLocal;
+varying vec2 vScreenUv;
 
 void main() {
-  // Sample tight neighborhood around the star anchor in the depth-occluded item mask
-  vec2 o = uTexel * 3.0;
+  // 1) If the star's corner itself is behind any wall, door, locker, cabinet, or prop -> kill the whole star
+  float anchorDist = sampleSceneDist(uAnchorUv);
+  if (anchorDist < uStarDist - 0.03) discard;
+
+  // 2) Confirm the tight neighborhood of the anchor actually belongs to the visible item mask
+  vec2 o = uTexel * 1.25;
   float m = texture2D(uMaskTex, uAnchorUv).r;
   m = max(m, texture2D(uMaskTex, uAnchorUv + vec2(o.x, 0.0)).r);
   m = max(m, texture2D(uMaskTex, uAnchorUv - vec2(o.x, 0.0)).r);
@@ -125,6 +152,11 @@ void main() {
   m = max(m, texture2D(uMaskTex, uAnchorUv - vec2(0.0, o.y)).r);
   float maskVis = smoothstep(0.01, 0.14, m);
   if (maskVis < 0.01) discard;
+
+  // 3) Clip individual star rays cleanly against closer walls/pillars/furniture edges
+  float pxDist = sampleSceneDist(vScreenUv);
+  float pxVis = smoothstep(uStarDist - 0.075, uStarDist - 0.015, pxDist);
+  if (pxVis < 0.01) discard;
 
   float c = cos(uAngle);
   float s = sin(uAngle);
@@ -146,13 +178,11 @@ void main() {
   float core = exp(-r * r * 30.0) * 1.15;
   float softHalo = exp(-r * r * 5.2) * 0.32;
 
-  // Smooth fade to zero before quad boundary
   float edgeMask = smoothstep(1.0, 0.62, max(abs(vLocal.x), abs(vLocal.y)));
 
-  float intensity = (core + mainCross + diagCross + softHalo) * uTwinkle * maskVis * edgeMask;
+  float intensity = (core + mainCross + diagCross + softHalo) * uTwinkle * maskVis * pxVis * edgeMask;
   if (intensity < 0.005) discard;
 
-  // Pure ivory-white core blending to soft pale Granny gold along the ray tips
   vec3 col = mix(vec3(1.0, 0.90, 0.62), vec3(1.0, 0.99, 0.94), clamp(core + mainCross * 0.65, 0.0, 1.0));
   gl_FragColor = vec4(col, clamp(intensity, 0.0, 0.95));
 }
@@ -202,7 +232,11 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     uniforms: {
       uGlowTex: { value: null },
       uMaskTex: { value: null },
+      uSceneDepthTex: { value: null },
+      uCameraNear: { value: 0.08 },
+      uCameraFar: { value: 120 },
       uMaxOpacity: { value: 1 },
+      uItemFrontDist: { value: 10 },
     },
     vertexShader: FULLSCREEN_VERT,
     fragmentShader: COMPOSITE_FRAG,
@@ -225,12 +259,16 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   const starMat = new THREE.ShaderMaterial({
     uniforms: {
       uMaskTex: { value: null },
+      uSceneDepthTex: { value: null },
+      uCameraNear: { value: 0.08 },
+      uCameraFar: { value: 120 },
       uAnchorUv: { value: new THREE.Vector2(0.5, 0.5) },
       uTexel: { value: new THREE.Vector2(1 / 320, 1 / 180) },
       uCenterNdc: { value: new THREE.Vector2(0, 0) },
       uHalfSizeNdc: { value: new THREE.Vector2(0.04, 0.06) },
       uTwinkle: { value: 0 },
       uAngle: { value: 0 },
+      uStarDist: { value: 10 },
     },
     vertexShader: STAR_VERT,
     fragmentShader: STAR_FRAG,
@@ -257,12 +295,14 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   let maskRT: THREE.WebGLRenderTarget | null = null;
   let blurRT: THREE.WebGLRenderTarget | null = null;
   let compositeTarget: THREE.WebGLRenderTarget | null = null;
+  let sceneDepthTex: THREE.DepthTexture | null = null;
   let rtW = 0;
   let rtH = 0;
 
   const startTimeMs = performance.now();
   const sizeScratch = new THREE.Vector2();
   const worldPosScratch = new THREE.Vector3();
+  const viewPosScratch = new THREE.Vector3();
   const prevClearColor = new THREE.Color();
   const cache = new WeakMap<PickupItem, CachedPickupVisuals>();
   const hiddenSprites: THREE.Sprite[] = [];
@@ -273,23 +313,38 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   const cornerScratch = new THREE.Vector3();
   const invParentMat = new THREE.Matrix4();
   const meshToParentMat = new THREE.Matrix4();
-  const anchorPts: Array<{ x: number; y: number; score: number }> = [
-    { x: 0, y: 0, score: -Infinity },
-    { x: 0, y: 0, score: -Infinity },
-    { x: 0, y: 0, score: -Infinity },
+  const anchorPts: Array<{ x: number; y: number; dist: number; score: number }> = [
+    { x: 0, y: 0, dist: 10, score: -Infinity },
+    { x: 0, y: 0, dist: 10, score: -Infinity },
+    { x: 0, y: 0, dist: 10, score: -Infinity },
   ];
   let pickupSeed = 0;
 
   const ensureTargets = (w: number, h: number) => {
     const targetW = Math.max(128, Math.min(MAX_RT_W, Math.round(w * 0.5)));
     const targetH = Math.max(72, Math.min(MAX_RT_H, Math.round(h * 0.5)));
-    if (maskRT && blurRT && compositeTarget && targetW === rtW && targetH === rtH) return;
+    if (
+      maskRT &&
+      blurRT &&
+      compositeTarget &&
+      sceneDepthTex &&
+      targetW === rtW &&
+      targetH === rtH
+    ) {
+      return;
+    }
 
     maskRT?.dispose();
     blurRT?.dispose();
     compositeTarget?.dispose();
+    sceneDepthTex?.dispose();
     rtW = targetW;
     rtH = targetH;
+
+    sceneDepthTex = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
+    sceneDepthTex.minFilter = THREE.NearestFilter;
+    sceneDepthTex.magFilter = THREE.NearestFilter;
+    sceneDepthTex.generateMipmaps = false;
 
     maskRT = new THREE.WebGLRenderTarget(rtW, rtH, {
       minFilter: THREE.LinearFilter,
@@ -297,6 +352,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       format: THREE.RGBAFormat,
       type: THREE.UnsignedByteType,
       depthBuffer: true,
+      depthTexture: sceneDepthTex,
       stencilBuffer: false,
     });
     blurRT = new THREE.WebGLRenderTarget(rtW, rtH, {
@@ -369,11 +425,12 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       boxScratch.getSize(localHalf).multiplyScalar(0.5);
     }
 
+    // depthWrite: false preserves pure occluder scene depth in sceneDepthTex for Pass 5 & Pass 6!
     const proxies = bodyMeshes.map((source) => {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         depthTest: true,
-        depthWrite: true,
+        depthWrite: false,
         fog: false,
         toneMapped: false,
       });
@@ -417,13 +474,16 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     viewW: number,
     viewH: number,
   ) => {
-    if (!maskRT) return;
+    if (!maskRT || !sceneDepthTex) return;
     const elapsed = (performance.now() - startTimeMs) * 0.001;
     const aspectScaleX = 2.0 / Math.max(1, viewW);
     const aspectScaleY = 2.0 / Math.max(1, viewH);
 
     quadMesh.material = starMat;
     starMat.uniforms.uMaskTex.value = maskRT.texture;
+    starMat.uniforms.uSceneDepthTex.value = sceneDepthTex;
+    starMat.uniforms.uCameraNear.value = camera.near;
+    starMat.uniforms.uCameraFar.value = camera.far;
     starMat.uniforms.uTexel.value.set(1.0 / rtW, 1.0 / rtH);
 
     for (let i = 0; i < pickups.length; i++) {
@@ -440,7 +500,6 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       const distFade = computeDistanceFade(camera.position.distanceTo(worldPosScratch));
       if (distFade <= 0.005) continue;
 
-      // Pick 3 well-separated extreme corners in NDC: top-right, left-mid/top, bottom-right/front
       anchorPts[0].score = -Infinity;
       anchorPts[1].score = -Infinity;
       anchorPts[2].score = -Infinity;
@@ -449,13 +508,17 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       let minNdcY = Infinity;
       let maxNdcY = -Infinity;
       let anyVisible = false;
+
       for (let xi = 0; xi <= 1; xi++) {
         const lx = localCenter.x + (xi ? localHalf.x : -localHalf.x);
         for (let yi = 0; yi <= 1; yi++) {
           const ly = localCenter.y + (yi ? localHalf.y : -localHalf.y);
           for (let zi = 0; zi <= 1; zi++) {
             const lz = localCenter.z + (zi ? localHalf.z : -localHalf.z);
-            projCorner.set(lx, ly, lz).applyMatrix4(item.mesh.matrixWorld).project(camera);
+            cornerScratch.set(lx, ly, lz).applyMatrix4(item.mesh.matrixWorld);
+            viewPosScratch.copy(cornerScratch).applyMatrix4(camera.matrixWorldInverse);
+            const cornerDist = Math.max(camera.near, -viewPosScratch.z);
+            projCorner.copy(cornerScratch).project(camera);
             if (projCorner.z < -1 || projCorner.z > 1) continue;
             anyVisible = true;
             const nx = projCorner.x;
@@ -472,23 +535,25 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
               anchorPts[0].score = s0;
               anchorPts[0].x = nx;
               anchorPts[0].y = ny;
+              anchorPts[0].dist = cornerDist;
             }
             if (s1 > anchorPts[1].score) {
               anchorPts[1].score = s1;
               anchorPts[1].x = nx;
               anchorPts[1].y = ny;
+              anchorPts[1].dist = cornerDist;
             }
             if (s2 > anchorPts[2].score) {
               anchorPts[2].score = s2;
               anchorPts[2].x = nx;
               anchorPts[2].y = ny;
+              anchorPts[2].dist = cornerDist;
             }
           }
         }
       }
 
       if (!anyVisible) continue;
-      // Scale star radius gracefully with the item's on-screen footprint (compact up close & across rooms)
       const spanPx = Math.max(
         (maxNdcX - minNdcX) * viewW * 0.5,
         (maxNdcY - minNdcY) * viewH * 0.5,
@@ -501,7 +566,6 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         const pt = anchorPts[s];
         if (pt.x < -1.1 || pt.x > 1.1 || pt.y < -1.1 || pt.y > 1.1) continue;
 
-        // Smooth staggered twinkle peak — classy Granny sparkle rhythm
         const wave = 0.5 + 0.5 * Math.sin(elapsed * cfg.freq + cfg.phase + phaseOffset);
         const w2 = wave * wave;
         const twinkle = (0.14 + w2 * w2 * w2 * 0.86) * cfg.intensityMul * targetBoost * distFade;
@@ -513,6 +577,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         starMat.uniforms.uHalfSizeNdc.value.set(rPx * aspectScaleX, rPx * aspectScaleY);
         starMat.uniforms.uTwinkle.value = twinkle;
         starMat.uniforms.uAngle.value = Math.sin(elapsed * 0.45 + cfg.phase) * 0.14;
+        starMat.uniforms.uStarDist.value = pt.dist;
         renderer.render(quadScene, quadCam);
       }
     }
@@ -528,6 +593,8 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
     activeProxies.length = 0;
     let hasVisibleGlow = false;
+    let minFrontDist = Infinity;
+
     for (let i = 0; i < pickups.length; i++) {
       const item = pickups[i];
       if (item.isHeld) continue;
@@ -540,6 +607,24 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       worldPosScratch.copy(visuals.localCenter).applyMatrix4(item.mesh.matrixWorld);
       const distFade = computeDistanceFade(camera.position.distanceTo(worldPosScratch));
       if (distFade <= 0.005) continue;
+
+      // Track closest front corner of visible pickups for scene-depth halo clipping against walls/doors
+      const { localCenter, localHalf } = visuals;
+      for (let xi = 0; xi <= 1; xi++) {
+        const lx = localCenter.x + (xi ? localHalf.x : -localHalf.x);
+        for (let yi = 0; yi <= 1; yi++) {
+          const ly = localCenter.y + (yi ? localHalf.y : -localHalf.y);
+          for (let zi = 0; zi <= 1; zi++) {
+            const lz = localCenter.z + (zi ? localHalf.z : -localHalf.z);
+            viewPosScratch
+              .set(lx, ly, lz)
+              .applyMatrix4(item.mesh.matrixWorld)
+              .applyMatrix4(camera.matrixWorldInverse);
+            const d = Math.max(camera.near, -viewPosScratch.z);
+            if (d < minFrontDist) minFrontDist = d;
+          }
+        }
+      }
 
       const fadedOp = op * distFade;
       hasVisibleGlow = true;
@@ -559,7 +644,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
     renderer.getSize(sizeScratch);
     ensureTargets(sizeScratch.x, sizeScratch.y);
-    if (!maskRT || !blurRT || !compositeTarget) return;
+    if (!maskRT || !blurRT || !compositeTarget || !sceneDepthTex) return;
 
     const prevTarget = renderer.getRenderTarget();
     const prevOverride = scene.overrideMaterial;
@@ -600,7 +685,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         }
       }
 
-      // Pass 1: Occluder depth-only into maskRT
+      // Pass 1: Pure occluder depth into maskRT.depthTexture (walls, doors, table, floor, furniture)
       renderer.shadowMap.autoUpdate = false;
       renderer.setRenderTarget(maskRT);
       renderer.setClearColor(0x000000, 0);
@@ -610,7 +695,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       renderer.render(scene, camera);
       scene.overrideMaterial = null;
 
-      // Pass 2: Visible pickup silhouettes (depth-tested against walls/doors/furniture, unclipped by table underneath)
+      // Pass 2: Visible pickup silhouettes (depthTest=true against occluders, depthWrite=false preserves pure occluder depth)
       renderer.render(maskScene, camera);
 
       // Pass 3: Horizontal blur maskRT -> blurRT
@@ -621,22 +706,28 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       renderer.clear(true, false, false);
       renderer.render(quadScene, quadCam);
 
-      // Pass 4: Vertical blur blurRT -> compositeTarget (keeping raw maskRT intact)
+      // Pass 4: Vertical blur blurRT -> compositeTarget
       blurMat.uniforms.uTex.value = blurRT.texture;
       blurMat.uniforms.uDir.value.set(0, BLUR_SPREAD / rtH);
       renderer.setRenderTarget(compositeTarget);
       renderer.clear(true, false, false);
       renderer.render(quadScene, quadCam);
 
-      // Pass 5: Composite soft halo onto main screen strictly outside stencil=1 item pixels
+      // Pass 5: Composite soft halo onto main screen strictly outside stencil=1 AND behind closer occluders
       renderer.setRenderTarget(prevTarget);
       quadMesh.material = compositeMat;
       compositeMat.uniforms.uGlowTex.value = compositeTarget.texture;
       compositeMat.uniforms.uMaskTex.value = maskRT.texture;
+      compositeMat.uniforms.uSceneDepthTex.value = sceneDepthTex;
+      compositeMat.uniforms.uCameraNear.value = camera.near;
+      compositeMat.uniforms.uCameraFar.value = camera.far;
       compositeMat.uniforms.uMaxOpacity.value = 1.0;
+      compositeMat.uniforms.uItemFrontDist.value = Number.isFinite(minFrontDist)
+        ? minFrontDist
+        : 1000.0;
       renderer.render(quadScene, quadCam);
 
-      // Pass 6: Twinkling 4-point star glints anchored to visible silhouette corners
+      // Pass 6: Twinkling 4-point star glints strictly depth-gated at anchor AND per-ray pixel
       renderStarGlints(renderer, camera, pickups, sizeScratch.x, sizeScratch.y);
     } finally {
       scene.overrideMaterial = prevOverride;
@@ -662,6 +753,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       maskRT?.dispose();
       blurRT?.dispose();
       compositeTarget?.dispose();
+      sceneDepthTex?.dispose();
       quadGeom.dispose();
       depthOnlyMat.dispose();
       blurMat.dispose();

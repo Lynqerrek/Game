@@ -12,6 +12,7 @@ import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ControllerState } from '../types';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
 import { setupSceneLighting, setupViewModelLighting } from './lighting';
+import { createPickupGlowPass } from './pickupGlowPass';
 
 const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isPointerLocked',
@@ -101,6 +102,7 @@ export function createWorldEngine(
   scene.fog = new THREE.FogExp2(config.lighting.fogColor, config.lighting.fogDensity);
 
   const lighting = setupSceneLighting(scene, renderer, isSoftwareGl, config.lighting);
+  const glowPass = createPickupGlowPass();
 
   const camera = new THREE.PerspectiveCamera(
     CONTROLLER_CONSTANTS.FOV,
@@ -224,7 +226,10 @@ export function createWorldEngine(
     prevRecoveryCount = recoveryCount;
 
     renderer.clear();
+    glowPass.hideProxySprites(built.pickups);
     renderer.render(scene, camera);
+    glowPass.restoreProxySprites();
+    glowPass.render(renderer, scene, camera, built.pickups);
     if (controller.isViewModelVisible()) {
       viewModelCamera.quaternion.copy(camera.quaternion);
       viewModelCamera.updateMatrixWorld(true);
@@ -263,6 +268,7 @@ export function createWorldEngine(
       cleanupMods();
       controller.dispose();
       built.dispose();
+      glowPass.dispose();
       lighting.dispose();
       renderer.dispose();
       applyControllerConstants(prevConstants);

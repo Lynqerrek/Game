@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PickupGlowHandle } from '../types';
 import { ResourceTracker } from './meshHelpers';
 
-const GLOW_COLOR = 0xfff0c8;
+const GLOW_COLOR = 0xfff3cf;
 const WORLD_LIFT = 0.025;
 
 let cachedGlimmerTex: THREE.DataTexture | null = null;
@@ -19,8 +19,8 @@ function createGlimmerTexture(): THREE.DataTexture {
       const r = Math.hypot(nx, ny);
       let alpha = 0;
       if (r < 1) {
-        const outer = Math.pow(1 - r, 2.35) * 0.74;
-        const core = Math.exp(-r * r * 9.5) * 0.46;
+        const outer = Math.pow(1 - r, 2.5) * 0.45;
+        const core = Math.exp(-r * r * 10.5) * 0.35;
         alpha = Math.min(1, outer + core);
       }
       const idx = (y * size + x) * 4;
@@ -32,6 +32,7 @@ function createGlimmerTexture(): THREE.DataTexture {
   }
 
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
@@ -74,12 +75,14 @@ export function attachGrannyItemGlow({
     cachedGlimmerTex = createGlimmerTexture();
   }
 
+  // Proxy sprite drives pulsed opacity/scale state and acts as stencil-masked fallback;
+  // WorldRenderer renders the crisp depth-occluded silhouette glow pass using its opacity.
   const spriteMat = track(
     new THREE.SpriteMaterial({
       map: cachedGlimmerTex,
       color: GLOW_COLOR,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.48,
       blending: THREE.AdditiveBlending,
       depthTest: true,
       depthWrite: false,
@@ -104,7 +107,7 @@ export function attachGrannyItemGlow({
   sprite.position.set(0, WORLD_LIFT, 0);
   parent.add(sprite);
 
-  let currentOpacity = 0.52;
+  let currentOpacity = 0.48;
   let currentScale = baseScale;
 
   return {
@@ -116,9 +119,9 @@ export function attachGrannyItemGlow({
         return;
       }
 
-      const pulse = 0.5 - 0.5 * Math.cos(elapsed * 2.35 + phaseOffset);
-      const targetOpacity = isTargeted ? 0.8 + pulse * 0.14 : 0.4 + pulse * 0.24;
-      const targetScale = baseScale * (isTargeted ? 1.06 + pulse * 0.08 : 0.94 + pulse * 0.12);
+      const pulse = 0.5 - 0.5 * Math.cos(elapsed * 2.15 + phaseOffset);
+      const targetOpacity = isTargeted ? 0.82 + pulse * 0.14 : 0.4 + pulse * 0.24;
+      const targetScale = baseScale * (isTargeted ? 1.05 + pulse * 0.06 : 0.94 + pulse * 0.11);
 
       if (dt > 0) {
         currentOpacity = THREE.MathUtils.damp(currentOpacity, targetOpacity, 10, dt);
@@ -132,7 +135,6 @@ export function attachGrannyItemGlow({
       spriteMat.opacity = currentOpacity;
       sprite.scale.set(currentScale, currentScale, 1);
 
-      // Keep slight upward world lift regardless of how the dropped item tumbled
       const el = parent.matrixWorld.elements;
       sprite.position.set(el[1] * WORLD_LIFT, el[5] * WORLD_LIFT, el[9] * WORLD_LIFT);
     },

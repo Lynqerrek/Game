@@ -120,8 +120,8 @@ export function attachItemGlow({
       }
 
       const pulse = 0.5 - 0.5 * Math.cos(elapsed * 2.15 + phaseOffset);
-      const targetOpacity = isTargeted ? 0.82 + pulse * 0.14 : 0.4 + pulse * 0.24;
-      const targetScale = baseScale * (isTargeted ? 1.05 + pulse * 0.06 : 0.94 + pulse * 0.11);
+      const targetOpacity = isTargeted ? 0.62 + pulse * 0.14 : 0.22 + pulse * 0.18;
+      const targetScale = baseScale * (isTargeted ? 1.03 + pulse * 0.05 : 0.90 + pulse * 0.09);
 
       if (dt > 0) {
         currentOpacity = THREE.MathUtils.damp(currentOpacity, targetOpacity, 10, dt);

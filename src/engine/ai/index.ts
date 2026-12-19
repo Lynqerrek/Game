@@ -8,6 +8,8 @@ export {
   resolveEnemyCollisions,
 } from './collision';
 export { tryOpenDoorAhead } from './doorHandler';
+export { EnemyGazeController } from './gaze';
+export type { GazeResult, GazeUpdateInput } from './gaze';
 export { EnemyNavGrid } from './navGrid';
 export { computeItemImpactNoise, evaluateSoundHearing } from './sound';
 export { detectPlayer, hasLineOfSight3D } from './vision';

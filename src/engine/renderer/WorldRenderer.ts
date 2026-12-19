@@ -48,6 +48,7 @@ export interface AiHudState {
   enabled: boolean;
   state: EnemyAIState;
   canAttack: boolean;
+  ghostMode: boolean;
 }
 
 export interface WorldEngineOptions {
@@ -58,6 +59,7 @@ export interface WorldEngineOptions {
   extendScene?: (ctx: ModSceneContext) => void;
   includeRegisteredMods?: boolean;
   aiEnabled?: boolean;
+  ghostMode?: boolean;
   onAiChange?: (ai: AiHudState) => void;
 }
 
@@ -68,6 +70,9 @@ export interface WorldEngineHandle {
   setAiEnabled: (enabled: boolean) => void;
   isAiEnabled: () => boolean;
   toggleAi: () => boolean;
+  setGhostMode: (ghost: boolean) => void;
+  isGhostMode: () => boolean;
+  toggleGhostMode: () => boolean;
   dispose: () => void;
 }
 
@@ -175,39 +180,46 @@ export function createWorldEngine(
   });
   const enemyAI = new SimpleEnemyAI(built.colliders, {
     enabled: options.aiEnabled ?? true,
+    ghostMode: options.ghostMode ?? false,
     doors: built.doors,
     mesh: enemyMesh,
   });
   let prevAiEnabled = enemyAI.isEnabled();
   let prevAiState: EnemyAIState = enemyAI.getState();
   let prevAiCanAttack = false;
+  let prevGhostMode = enemyAI.isGhostMode();
   let prevHardLanding = false;
   const impactBuffer: DropImpactEvent[] = [];
   const emitAiChange = (
     enabled: boolean,
     state: EnemyAIState,
     canAttack: boolean,
+    ghostMode: boolean,
   ) => {
     if (
       enabled === prevAiEnabled &&
       state === prevAiState &&
-      canAttack === prevAiCanAttack
+      canAttack === prevAiCanAttack &&
+      ghostMode === prevGhostMode
     ) {
       return;
     }
     prevAiEnabled = enabled;
     prevAiState = state;
     prevAiCanAttack = canAttack;
+    prevGhostMode = ghostMode;
     options.onAiChange?.({
       enabled,
       state,
       canAttack,
+      ghostMode,
     });
   };
   options.onAiChange?.({
     enabled: prevAiEnabled,
     state: prevAiState,
     canAttack: prevAiCanAttack,
+    ghostMode: prevGhostMode,
   });
 
   const modContext = controller.getModContext();
@@ -298,7 +310,12 @@ export function createWorldEngine(
       enemyAI.getRadius(),
       enemyAI.getHeight(),
     );
-    emitAiChange(aiSnapshot.enabled, aiSnapshot.state, aiSnapshot.canAttack);
+    emitAiChange(
+      aiSnapshot.enabled,
+      aiSnapshot.state,
+      aiSnapshot.canAttack,
+      aiSnapshot.ghostMode,
+    );
 
     const recoveryCount = controller.getItemRecoveryCount();
     const sceneDynamic =
@@ -352,12 +369,22 @@ export function createWorldEngine(
     getContext: () => modContext,
     setAiEnabled: (enabled: boolean) => {
       enemyAI.setEnabled(enabled);
-      emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false);
+      emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false, enemyAI.isGhostMode());
     },
     isAiEnabled: () => enemyAI.isEnabled(),
     toggleAi: () => {
       const next = enemyAI.toggle();
-      emitAiChange(next, enemyAI.getState(), false);
+      emitAiChange(next, enemyAI.getState(), false, enemyAI.isGhostMode());
+      return next;
+    },
+    setGhostMode: (ghost: boolean) => {
+      enemyAI.setGhostMode(ghost);
+      emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false, enemyAI.isGhostMode());
+    },
+    isGhostMode: () => enemyAI.isGhostMode(),
+    toggleGhostMode: () => {
+      const next = enemyAI.toggleGhostMode();
+      emitAiChange(enemyAI.isEnabled(), enemyAI.getState(), false, next);
       return next;
     },
     dispose: () => {

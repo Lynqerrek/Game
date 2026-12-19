@@ -1,6 +1,12 @@
-import { isCircleBlockedForEnemy, isSegmentClearForEnemy, resolveEnemyCollisions } from './collision';
+import {
+  findEnemySupportY,
+  isCircleBlockedForEnemy,
+  isSegmentClearForEnemy,
+  resolveEnemyCollisions,
+} from './collision';
 import { DEFAULT_WAYPOINTS, resolveEnemyAIConfig } from './config';
 import { tryOpenDoorAhead } from './doorHandler';
+import { EnemyGazeController, type GazeResult } from './gaze';
 import { approachAngle, clamp } from './math';
 import { EnemyNavGrid } from './navGrid';
 import { evaluateSoundHearing } from './sound';
@@ -57,6 +63,15 @@ export class SimpleEnemyAI {
   private readonly mesh?: EnemyMeshHandle;
   private readonly config: EnemyAIConfig;
   private readonly navGrid: EnemyNavGrid;
+  private readonly gaze = new EnemyGazeController();
+  private readonly gazeResult: GazeResult = {
+    eyeYawOffset: 0,
+    eyePitch: 0,
+    gazeYaw: 0,
+    eyeBlink: 0,
+    eyeFocus: 0,
+  };
+  private prevState: EnemyAIState = 'patrol';
 
   private readonly nearbyColliders: ColliderBox[] = [];
   private readonly losColliders: ColliderBox[] = [];
@@ -71,6 +86,7 @@ export class SimpleEnemyAI {
   private readonly posScratch = { x: 0, y: 0, z: 0 };
 
   private enabled: boolean;
+  private ghostMode: boolean;
   private state: EnemyAIState;
   private x = 0;
   private y = 0;
@@ -92,6 +108,7 @@ export class SimpleEnemyAI {
   private sawPlayerHide = false;
 
   private lastKnownX = 0;
+  private lastKnownY = 0;
   private lastKnownZ = 0;
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
@@ -114,6 +131,7 @@ export class SimpleEnemyAI {
   private lastNoiseZ = 0;
   private hasPendingNoise = false;
   private pendingNoiseX = 0;
+  private pendingNoiseY = 0;
   private pendingNoiseZ = 0;
   private pendingNoiseLoudness = 0;
   private pendingNoiseTime = -999;
@@ -155,6 +173,7 @@ export class SimpleEnemyAI {
     );
 
     this.enabled = options.enabled ?? true;
+    this.ghostMode = options.ghostMode ?? false;
     this.state = this.enabled ? 'patrol' : 'disabled';
 
     this.resetToSpawn(false);
@@ -167,9 +186,34 @@ export class SimpleEnemyAI {
       y: this.y,
       z: this.z,
       yaw: this.yaw,
+      gazeYaw: this.yaw,
+      eyeYawOffset: 0,
+      eyePitch: 0,
+      eyeBlink: 0,
+      eyeFocus: 0,
       canAttack: false,
+      ghostMode: this.ghostMode,
       distanceToPlayer: Infinity,
     };
+  }
+
+  public isGhostMode(): boolean {
+    return this.ghostMode;
+  }
+
+  public setGhostMode(ghost: boolean): void {
+    if (this.ghostMode === ghost) return;
+    this.ghostMode = ghost;
+    if (ghost && this.state === 'chase') {
+      this.sawPlayerHide = false;
+      this.enterSearchState(false);
+    }
+    this.syncMesh();
+  }
+
+  public toggleGhostMode(): boolean {
+    this.setGhostMode(!this.ghostMode);
+    return this.ghostMode;
   }
 
   public isEnabled(): boolean {
@@ -268,9 +312,13 @@ export class SimpleEnemyAI {
       ) {
         this.hasPendingNoise = true;
         this.pendingNoiseX = clamp(noiseX, this.config.arenaMin, this.config.arenaMax);
+        this.pendingNoiseY = Number.isFinite(event.y) ? Math.max(0, event.y) : 0;
         this.pendingNoiseZ = clamp(noiseZ, this.config.arenaMin, this.config.arenaMax);
         this.pendingNoiseLoudness = event.loudness;
         this.pendingNoiseTime = this.elapsed;
+        if (!this.visionResult.visible) {
+          this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.35);
+        }
       }
       return false;
     }
@@ -301,8 +349,11 @@ export class SimpleEnemyAI {
     this.lastNoiseZ = noiseZ;
     this.hasPendingNoise = false;
     this.lastKnownX = clamp(noiseX, this.config.arenaMin, this.config.arenaMax);
+    this.lastKnownY = Number.isFinite(event.y) ? Math.max(0, event.y) : 0;
     this.lastKnownZ = clamp(noiseZ, this.config.arenaMin, this.config.arenaMax);
     this.sawPlayerHide = false;
+    this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.65);
+    this.gaze.triggerBlink();
     this.enterSearchState(false);
     return true;
   }
@@ -333,6 +384,7 @@ export class SimpleEnemyAI {
     this.goalUnwalkable = false;
     this.timeSinceSeen = 0;
     this.lastKnownX = this.x;
+    this.lastKnownY = 0;
     this.lastKnownZ = this.z;
     this.lastPlayerValid = false;
     this.lastPlayerVelX = 0;
@@ -348,13 +400,21 @@ export class SimpleEnemyAI {
     this.lastNoiseZ = 0;
     this.hasPendingNoise = false;
     this.pendingNoiseX = 0;
+    this.pendingNoiseY = 0;
     this.pendingNoiseZ = 0;
     this.pendingNoiseLoudness = 0;
     this.pendingNoiseTime = -999;
     this.clearPath();
+    this.gaze.reset();
+    this.gazeResult.eyeYawOffset = 0;
+    this.gazeResult.eyePitch = 0;
+    this.gazeResult.gazeYaw = this.yaw;
+    this.gazeResult.eyeBlink = 0;
+    this.gazeResult.eyeFocus = 0;
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
     }
+    this.prevState = this.state;
     this.syncMesh();
   }
 
@@ -362,6 +422,12 @@ export class SimpleEnemyAI {
     const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 0), 0.05) : 0;
     if (!this.enabled) {
       this.state = 'disabled';
+      this.prevState = 'disabled';
+      this.gazeResult.eyeYawOffset = 0;
+      this.gazeResult.eyePitch = 0;
+      this.gazeResult.gazeYaw = this.yaw;
+      this.gazeResult.eyeBlink = 0;
+      this.gazeResult.eyeFocus = 0;
       return this.fillSnapshot(false, Infinity);
     }
 
@@ -371,6 +437,7 @@ export class SimpleEnemyAI {
 
     // Track player velocity briefly so losing sight predicts direction through doorways/corners
     if (
+      !this.ghostMode &&
       !player.isHidden &&
       Number.isFinite(player.posX) &&
       Number.isFinite(player.posZ) &&
@@ -404,17 +471,23 @@ export class SimpleEnemyAI {
       }
     }
 
-    const vision = detectPlayer(
-      this.x,
-      this.y,
-      this.z,
-      this.yaw,
-      player,
-      this.colliders,
-      this.losColliders,
-      this.config,
-      this.visionResult,
-    );
+    const vision = this.ghostMode
+      ? ((this.visionResult.visible = false),
+        (this.visionResult.distance = Infinity),
+        this.visionResult)
+      : detectPlayer(
+          this.x,
+          this.y,
+          this.z,
+          this.gaze.getGazeYaw(this.yaw),
+          player,
+          this.colliders,
+          this.losColliders,
+          this.config,
+          this.visionResult,
+          this.gaze.getEyePitch(),
+          this.state === 'chase' ? 0 : this.gaze.getEyeBlink(),
+        );
 
     const playerIgnoredUnreachable =
       this.ignoredSpotActive &&
@@ -425,6 +498,7 @@ export class SimpleEnemyAI {
 
     if (vision.visible && !playerIgnoredUnreachable) {
       this.lastKnownX = player.posX;
+      this.lastKnownY = Number.isFinite(player.feetY) ? Math.max(0, player.feetY) : 0;
       this.lastKnownZ = player.posZ;
       this.timeSinceSeen = 0;
       this.sawPlayerHide = false;
@@ -441,13 +515,33 @@ export class SimpleEnemyAI {
       this.pauseTimer = 0;
     } else if (this.state === 'chase') {
       this.timeSinceSeen += dt;
-      if (player.isHidden) {
+      if (this.ghostMode) {
+        this.sawPlayerHide = false;
+        this.enterSearchState(false);
+      } else if (player.isHidden) {
         // Classic hiding rule: remember whether she actually saw you duck into the spot
         this.sawPlayerHide = this.timeSinceSeen <= 0.35;
         this.enterSearchState(false);
-      } else if (playerIgnoredUnreachable || this.timeSinceSeen > this.config.loseSightGrace) {
+      } else if (playerIgnoredUnreachable) {
         if (!this.tryPivotToPendingNoise()) {
-          this.enterSearchState(!playerIgnoredUnreachable);
+          this.enterSearchState(false);
+        }
+      } else if (this.timeSinceSeen > this.config.loseSightGrace) {
+        // Keep hunting while actively detouring around a wall (e.g., vault flanking walls)
+        // to the last-known spot; only transition to search once she reaches it or fails out.
+        const distToLastKnownSq =
+          (this.lastKnownX - this.x) * (this.lastKnownX - this.x) +
+          (this.lastKnownZ - this.z) * (this.lastKnownZ - this.z);
+        const verticalGap = Math.abs(this.lastKnownY - this.y);
+        const reachedLastKnown = distToLastKnownSq <= 0.72 * 0.72 && verticalGap <= 0.85;
+        const timedOut = this.timeSinceSeen > 6.5 || this.stuckTimer > 1.8;
+        if (reachedLastKnown || timedOut) {
+          if (!this.tryPivotToPendingNoise()) {
+            this.enterSearchState(!reachedLastKnown && !timedOut);
+            if (reachedLastKnown) {
+              this.searchArrived = true;
+            }
+          }
         }
       }
     }
@@ -485,6 +579,68 @@ export class SimpleEnemyAI {
       this.updatePatrol(dt);
     }
 
+    // Peek into upcoming A* path bends/doorways so eyes check corners before body finishes rotating
+    let hasCornerLookAhead = false;
+    let cornerX = 0;
+    let cornerZ = 0;
+    if (this.path.length > 0 && this.pathIndex < this.path.length) {
+      for (let i = this.pathIndex; i < Math.min(this.path.length, this.pathIndex + 5); i++) {
+        const pt = this.path[i];
+        const cdx = pt.x - this.x;
+        const cdz = pt.z - this.z;
+        const cdistSq = cdx * cdx + cdz * cdz;
+        if (cdistSq > 0.35 * 0.35) {
+          const dirYaw = Math.atan2(cdx, cdz);
+          let diff = dirYaw - this.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) > 0.22) {
+            hasCornerLookAhead = true;
+            cornerX = pt.x;
+            cornerZ = pt.z;
+            break;
+          }
+        }
+      }
+    }
+
+    const lockLivePlayer = this.state === 'chase' && vision.visible && !playerIgnoredUnreachable;
+    const hasGazeTarget = lockLivePlayer || this.state === 'chase' || this.state === 'search';
+    const gazeTargetX = lockLivePlayer ? player.posX : this.lastKnownX;
+    const gazeTargetZ = lockLivePlayer ? player.posZ : this.lastKnownZ;
+    const gazeTargetY = lockLivePlayer
+      ? player.feetY + (player.isCrouched ? 0.54 : 1.4)
+      : this.y + (this.state === 'search' ? 0.35 : this.config.eyeHeight);
+
+    this.gaze.update(
+      {
+        dt,
+        elapsed: this.elapsed,
+        state: this.state,
+        prevState: this.prevState,
+        bodyX: this.x,
+        bodyY: this.y,
+        bodyZ: this.z,
+        bodyYaw: this.yaw,
+        eyeHeight: this.config.eyeHeight,
+        maxEyeYawRad: this.config.maxEyeYawRad,
+        isPaused: this.pauseTimer > 0,
+        isSearchArrived: this.searchArrived,
+        visionVisible: vision.visible && !playerIgnoredUnreachable,
+        visionDistance: vision.distance,
+        targetX: gazeTargetX,
+        targetY: gazeTargetY,
+        targetZ: gazeTargetZ,
+        hasTarget: hasGazeTarget,
+        hasCornerLookAhead,
+        cornerX,
+        cornerZ,
+        sightRangeStand: this.config.sightRangeStand,
+      },
+      this.gazeResult,
+    );
+    this.prevState = this.state;
+
     const distToPlayer =
       Number.isFinite(player.posX) && Number.isFinite(player.posZ)
         ? Math.hypot(player.posX - this.x, player.posZ - this.z)
@@ -493,6 +649,7 @@ export class SimpleEnemyAI {
       Number.isFinite(player.feetY) && Math.abs(player.feetY - this.y) <= 1.25;
     const canAttack =
       this.enabled &&
+      !this.ghostMode &&
       !player.isHidden &&
       verticalOverlap &&
       distToPlayer <= this.config.canAttackDistance;
@@ -502,7 +659,7 @@ export class SimpleEnemyAI {
   }
 
   private isPlayerSpotReachable(player: EnemyAIPlayerTarget): boolean {
-    if (!this.navGrid.isWorldWalkable(player.posX, player.posZ)) {
+    if (!this.navGrid.isWorldWalkable(player.posX, player.posZ, player.feetY)) {
       return false;
     }
     // Check overhead clearance too: crouched under a low table/vent where the enemy's
@@ -535,6 +692,7 @@ export class SimpleEnemyAI {
     this.stuckTimer = 0;
 
     if (!this.tryPivotToPendingNoise()) {
+      this.gaze.triggerLookBackAt(spotX, spotZ, this.x, this.z, 0.14);
       this.state = 'patrol';
       this.waypointIndex = this.pickNextPatrolWaypoint();
       this.pauseTimer = 0;
@@ -549,6 +707,7 @@ export class SimpleEnemyAI {
     if (!fresh) return false;
 
     this.lastKnownX = this.pendingNoiseX;
+    this.lastKnownY = this.pendingNoiseY;
     this.lastKnownZ = this.pendingNoiseZ;
     this.lastNoiseX = this.pendingNoiseX;
     this.lastNoiseZ = this.pendingNoiseZ;
@@ -583,7 +742,7 @@ export class SimpleEnemyAI {
           this.config.arenaMin + 0.5,
           this.config.arenaMax - 0.5,
         );
-        if (this.navGrid.isWorldWalkable(px, pz)) {
+        if (this.navGrid.isWorldWalkable(px, pz, this.lastKnownY)) {
           this.lastKnownX = px;
           this.lastKnownZ = pz;
         }
@@ -595,12 +754,16 @@ export class SimpleEnemyAI {
 
   private updateChase(dt: number, player: EnemyAIPlayerTarget): void {
     const targetX = this.visionResult.visible ? player.posX : this.lastKnownX;
+    const targetY = this.visionResult.visible
+      ? (Number.isFinite(player.feetY) ? Math.max(0, player.feetY) : 0)
+      : this.lastKnownY;
     const targetZ = this.visionResult.visible ? player.posZ : this.lastKnownZ;
     const dx = targetX - this.x;
     const dz = targetZ - this.z;
     const distSq = dx * dx + dz * dz;
+    const dyAbs = Math.abs(targetY - this.y);
 
-    if (distSq <= this.config.chaseStopDistance * this.config.chaseStopDistance) {
+    if (distSq <= this.config.chaseStopDistance * this.config.chaseStopDistance && dyAbs <= 0.8) {
       const targetYaw = Math.atan2(dx, dz);
       this.yaw = approachAngle(this.yaw, targetYaw, this.config.turnRateChase * dt);
       this.stuckTimer = 0;
@@ -610,6 +773,7 @@ export class SimpleEnemyAI {
     const reachedEdge = this.followPathTo(
       targetX,
       targetZ,
+      targetY,
       this.config.chaseSpeed,
       this.config.turnRateChase,
       this.config.navRepathChase,
@@ -633,10 +797,12 @@ export class SimpleEnemyAI {
       const dx = this.lastKnownX - this.x;
       const dz = this.lastKnownZ - this.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq > 0.45 * 0.45 && this.stuckTimer < 1.1) {
+      const dyAbs = Math.abs(this.lastKnownY - this.y);
+      if ((distSq > 0.45 * 0.45 || dyAbs > 0.85) && this.stuckTimer < 2.2) {
         const reachedEdge = this.followPathTo(
           this.lastKnownX,
           this.lastKnownZ,
+          this.lastKnownY,
           this.config.searchSpeed,
           this.config.turnRateSearch,
           this.config.navRepathSearch,
@@ -690,6 +856,7 @@ export class SimpleEnemyAI {
           const reached = this.followPathTo(
             this.searchSubGoal.x,
             this.searchSubGoal.z,
+            this.lastKnownY,
             this.config.searchSpeed * 0.92,
             this.config.turnRateSearch,
             this.config.navRepathSearch,
@@ -718,6 +885,7 @@ export class SimpleEnemyAI {
     if (this.searchTimer >= waitDuration) {
       this.sawPlayerHide = false;
       if (!this.tryPivotToPendingNoise()) {
+        this.gaze.triggerLookBackAt(this.lastKnownX, this.lastKnownZ, this.x, this.z, 0.06);
         this.state = 'patrol';
         this.searchTimer = 0;
         this.searchArrived = false;
@@ -798,6 +966,7 @@ export class SimpleEnemyAI {
     this.followPathTo(
       wp.x,
       wp.z,
+      0,
       this.config.patrolSpeed,
       this.config.turnRatePatrol,
       this.config.navRepathPatrol,
@@ -823,7 +992,7 @@ export class SimpleEnemyAI {
     this.repathTimer = 0;
   }
 
-  private ensurePath(goalX: number, goalZ: number, repathInterval: number): void {
+  private ensurePath(goalX: number, goalZ: number, goalY: number, repathInterval: number): void {
     const goalShiftSq =
       Number.isFinite(this.pathGoalX) && Number.isFinite(this.pathGoalZ)
         ? (goalX - this.pathGoalX) * (goalX - this.pathGoalX) +
@@ -835,8 +1004,8 @@ export class SimpleEnemyAI {
       return;
     }
 
-    this.goalUnwalkable = !this.navGrid.isWorldWalkable(goalX, goalZ);
-    this.navGrid.findPath(this.x, this.z, goalX, goalZ, this.y, this.path);
+    this.goalUnwalkable = !this.navGrid.isWorldWalkable(goalX, goalZ, goalY);
+    this.navGrid.findPath(this.x, this.z, goalX, goalZ, this.y, this.path, goalY);
     this.pathIndex = 0;
     this.pathGoalX = goalX;
     this.pathGoalZ = goalZ;
@@ -846,12 +1015,13 @@ export class SimpleEnemyAI {
   private followPathTo(
     goalX: number,
     goalZ: number,
+    goalY: number,
     speed: number,
     turnRate: number,
     repathInterval: number,
     dt: number,
   ): boolean {
-    this.ensurePath(goalX, goalZ, repathInterval);
+    this.ensurePath(goalX, goalZ, goalY, repathInterval);
 
     while (this.pathIndex < this.path.length) {
       const node = this.path[this.pathIndex];
@@ -878,6 +1048,7 @@ export class SimpleEnemyAI {
 
     const directClear =
       !this.goalUnwalkable &&
+      Math.abs(goalY - this.y) <= 0.24 &&
       this.pathIndex < this.path.length - 1 &&
       isSegmentClearForEnemy(
         this.x,
@@ -970,8 +1141,28 @@ export class SimpleEnemyAI {
     this.posScratch.z = this.z + Math.cos(moveAngle) * step;
 
     resolveEnemyCollisions(this.posScratch, this.colliders, this.nearbyColliders, this.config);
+
+    // Sample walkable stair/balcony support surface; refuse to step off sheer ledges
+    const nextSupportY = findEnemySupportY(
+      this.posScratch.x,
+      this.posScratch.z,
+      this.y,
+      this.colliders,
+      this.nearbyColliders,
+      this.config,
+      this.doorColliders,
+    );
+    if (nextSupportY < this.y - 0.55) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer > 0.3) {
+        this.repathTimer = 0;
+      }
+      return 0;
+    }
+
     this.x = this.posScratch.x;
     this.z = this.posScratch.z;
+    this.y = nextSupportY;
 
     const actualDist = Math.hypot(this.x - prevX, this.z - prevZ);
 
@@ -993,7 +1184,13 @@ export class SimpleEnemyAI {
     this.snapshot.y = this.y;
     this.snapshot.z = this.z;
     this.snapshot.yaw = this.yaw;
+    this.snapshot.gazeYaw = this.gazeResult.gazeYaw;
+    this.snapshot.eyeYawOffset = this.gazeResult.eyeYawOffset;
+    this.snapshot.eyePitch = this.gazeResult.eyePitch;
+    this.snapshot.eyeBlink = this.gazeResult.eyeBlink;
+    this.snapshot.eyeFocus = this.gazeResult.eyeFocus;
     this.snapshot.canAttack = canAttack;
+    this.snapshot.ghostMode = this.ghostMode;
     this.snapshot.distanceToPlayer = distanceToPlayer;
     return this.snapshot;
   }
@@ -1001,6 +1198,16 @@ export class SimpleEnemyAI {
   private syncMesh(): void {
     if (!this.mesh) return;
     const mood: EnemyVisualMood = this.state === 'disabled' ? 'idle' : this.state;
-    this.mesh.setPose(this.x, this.y, this.z, this.yaw, mood);
+    this.mesh.setPose(
+      this.x,
+      this.y,
+      this.z,
+      this.yaw,
+      mood,
+      this.gazeResult.eyeYawOffset,
+      this.gazeResult.eyePitch,
+      this.gazeResult.eyeBlink,
+      this.gazeResult.eyeFocus,
+    );
   }
 }

@@ -15,6 +15,7 @@ import {
   ControllerSceneRefs,
   ControllerSystems,
   isAnyScriptedActionAnimating,
+  isFullyHiddenInSpot,
   isInsideAnyHidingSpot,
   routeCameraSync,
   routeInteractTrigger,
@@ -247,12 +248,46 @@ export class StealthController {
     isHidden: boolean;
   } {
     const sys = this.systems;
+    const fullyHidden = isFullyHiddenInSpot(sys);
+    const hideAnimating =
+      sys.locker.isAnimating() ||
+      sys.cabinet.isAnimating() ||
+      sys.bed.isAnimating() ||
+      sys.chest.isAnimating();
+
+    // During vaulting & ladder climbs, track live animated camera position so the AI
+    // can spot the player mid-arc over vault walls and climbing rungs.
+    if (sys.vault.isVaulting || sys.ladder.isClimbing) {
+      const cam = this.camera.position;
+      return {
+        posX: cam.x,
+        feetY: Math.max(0, cam.y - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT),
+        posZ: cam.z,
+        isCrouched: false,
+        isHidden: false,
+      };
+    }
+
+    // During hiding entry/exit animations, keep the player visible at live camera coordinates
+    // until completely settled inside the closed hiding spot.
+    if (hideAnimating) {
+      const cam = this.camera.position;
+      const lowCam = cam.y - this.state.feetY < 0.9;
+      return {
+        posX: cam.x,
+        feetY: this.state.feetY,
+        posZ: cam.z,
+        isCrouched: this.publicState.isCrouched || lowCam,
+        isHidden: false,
+      };
+    }
+
     return {
       posX: this.state.posX,
       feetY: this.state.feetY,
       posZ: this.state.posZ,
       isCrouched: this.publicState.isCrouched,
-      isHidden: isInsideAnyHidingSpot(sys),
+      isHidden: fullyHidden,
     };
   }
 

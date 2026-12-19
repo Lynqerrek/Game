@@ -13,6 +13,7 @@ export default function App() {
     enabled: true,
     state: 'patrol',
     canAttack: false,
+    ghostMode: false,
   });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
@@ -62,8 +63,12 @@ export default function App() {
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.code !== 'KeyK') return;
-      engine.toggleAi();
+      if (e.repeat) return;
+      if (e.code === 'KeyK') {
+        engine.toggleAi();
+      } else if (e.code === 'KeyG') {
+        engine.toggleGhostMode();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -76,6 +81,10 @@ export default function App() {
 
   const handleToggleAi = () => {
     engineRef.current?.toggleAi();
+  };
+
+  const handleToggleGhost = () => {
+    engineRef.current?.toggleGhostMode();
   };
 
   const aiLabel = !aiState.enabled
@@ -111,23 +120,38 @@ export default function App() {
         }
       />
 
-      <button
-        type="button"
-        onClick={handleToggleAi}
-        aria-pressed={aiState.enabled}
-        className={`font-fell-sc fixed top-[2.4vh] right-[2.4vh] z-30 cursor-pointer border bg-[#0d1017]/80 px-3.5 py-1.5 text-[20px] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${aiToneClass}`}
-      >
-        {aiLabel}
-      </button>
-
-      {aiState.enabled && aiState.canAttack && (
-        <div
-          role="status"
-          className="font-fell-sc pointer-events-none fixed top-[8.2vh] right-[2.4vh] z-30 border border-white/35 bg-[#0d1017]/85 px-3 py-1 text-[16px] leading-none tracking-wider text-slate-100"
+      <div className="fixed top-[2.4vh] right-[2.4vh] z-30 flex flex-col items-end gap-1.5">
+        <button
+          type="button"
+          onClick={handleToggleAi}
+          aria-pressed={aiState.enabled}
+          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-3.5 py-1.5 text-[20px] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${aiToneClass}`}
         >
-          In Range (0.7m)
-        </div>
-      )}
+          {aiLabel}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleGhost}
+          aria-pressed={aiState.ghostMode}
+          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-3 py-1 text-[16px] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${
+            aiState.ghostMode
+              ? 'text-slate-100 border-white/50'
+              : 'text-slate-400 border-white/15'
+          }`}
+        >
+          {aiState.ghostMode ? 'Ghost: On [G]' : 'Ghost: Off [G]'}
+        </button>
+
+        {aiState.enabled && !aiState.ghostMode && aiState.canAttack && (
+          <div
+            role="status"
+            className="font-fell-sc pointer-events-none border border-white/35 bg-[#0d1017]/85 px-3 py-1 text-[16px] leading-none tracking-wider text-slate-100"
+          >
+            In Range (0.7m)
+          </div>
+        )}
+      </div>
     </main>
   );
 }

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
+import { resolveEnemyAIConfig } from '../src/engine/ai/config';
 import { SimpleEnemyAI } from '../src/engine/ai/SimpleEnemyAI';
 import { computeItemImpactNoise } from '../src/engine/ai/sound';
+import { detectPlayer } from '../src/engine/ai/vision';
 import { DropImpactEvent, stepWorldDrops } from '../src/engine/controller/pickupDrop';
 import { buildEnemyMesh } from '../src/engine/scene/enemyMesh';
 import { createFullSceneRig } from './helpers/testHarness';
@@ -660,7 +662,7 @@ describe('Simple Enemy AI', () => {
     // Break line of sight (player moves out of sight range)
     const outOfSight = { posX: 0, feetY: 0, posZ: -20, isCrouched: true, isHidden: false };
     let pivotedToSearch = false;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 180; i++) {
       if (ai.update(1 / 60, outOfSight).state === 'search') {
         pivotedToSearch = true;
         break;
@@ -719,6 +721,396 @@ describe('Simple Enemy AI', () => {
     // capsule + 2 sockets + 2 pupils + fov cone = 6 meshes
     assert.ok(meshCount >= 6, `Expected capsule, eyes, and FOV cone meshes, got ${meshCount}`);
     mesh.dispose();
+  });
+
+  it('supports Ghost Mode: never sees the player or sets canAttack, while still reacting to sounds', () => {
+    const ai = new SimpleEnemyAI([], {
+      enabled: true,
+      ghostMode: true,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 0, z: 10 },
+      ],
+    });
+
+    // Standing right in front inside FOV cone must NOT trigger chase or canAttack
+    const rightInFront = { posX: 0, feetY: 0, posZ: 0.65, isCrouched: false, isHidden: false };
+    const snap = ai.update(1 / 60, rightInFront);
+    assert.equal(snap.ghostMode, true);
+    assert.equal(snap.state, 'patrol', 'Ghost Mode must prevent AI from spotting the player');
+    assert.equal(snap.canAttack, false, 'Ghost Mode must keep canAttack false');
+
+    // Dropped-item noise must STILL draw her to search and move toward the sound spot
+    assert.equal(ai.alertToNoise(4.0, 0.0, { radius: 22, loudness: 1.0, kind: 'item_drop' }), true);
+    assert.equal(ai.getState(), 'search');
+    for (let i = 0; i < 60; i++) {
+      ai.update(1 / 60, rightInFront);
+    }
+    assert.ok(ai.getPosition().x > 1.0, `Expected AI in Ghost Mode to still walk toward sound, got x=${ai.getPosition().x.toFixed(2)}`);
+
+    // Turning Ghost Mode on mid-chase immediately drops chase to search
+    ai.setGhostMode(false);
+    const chaseSnap = ai.update(1 / 60, {
+      posX: ai.getPosition().x + Math.sin(ai.getPosition().yaw) * 2.0,
+      feetY: 0,
+      posZ: ai.getPosition().z + Math.cos(ai.getPosition().yaw) * 2.0,
+      isCrouched: false,
+      isHidden: false,
+    });
+    assert.equal(chaseSnap.state, 'chase');
+    assert.equal(ai.toggleGhostMode(), true);
+    assert.equal(ai.getState(), 'search', 'Enabling Ghost Mode mid-chase must break visual lock');
+  });
+
+  it('scans eyes and FOV independently during patrol, glances at noises, detects along gazeYaw, and pitches down at crouched players', () => {
+    const scene = new THREE.Scene();
+    const mesh = buildEnemyMesh(scene);
+    const fovCone = mesh.root.getObjectByName('EnemyFovCone') as THREE.Mesh;
+    assert.ok(fovCone, 'Expected EnemyFovCone mesh on built enemy');
+
+    const ai = new SimpleEnemyAI([], {
+      enabled: true,
+      mesh,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 0, z: 12 },
+      ],
+    });
+
+    const hiddenPlayer = { posX: -12, feetY: 0, posZ: -12, isCrouched: true, isHidden: true };
+    let minOffset = 0;
+    let maxOffset = 0;
+    for (let i = 0; i < 60 * 5; i++) {
+      const snap = ai.update(1 / 60, hiddenPlayer);
+      assert.ok(
+        Math.abs(snap.gazeYaw - (snap.yaw + snap.eyeYawOffset)) < 1e-6,
+        'gazeYaw must equal body yaw + eyeYawOffset',
+      );
+      assert.ok(
+        Math.abs(fovCone.rotation.y - snap.eyeYawOffset) < 1e-6,
+        'FOV cone rotation must stay 1:1 locked to eyeYawOffset',
+      );
+      if (snap.eyeYawOffset < minOffset) minOffset = snap.eyeYawOffset;
+      if (snap.eyeYawOffset > maxOffset) maxOffset = snap.eyeYawOffset;
+    }
+    assert.ok(
+      maxOffset - minOffset > 0.35,
+      `Expected eyes to scan left/right independently during patrol, got range [${minOffset.toFixed(2)}, ${maxOffset.toFixed(2)}]`,
+    );
+
+    // Reset and trigger a loud noise on her +X side (positive yaw relative to +Z body heading)
+    ai.resetToSpawn();
+    assert.equal(ai.alertToNoise(4.0, 0.5, { radius: 22, loudness: 1.0, kind: 'item_drop' }), true);
+    const glanceSnap = ai.update(1 / 60, hiddenPlayer);
+    assert.ok(
+      glanceSnap.eyeYawOffset > 0.05,
+      `Expected eyes to flick toward +X noise, got eyeYawOffset=${glanceSnap.eyeYawOffset.toFixed(3)}`,
+    );
+
+    // Keep stepping until her gaze turns far enough toward +X to confirm FOV-locked side detection
+    ai.resetToSpawn();
+    // Place a player at ~80° to her +X side (outside body-forward half-FOV of ~62°, inside gaze-shifted FOV)
+    const angleSide = 1.40;
+    const sidePlayer = {
+      posX: Math.sin(angleSide) * 3.0,
+      feetY: 0,
+      posZ: Math.cos(angleSide) * 3.0,
+      isCrouched: false,
+      isHidden: false,
+    };
+    // Without her eyes turning right, a body-forward cone cannot see 80° off-axis
+    const firstTick = ai.update(1 / 60, sidePlayer);
+    assert.equal(firstTick.state, 'patrol', 'Body-forward cone alone should not spot player at 80 degrees');
+    // Flick her gaze toward the +X side via a noise slightly further +X, then verify gazeYaw spots the player
+    ai.alertToNoise(5.0, 0.5, { radius: 22, loudness: 1.0, kind: 'item_drop' });
+    let spottedBySideGaze = false;
+    for (let i = 0; i < 12; i++) {
+      const s = ai.update(1 / 60, sidePlayer);
+      if (s.state === 'chase') {
+        spottedBySideGaze = true;
+        break;
+      }
+    }
+    assert.equal(spottedBySideGaze, true, 'Shifted eye gaze FOV must detect player in side sector');
+
+    // Chasing a crouched player right in front should tilt eyes downward (positive eyePitch)
+    ai.resetToSpawn();
+    const crouchedFront = { posX: 0, feetY: 0, posZ: 2.0, isCrouched: true, isHidden: false };
+    let chaseSnap = ai.update(1 / 60, crouchedFront);
+    for (let i = 0; i < 20; i++) {
+      chaseSnap = ai.update(1 / 60, crouchedFront);
+    }
+    assert.equal(chaseSnap.state, 'chase');
+    assert.ok(
+      chaseSnap.eyePitch > 0.15,
+      `Expected positive downward eyePitch when looking at crouched player, got ${chaseSnap.eyePitch.toFixed(3)}`,
+    );
+    assert.ok(
+      chaseSnap.eyeFocus > 0.6,
+      `Expected elevated eyeFocus during active chase, got ${chaseSnap.eyeFocus.toFixed(3)}`,
+    );
+
+    // Verify natural blinking occurs over a multi-second patrol and reopens cleanly
+    ai.resetToSpawn();
+    let maxBlink = 0;
+    let blinkReopened = false;
+    for (let i = 0; i < 60 * 6; i++) {
+      const s = ai.update(1 / 60, hiddenPlayer);
+      if (s.eyeBlink > maxBlink) maxBlink = s.eyeBlink;
+      if (maxBlink > 0.8 && s.eyeBlink === 0) {
+        blinkReopened = true;
+        break;
+      }
+    }
+    assert.ok(maxBlink > 0.8, `Expected natural blink cycle to close eyelids, maxBlink=${maxBlink.toFixed(2)}`);
+    assert.equal(blinkReopened, true, 'Expected eyelids to reopen cleanly after blinking');
+
+    // Verify eyes keep detailed multi-layer assemblies with aligned parallel yaw when offset is zero
+    mesh.setPose(0, 0, 0, 0, 'patrol', 0, 0, 0, 0.2);
+    const eye0 = mesh.root.getObjectByName('EnemyEyeball_0') as THREE.Group;
+    const eye1 = mesh.root.getObjectByName('EnemyEyeball_1') as THREE.Group;
+    assert.ok(eye0 && eye1, 'Expected named eyeball pivots on enemy mesh');
+    assert.ok(eye0.children[0] && eye0.children[0].children.length >= 4, 'Expected monster pupil halo, glowing orb, core, and glint');
+    assert.ok(
+      Math.abs((eye0.parent!.rotation.y + eye0.rotation.y)) < 1e-5,
+      'Left eyeball world yaw must equal zero when eyeYawOffset is zero',
+    );
+    assert.ok(
+      Math.abs((eye1.parent!.rotation.y + eye1.rotation.y)) < 1e-5,
+      'Right eyeball world yaw must equal zero when eyeYawOffset is zero',
+    );
+
+    // Corner look-ahead: routing around a wall should make her eyes peek toward the bend before turning
+    const wall = { minX: -0.6, maxX: 0.6, minY: 0, maxY: 2.5, minZ: 1.8, maxZ: 2.4 };
+    const cornerAI = new SimpleEnemyAI([wall], {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 0, z: 5 },
+      ],
+    });
+    let sawCornerPeek = false;
+    for (let i = 0; i < 60 * 3; i++) {
+      const s = cornerAI.update(1 / 60, hiddenPlayer);
+      if (Math.abs(s.eyeYawOffset) > 0.15) {
+        sawCornerPeek = true;
+        break;
+      }
+    }
+    assert.equal(sawCornerPeek, true, 'Expected eyes to peek around the upcoming wall corner');
+
+    mesh.dispose();
+  });
+
+  it('keeps hunting around the vault flanking wall after spotting player on the other side without dropping chase early', () => {
+    const rig = createFullSceneRig();
+    try {
+      const ai = new SimpleEnemyAI(rig.built.colliders, {
+        enabled: true,
+        doors: rig.built.doors,
+        waypoints: [
+          { x: 0, z: 3.2 },
+          { x: 0, z: 0.5 },
+        ],
+      });
+
+      let droppedBeforeArrival = false;
+      let caught = false;
+      for (let i = 0; i < 60 * 7; i++) {
+        const player = {
+          posX: 0,
+          feetY: 0,
+          posZ: i < 15 ? 1.4 : 0.8,
+          isCrouched: i >= 15,
+          isHidden: false,
+        };
+        const snap = ai.update(1 / 60, player);
+        if (snap.state !== 'chase' && Math.hypot(snap.x - 0, snap.z - 1.4) > 0.9) {
+          droppedBeforeArrival = true;
+        }
+        if (snap.distanceToPlayer <= 0.72) {
+          caught = true;
+          break;
+        }
+      }
+      assert.equal(droppedBeforeArrival, false, 'AI must keep chasing around the vault flanking wall instead of giving up mid-detour');
+      assert.equal(caught, true, 'AI must reach the player on the other side of the vault wall');
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('walks up and down both staircases (0.72m platform and 3.36m upper balcony) and glides eyes upward', () => {
+    const rig = createFullSceneRig();
+    try {
+      // Small 0.72m stairs
+      const smallAI = new SimpleEnemyAI(rig.built.colliders, {
+        enabled: true,
+        doors: rig.built.doors,
+        waypoints: [
+          { x: 7.5, z: 4.5 },
+          { x: 7.5, z: 0.2 },
+        ],
+      });
+      let smallMaxY = 0;
+      const smallPlayer = { posX: 7.5, feetY: 0.72, posZ: 0.2, isCrouched: false, isHidden: false };
+      for (let i = 0; i < 60 * 5; i++) {
+        const s = smallAI.update(1 / 60, smallPlayer);
+        if (s.y > smallMaxY) smallMaxY = s.y;
+      }
+      assert.ok(smallMaxY >= 0.70, `Expected AI to climb small stairs to 0.72m, got ${smallMaxY.toFixed(2)}`);
+
+      // Big 14-step staircase from across the room to the 3.36m upper balcony, then back down to 0m
+      const stairAI = new SimpleEnemyAI(rig.built.colliders, {
+        enabled: true,
+        doors: rig.built.doors,
+        waypoints: [
+          { x: 8.0, z: 8.0 },
+          { x: 8.0, z: 8.0 },
+        ],
+      });
+      assert.equal(
+        stairAI.alertToNoise(12.0, -1.5, { y: 3.36, radius: 30, loudness: 1.0, kind: 'item_drop' }),
+        true,
+      );
+      let maxY = 0;
+      let sawUpwardChasePitch = false;
+      const balconyPlayer = { posX: 12.0, feetY: 3.36, posZ: -1.5, isCrouched: false, isHidden: false };
+      for (let i = 0; i < 60 * 14; i++) {
+        const s = stairAI.update(1 / 60, balconyPlayer);
+        if (s.y > maxY) maxY = s.y;
+        if (s.state === 'chase' && s.eyePitch < -0.1) sawUpwardChasePitch = true;
+      }
+      assert.ok(maxY >= 3.30, `Expected AI to climb the 14-step staircase to the 3.36m balcony, got ${maxY.toFixed(2)}`);
+      assert.equal(sawUpwardChasePitch, true, 'Expected AI eyes to look upward toward player on upper balcony');
+
+      // Now lure her back down with a ground-floor noise under the balcony
+      const hiddenPlayer = { posX: -12.0, feetY: 0, posZ: -12.0, isCrouched: true, isHidden: true };
+      stairAI.update(1 / 60, hiddenPlayer); // hide player so noise triggers immediately
+      stairAI.alertToNoise(12.0, -1.5, { y: 0, radius: 30, loudness: 1.0, kind: 'item_drop' });
+      let minYAfter = 99;
+      for (let i = 0; i < 60 * 18; i++) {
+        const s = stairAI.update(1 / 60, hiddenPlayer);
+        if (s.y < minYAfter) minYAfter = s.y;
+      }
+      assert.ok(minYAfter <= 0.1, `Expected AI to descend stairs back to ground floor, minYAfter=${minYAfter.toFixed(2)}`);
+
+      // Patrol upward glance check
+      const gazeAI = new SimpleEnemyAI([], {
+        enabled: true,
+        waypoints: [
+          { x: 0, z: 0, pause: 2.5 },
+          { x: 0, z: 0, pause: 2.5 },
+        ],
+      });
+      let sawUpwardPatrolGlance = false;
+      for (let i = 0; i < 60 * 6; i++) {
+        const s = gazeAI.update(1 / 60, hiddenPlayer);
+        if (s.eyePitch < -0.12) {
+          sawUpwardPatrolGlance = true;
+          break;
+        }
+      }
+      assert.equal(sawUpwardPatrolGlance, true, 'Expected AI to glance upward sometimes during patrol sweeps');
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('makes vertical gaze and blinking actually help or hurt detection, and keeps players spottable during hide/vault/ladder animations', () => {
+    const cfg = resolveEnemyAIConfig();
+    const out = { visible: false, pointX: 0, pointY: 0, pointZ: 0, distance: Infinity };
+
+    // Peak blink momentarily misses a standing player right in front
+    const frontStand = { posX: 0, feetY: 0, posZ: 4.0, isCrouched: false, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, frontStand, [], [], cfg, out, 0, 0.95).visible, false);
+    assert.equal(detectPlayer(0, 0, 0, 0, frontStand, [], [], cfg, out, 0, 0.0).visible, true);
+
+    // Looking UP hurts low crouch detection (misses crouched player at 5.0m) while helping spot high balcony targets (13.5m > 12.2m)
+    const lowCrouch5m = { posX: 0, feetY: 0, posZ: 5.0, isCrouched: true, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch5m, [], [], cfg, out, 0, 0).visible, true);
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch5m, [], [], cfg, out, -0.30, 0).visible, false);
+
+    const highStand135 = { posX: 0, feetY: 3.36, posZ: 13.5, isCrouched: false, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand135, [], [], cfg, out, 0, 0).visible, false);
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand135, [], [], cfg, out, -0.30, 0).visible, true);
+
+    // Looking DOWN helps catch a crouched player farther (7.8m > 6.8m) while hurting high balcony sight
+    const lowCrouch78 = { posX: 0, feetY: 0, posZ: 7.8, isCrouched: true, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch78, [], [], cfg, out, 0, 0).visible, false);
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch78, [], [], cfg, out, 0.30, 0).visible, true);
+
+    const highStand9 = { posX: 0, feetY: 3.36, posZ: 9.0, isCrouched: false, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand9, [], [], cfg, out, 0, 0).visible, true);
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand9, [], [], cfg, out, 0.30, 0).visible, false);
+
+    // Spottable during hiding entry animation, vaulting, and ladder climbing
+    const rig = createFullSceneRig();
+    try {
+      rig.teleport(0, 0, 2.98, 0, -0.15);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      const vStart = rig.step(25, 1 / 60);
+      assert.equal(vStart.isVaulting, true, 'Vault should be animating');
+      const vaultPose = rig.controller.getPlayerPose();
+      assert.equal(vaultPose.isHidden, false, 'Player must be spottable mid-vault');
+      assert.ok(vaultPose.posZ < 2.98 && vaultPose.posZ > 1.5, `Vault pose should track live camera mid-wall, got z=${vaultPose.posZ.toFixed(2)}`);
+      for (let i = 0; i < 120; i++) {
+        if (!rig.step(1, 1 / 60).isVaulting) break;
+      }
+
+      // Locker hiding: entering must keep player visible; settled 'hidden' must hide player
+      const locker = rig.built.lockers[0];
+      rig.teleport(
+        locker.centerX + locker.outX * 1.4,
+        0,
+        locker.centerZ + locker.outZ * 1.4,
+        locker.intoYaw,
+        0,
+      );
+      rig.step(2, 1 / 60);
+      rig.tapKey('Space');
+      const lEnter = rig.step(5, 1 / 60);
+      assert.equal(lEnter.isLockerAnimating, true, 'Locker enter animation should be running');
+      assert.equal(
+        rig.controller.getPlayerPose().isHidden,
+        false,
+        'Player must remain spottable during hiding entry animation',
+      );
+      for (let i = 0; i < 150; i++) {
+        if (!rig.step(1, 1 / 60).isLockerAnimating) break;
+      }
+      assert.equal(
+        rig.controller.getPlayerPose().isHidden,
+        true,
+        'Player must become hidden once fully inside the closed hiding spot',
+      );
+      // Exiting animation must immediately expose the player again
+      rig.tapKey('Space');
+      const lExit = rig.step(5, 1 / 60);
+      assert.equal(lExit.isLockerAnimating, true, 'Locker exit animation should be running');
+      assert.equal(
+        rig.controller.getPlayerPose().isHidden,
+        false,
+        'Player must remain spottable during hiding exit animation',
+      );
+      for (let i = 0; i < 150; i++) {
+        if (!rig.step(1, 1 / 60).isLockerAnimating) break;
+      }
+
+      // Ladder climbing: live camera elevation must be reported while climbing
+      const ladder = rig.built.ladders[0];
+      rig.teleport(ladder.bottomX, ladder.bottomY, ladder.bottomZ, ladder.intoYaw, 0.2);
+      rig.step(2, 1 / 60);
+      rig.tapKey('Space');
+      const cMid = rig.step(40, 1 / 60);
+      assert.equal(cMid.isClimbing, true, 'Ladder climb should be animating');
+      const climbPose = rig.controller.getPlayerPose();
+      assert.equal(climbPose.isHidden, false, 'Player must be spottable mid-ladder climb');
+      assert.ok(climbPose.feetY > ladder.bottomY + 0.05, `Expected live ladder feetY to climb above floor, got ${climbPose.feetY.toFixed(2)}`);
+    } finally {
+      rig.dispose();
+    }
   });
 });
 

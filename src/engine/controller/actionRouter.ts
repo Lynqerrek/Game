@@ -71,6 +71,19 @@ export function isInsideAnyHidingSpot(sys: ControllerSystems): boolean {
   );
 }
 
+/**
+ * True ONLY once the player has completely settled inside a hiding spot.
+ * During 'entering' and 'exiting' animations the player remains visibly detectable.
+ */
+export function isFullyHiddenInSpot(sys: ControllerSystems): boolean {
+  return (
+    sys.locker.phase === 'hidden' ||
+    sys.cabinet.phase === 'hidden' ||
+    sys.bed.phase === 'hidden' ||
+    sys.chest.phase === 'hidden'
+  );
+}
+
 export function routeInteractTrigger(
   trigger: InteractTrigger,
   camera: THREE.PerspectiveCamera,

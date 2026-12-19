@@ -14,14 +14,15 @@ interface CachedPickupVisuals {
 const MAX_RT_W = 640;
 const MAX_RT_H = 360;
 const BLUR_SPREAD = 1.0;
-const FADE_START_DIST = 3.0;
-const FADE_END_DIST = 10.5;
+const FADE_START_DIST = 1.6;
+const FADE_END_DIST = 4.6;
 
 function computeDistanceFade(dist: number): number {
   if (dist <= FADE_START_DIST) return 1;
   if (dist >= FADE_END_DIST) return 0;
   const t = (dist - FADE_START_DIST) / (FADE_END_DIST - FADE_START_DIST);
-  return 1 - t * t * (3 - 2 * t);
+  const s = 1 - t * t * (3 - 2 * t);
+  return s * s;
 }
 
 const STAR_ANCHORS: ReadonlyArray<{
@@ -108,8 +109,8 @@ void main() {
   vec3 colOuter = vec3(0.94, 0.81, 0.50);
   vec3 color = mix(colOuter, colInner, rim);
 
-  float strength = (soft * 0.58 + rim * 0.28) * uMaxOpacity * depthVis;
-  gl_FragColor = vec4(color, clamp(strength, 0.0, 0.72));
+  float strength = (soft * 0.44 + rim * 0.22) * uMaxOpacity * depthVis;
+  gl_FragColor = vec4(color, clamp(strength, 0.0, 0.56));
 }
 `;
 
@@ -532,11 +533,17 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         return;
       }
       if (obj instanceof THREE.Mesh) {
+        if (obj.userData?.noGlowOcclude) {
+          cachedNonOccluders.push(obj);
+          return;
+        }
         const mat = obj.material;
-        const hiddenMat = Array.isArray(mat)
-          ? mat.length > 0 && mat.every((m) => m.visible === false)
-          : mat && mat.visible === false;
-        if (hiddenMat) {
+        const isNonOccluderMat = (m: THREE.Material | undefined) =>
+          !m || m.visible === false || m.transparent === true || m.depthWrite === false;
+        const skipMesh = Array.isArray(mat)
+          ? mat.length > 0 && mat.every(isNonOccluderMat)
+          : isNonOccluderMat(mat);
+        if (skipMesh) {
           cachedNonOccluders.push(obj);
         }
       }
@@ -595,8 +602,9 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         (rec.maxNdcX - rec.minNdcX) * viewW * 0.5,
         (rec.maxNdcY - rec.minNdcY) * viewH * 0.5,
       );
-      const basePx = Math.max(15, Math.min(36, spanPx * 0.34));
-      const targetBoost = Math.min(1.38, 0.78 + rec.op * 0.65);
+      const basePx = Math.max(9, Math.min(24, spanPx * 0.26));
+      const targetBoost = Math.min(1.18, 0.62 + rec.op * 0.58);
+      const starDistFade = rec.distFade * rec.distFade;
       const phaseOffset = rec.visuals.phaseOffset;
 
       for (let s = 0; s < STAR_ANCHORS.length; s++) {
@@ -604,10 +612,10 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         const pt = rec.anchors[s];
         const wave = 0.5 + 0.5 * Math.sin(elapsed * cfg.freq + cfg.phase + phaseOffset);
         const w2 = wave * wave;
-        const twinkle = (0.14 + w2 * w2 * w2 * 0.86) * cfg.intensityMul * targetBoost * rec.distFade;
-        if (twinkle < 0.02) continue;
+        const twinkle = (0.06 + w2 * w2 * w2 * 0.94) * cfg.intensityMul * targetBoost * starDistFade;
+        if (twinkle < 0.025) continue;
 
-        const rPx = basePx * cfg.sizeMul * (0.72 + wave * 0.42);
+        const rPx = basePx * cfg.sizeMul * (0.68 + wave * 0.36);
         const halfX = rPx * aspectScaleX;
         const halfY = rPx * aspectScaleY;
         if (pt.x + halfX < -1.0 || pt.x - halfX > 1.0 || pt.y + halfY < -1.0 || pt.y - halfY > 1.0) {

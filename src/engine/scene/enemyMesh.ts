@@ -15,6 +15,10 @@ export interface EnemyMeshHandle {
     z: number,
     yaw: number,
     mood: EnemyVisualMood,
+    eyeYawOffset?: number,
+    eyePitch?: number,
+    eyeBlink?: number,
+    eyeFocus?: number,
   ) => void;
   setVisible: (visible: boolean) => void;
   setFovVisible: (visible: boolean) => void;
@@ -28,8 +32,8 @@ const COLOR_SEARCH = new THREE.Color(0xba9666);
 const COLOR_CHASE = new THREE.Color(0x806652);
 
 const FOV_COLOR_DISABLED = new THREE.Color(0x64748b);
-const FOV_COLOR_PATROL = new THREE.Color(0xe2e8f0);
-const FOV_COLOR_SEARCH = new THREE.Color(0xd6b078);
+const FOV_COLOR_PATROL = new THREE.Color(0xdbe4f0);
+const FOV_COLOR_SEARCH = new THREE.Color(0xd9b378);
 const FOV_COLOR_CHASE = new THREE.Color(0xf8fafc);
 
 // Slightly taller than the player's 1.58m standing height (total = 1.06 + 2 * 0.30 = 1.66m)
@@ -37,30 +41,88 @@ const BEAN_RADIUS = 0.30;
 const BEAN_LENGTH = 1.06;
 const BEAN_CENTER_Y = BEAN_LENGTH * 0.5 + BEAN_RADIUS;
 
-function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments = 36): THREE.BufferGeometry {
-  const positions: number[] = [0, 0, 0];
+const FOV_VERT = /* glsl */ `
+varying vec2 vPolar;
+void main() {
+  vPolar = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+// Smooth radial gradient cone with feathered side edges and delicate leading-arc + side-ray trim
+const FOV_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uFillAlpha;
+uniform float uEdgeAlpha;
+varying vec2 vPolar; // x = normalized angle [-1..1], y = normalized radius [0..1]
+
+void main() {
+  float ang = abs(vPolar.x);
+  float r = vPolar.y;
+
+  float distFade = pow(clamp(1.0 - r, 0.0, 1.0), 1.35);
+  float originFade = smoothstep(0.02, 0.075, r);
+  float sideFeather = 1.0 - smoothstep(0.90, 1.0, ang);
+  float fill = distFade * originFade * sideFeather * uFillAlpha;
+
+  float sideLine = smoothstep(0.955, 0.992, ang) * (1.0 - smoothstep(0.992, 1.0, ang));
+  sideLine *= originFade * pow(clamp(1.0 - r, 0.0, 1.0), 0.7);
+
+  float arcLine = smoothstep(0.972, 0.990, r) * (1.0 - smoothstep(0.990, 1.0, r));
+  arcLine *= (1.0 - smoothstep(0.94, 1.0, ang)) * 0.65;
+
+  // Faint mid-range crouch-sight reference arc (~6.8m / 12.2m = 0.557)
+  float crouchBand = exp(-pow((r - 0.557) / 0.011, 2.0)) * (1.0 - smoothstep(0.92, 1.0, ang)) * 0.28;
+
+  float alpha = fill + (sideLine + arcLine + crouchBand) * uEdgeAlpha;
+  if (alpha < 0.004) discard;
+  gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 0.45));
+}
+`;
+
+function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments = 64): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
 
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const angle = -halfAngleRad + t * (halfAngleRad * 2);
-    positions.push(Math.sin(angle) * radius, 0, Math.cos(angle) * radius);
-    if (i > 0) {
-      indices.push(0, i, i + 1);
+  const rings = 8;
+  for (let ri = 0; ri <= rings; ri++) {
+    const tR = ri / rings;
+    const rad = tR * radius;
+    for (let si = 0; si <= segments; si++) {
+      const tA = si / segments;
+      const normA = tA * 2 - 1;
+      const angle = normA * halfAngleRad;
+      positions.push(Math.sin(angle) * rad, 0, Math.cos(angle) * rad);
+      uvs.push(normA, tR);
+    }
+  }
+
+  const stride = segments + 1;
+  for (let ri = 0; ri < rings; ri++) {
+    for (let si = 0; si < segments; si++) {
+      const a = ri * stride + si;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
     }
   }
 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geom.setIndex(indices);
   geom.computeVertexNormals();
   return geom;
 }
 
 /**
- * Simple capsule enemy figure with pale eyes on the +Z face so gaze direction
- * stays clear, plus a floor-projected translucent FOV vision cone.
- * (No extra body/limp animations.)
+ * Simple capsule enemy figure keeping the original sleek dark-socket eye silhouette,
+ * enriched with flush curved socket rims, layered anatomical eyeballs (aged sclera,
+ * dark limbal ring, dual-tone iris, dynamic pupil dilation, dual specular catchlights),
+ * and curved blinking eyelid shells locked 1:1 to the floor-projected FOV vision cone.
  */
 export function buildEnemyMesh(
   scene: THREE.Scene,
@@ -82,72 +144,215 @@ export function buildEnemyMesh(
   bean.receiveShadow = false;
   root.add(bean);
 
-  // Subtle recessed eyes on the +Z face so look direction is always clear
-  const socketGeom = new THREE.SphereGeometry(0.042, 8, 8);
-  const socketMat = new THREE.MeshBasicMaterial({ color: 0x161412 });
-  const pupilGeom = new THREE.SphereGeometry(0.015, 6, 6);
-  const pupilMat = new THREE.MeshBasicMaterial({ color: 0xede6d6 });
+  // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
+  // in the center (white normally, red when hunting) and no haze bleeding onto the black.
+  const socketOuterGeom = new THREE.SphereGeometry(0.056, 20, 16);
+  const socketOuterMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const socketRimGeom = new THREE.SphereGeometry(0.059, 20, 16);
+  const socketRimMat = new THREE.MeshBasicMaterial({ color: 0x020203 });
 
-  const eyeOffsets = [-0.095, 0.095];
+  // Small crisp center circle (~30% of eye width, matching real iris-to-sclera ratio)
+  const pupilHaloGeom = new THREE.SphereGeometry(0.0185, 16, 12);
+  const pupilHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.12,
+  });
+  const pupilOrbGeom = new THREE.SphereGeometry(0.017, 18, 14);
+  const pupilOrbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const pupilCoreGeom = new THREE.SphereGeometry(0.010, 12, 10);
+  const pupilCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const pupilGlintGeom = new THREE.SphereGeometry(0.0030, 8, 8);
+  const pupilGlintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
   const eyesGroup = new THREE.Group();
-  eyesGroup.position.set(0, 1.44, 0.255);
-  for (let i = 0; i < eyeOffsets.length; i++) {
-    const socket = new THREE.Mesh(socketGeom, socketMat);
-    socket.position.set(eyeOffsets[i], 0, 0);
-    socket.scale.set(1, 0.85, 0.65);
-    socket.castShadow = false;
-    socket.receiveShadow = false;
-    eyesGroup.add(socket);
+  eyesGroup.name = 'EnemyEyes';
+  eyesGroup.position.set(0, 1.44, 0.242);
 
-    const pupil = new THREE.Mesh(pupilGeom, pupilMat);
-    pupil.position.set(eyeOffsets[i], 0, 0.025);
-    pupil.castShadow = false;
-    pupil.receiveShadow = false;
-    eyesGroup.add(pupil);
+  const eyeballPivots: THREE.Group[] = [];
+  const pupilScales: THREE.Group[] = [];
+  const eyeOffsets = [-0.098, 0.098];
+  const MOUNT_YAW = 0.20;
+  for (let i = 0; i < eyeOffsets.length; i++) {
+    const ex = eyeOffsets[i];
+    const side = i === 0 ? -1 : 1;
+
+    const eyeMount = new THREE.Group();
+    eyeMount.position.set(ex, 0, -0.008);
+    eyeMount.rotation.y = side * MOUNT_YAW;
+
+    // Pure black outer eyeball (sclera) seated flush against the capsule face
+    const socketRim = new THREE.Mesh(socketRimGeom, socketRimMat);
+    socketRim.position.set(0, 0, 0.002);
+    socketRim.scale.set(1.08, 0.88, 0.62);
+    socketRim.castShadow = false;
+    socketRim.receiveShadow = false;
+    eyeMount.add(socketRim);
+
+    const socketVoid = new THREE.Mesh(socketOuterGeom, socketOuterMat);
+    socketVoid.position.set(0, 0, 0.006);
+    socketVoid.scale.set(1.06, 0.84, 0.68);
+    socketVoid.castShadow = false;
+    socketVoid.receiveShadow = false;
+    eyeMount.add(socketVoid);
+
+    // Independently rotating gaze pivot tracking the curved front surface of the black eye
+    const pivot = new THREE.Group();
+    pivot.name = `EnemyEyeball_${i}`;
+    pivot.position.set(0, 0, 0.008);
+
+    const pupilScaleGroup = new THREE.Group();
+    pupilScaleGroup.position.set(0, 0, 0.0415);
+
+    // Razor-tight anti-aliased edge around the center circle (does not wash the black sclera)
+    const halo = new THREE.Mesh(pupilHaloGeom, pupilHaloMat);
+    halo.scale.set(1.0, 1.0, 0.22);
+    halo.castShadow = false;
+    halo.receiveShadow = false;
+    pupilScaleGroup.add(halo);
+
+    // Crisp solid center circle (white normally, red when hunting)
+    const orb = new THREE.Mesh(pupilOrbGeom, pupilOrbMat);
+    orb.position.set(0, 0, 0.0012);
+    orb.scale.set(1.0, 1.0, 0.24);
+    orb.castShadow = false;
+    orb.receiveShadow = false;
+    pupilScaleGroup.add(orb);
+
+    // Matching crisp inner disc
+    const core = new THREE.Mesh(pupilCoreGeom, pupilCoreMat);
+    core.position.set(0, 0, 0.0032);
+    core.scale.set(1.0, 1.0, 0.22);
+    core.castShadow = false;
+    core.receiveShadow = false;
+    pupilScaleGroup.add(core);
+
+    // Tiny subtle wet catchlight
+    const glint = new THREE.Mesh(pupilGlintGeom, pupilGlintMat);
+    glint.position.set(0.0042, 0.0048, 0.0046);
+    glint.castShadow = false;
+    glint.receiveShadow = false;
+    pupilScaleGroup.add(glint);
+
+    pivot.add(pupilScaleGroup);
+    eyeMount.add(pivot);
+    eyeballPivots.push(pivot);
+    pupilScales.push(pupilScaleGroup);
+
+    eyesGroup.add(eyeMount);
   }
   root.add(eyesGroup);
 
-  // Subtle translucent FOV cone on floor aligned with +Z forward
+  // Smooth gradient FOV cone aligned with +Z forward (rotates with eyeYawOffset!)
   const halfAngle = fovOptions.fovHalfAngleRad ?? 1.08;
   const sightRange = fovOptions.sightRange ?? 12.2;
-  const fovGeometry = buildFovSectorGeometry(halfAngle, sightRange, 36);
-  const fovMaterial = new THREE.MeshBasicMaterial({
-    color: FOV_COLOR_PATROL,
+  const fovGeometry = buildFovSectorGeometry(halfAngle, sightRange, 64);
+  const fovMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: FOV_COLOR_PATROL.clone() },
+      uFillAlpha: { value: 0.14 },
+      uEdgeAlpha: { value: 0.26 },
+    },
+    vertexShader: FOV_VERT,
+    fragmentShader: FOV_FRAG,
     transparent: true,
-    opacity: 0.13,
     depthWrite: false,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const fovCone = new THREE.Mesh(fovGeometry, fovMaterial);
   fovCone.name = 'EnemyFovCone';
   fovCone.position.y = 0.025;
   fovCone.castShadow = false;
   fovCone.receiveShadow = false;
+  fovCone.renderOrder = 1;
+  fovCone.userData.noGlowOcclude = true;
   root.add(fovCone);
 
   scene.add(root);
 
-  const setPose: EnemyMeshHandle['setPose'] = (x, y, z, yaw, mood) => {
+  const setPose: EnemyMeshHandle['setPose'] = (
+    x,
+    y,
+    z,
+    yaw,
+    mood,
+    eyeYawOffset = 0,
+    eyePitch = 0,
+    eyeBlink = 0,
+    eyeFocus = 0,
+  ) => {
     root.position.set(x, y, z);
     root.rotation.y = yaw;
+
+    // Rotate monster pupils AND the visible FOV cone identically to match actual gaze direction
     eyesGroup.visible = mood !== 'idle';
+    fovCone.rotation.y = eyeYawOffset;
+    const clampedEyeYaw = THREE.MathUtils.clamp(eyeYawOffset, -0.58, 0.58);
+    const clampedEyePitch = THREE.MathUtils.clamp(eyePitch, -0.40, 0.42);
+    const blinkT = THREE.MathUtils.clamp(eyeBlink, 0, 1);
+    const focusT = THREE.MathUtils.clamp(eyeFocus, 0, 1);
+
+    // Keep the center circle small inside the black eye; slightly tighter when focused
+    const sizeBase = mood === 'chase' ? 1.02 - focusT * 0.14 : mood === 'search' ? 1.0 : 0.96;
+    const blinkSqY = Math.max(0.06, 1 - blinkT * 0.94);
+
+    // Vertical gaze readability on the floor FOV cone:
+    // looking down concentrates floor visibility; looking up softens ground reach slightly.
+    const downBoost = clampedEyePitch > 0.14 ? 1.18 : 1.0;
+    const upDim = clampedEyePitch < -0.14 ? 0.68 : 1.0;
+    const pitchAlphaMult = downBoost * upDim * (blinkT > 0.85 ? 0.35 : 1.0);
+    fovCone.scale.set(1, 1, clampedEyePitch > 0.14 ? 0.88 : clampedEyePitch < -0.14 ? 1.06 : 1.0);
+
+    for (let i = 0; i < eyeballPivots.length; i++) {
+      const side = i === 0 ? -1 : 1;
+      eyeballPivots[i].rotation.y = clampedEyeYaw - side * MOUNT_YAW;
+      eyeballPivots[i].rotation.x = clampedEyePitch;
+      pupilScales[i].scale.set(sizeBase, sizeBase * blinkSqY, 1);
+    }
 
     if (mood === 'chase') {
       material.color.copy(COLOR_CHASE);
-      fovMaterial.color.copy(FOV_COLOR_CHASE);
-      fovMaterial.opacity = 0.19;
+      pupilHaloMat.color.setHex(0xe61919);
+      pupilHaloMat.opacity = 0.18;
+      pupilOrbMat.color.setHex(0xe61919);
+      pupilCoreMat.color.setHex(0xff2a2a);
+      pupilGlintMat.color.setHex(0xff9a9a);
+      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_CHASE);
+      fovMaterial.uniforms.uFillAlpha.value = (0.20 + focusT * 0.05) * pitchAlphaMult;
+      fovMaterial.uniforms.uEdgeAlpha.value = (0.34 + focusT * 0.05) * pitchAlphaMult;
     } else if (mood === 'search') {
       material.color.copy(COLOR_SEARCH);
-      fovMaterial.color.copy(FOV_COLOR_SEARCH);
-      fovMaterial.opacity = 0.16;
+      pupilHaloMat.color.setHex(0xffffff);
+      pupilHaloMat.opacity = 0.14;
+      pupilOrbMat.color.setHex(0xffffff);
+      pupilCoreMat.color.setHex(0xffffff);
+      pupilGlintMat.color.setHex(0xffffff);
+      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_SEARCH);
+      fovMaterial.uniforms.uFillAlpha.value = 0.17 * pitchAlphaMult;
+      fovMaterial.uniforms.uEdgeAlpha.value = 0.30 * pitchAlphaMult;
     } else if (mood === 'idle') {
       material.color.copy(COLOR_DISABLED);
-      fovMaterial.color.copy(FOV_COLOR_DISABLED);
-      fovMaterial.opacity = 0.06;
+      pupilHaloMat.color.setHex(0xffffff);
+      pupilHaloMat.opacity = 0.08;
+      pupilOrbMat.color.setHex(0xffffff);
+      pupilCoreMat.color.setHex(0xffffff);
+      pupilGlintMat.color.setHex(0xffffff);
+      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_DISABLED);
+      fovMaterial.uniforms.uFillAlpha.value = 0.05;
+      fovMaterial.uniforms.uEdgeAlpha.value = 0.11;
     } else {
       material.color.copy(COLOR_PATROL);
-      fovMaterial.color.copy(FOV_COLOR_PATROL);
-      fovMaterial.opacity = 0.13;
+      pupilHaloMat.color.setHex(0xffffff);
+      pupilHaloMat.opacity = 0.12;
+      pupilOrbMat.color.setHex(0xffffff);
+      pupilCoreMat.color.setHex(0xffffff);
+      pupilGlintMat.color.setHex(0xffffff);
+      fovMaterial.uniforms.uColor.value.copy(FOV_COLOR_PATROL);
+      fovMaterial.uniforms.uFillAlpha.value = 0.14 * pitchAlphaMult;
+      fovMaterial.uniforms.uEdgeAlpha.value = 0.26 * pitchAlphaMult;
     }
   };
 
@@ -164,10 +369,18 @@ export function buildEnemyMesh(
       scene.remove(root);
       geometry.dispose();
       material.dispose();
-      socketGeom.dispose();
-      socketMat.dispose();
-      pupilGeom.dispose();
-      pupilMat.dispose();
+      socketOuterGeom.dispose();
+      socketOuterMat.dispose();
+      socketRimGeom.dispose();
+      socketRimMat.dispose();
+      pupilHaloGeom.dispose();
+      pupilHaloMat.dispose();
+      pupilOrbGeom.dispose();
+      pupilOrbMat.dispose();
+      pupilCoreGeom.dispose();
+      pupilCoreMat.dispose();
+      pupilGlintGeom.dispose();
+      pupilGlintMat.dispose();
       fovGeometry.dispose();
       fovMaterial.dispose();
     },

@@ -162,3 +162,65 @@ export function resolveEnemyCollisions(
   pos.x = clamp(pos.x, config.arenaMin, config.arenaMax);
   pos.z = clamp(pos.z, config.arenaMin, config.arenaMax);
 }
+
+/**
+ * Returns the highest walkable supporting surface top at (px, pz) reachable from `currentY`
+ * within `config.stepClearance` (so 0.24m stair steps are climbable while 0.76m tables,
+ * 0.60m beds, and 1.12m vault walls are not), skipping surfaces blocked overhead.
+ */
+export function findEnemySupportY(
+  px: number,
+  pz: number,
+  currentY: number,
+  colliders: ColliderBox[],
+  buffer: ColliderBox[],
+  config: EnemyAIConfig,
+  ignoreSet?: ReadonlySet<ColliderBox>,
+): number {
+  const footMargin = 0.08;
+  collectNearbyColliders(
+    px - footMargin,
+    px + footMargin,
+    pz - footMargin,
+    pz + footMargin,
+    colliders,
+    buffer,
+  );
+  const maxStepTop = currentY + config.stepClearance;
+  let bestY = 0;
+
+  for (let i = 0; i < buffer.length; i++) {
+    const b = buffer[i];
+    if (b.disabled || b.collisionMask === 'item') continue;
+    if (ignoreSet && ignoreSet.has(b)) continue;
+    if (b.maxY <= bestY || b.maxY > maxStepTop) continue;
+    if (
+      px < b.minX - footMargin ||
+      px > b.maxX + footMargin ||
+      pz < b.minZ - footMargin ||
+      pz > b.maxZ + footMargin
+    ) {
+      continue;
+    }
+    // Check headroom above this surface top so the enemy never pops underneath a low ceiling/arch
+    const headMin = b.maxY + 0.1;
+    const headMax = b.maxY + config.height - 0.06;
+    let blockedAbove = false;
+    for (let j = 0; j < buffer.length; j++) {
+      if (j === i) continue;
+      const o = buffer[j];
+      if (o.disabled || o.collisionMask === 'item') continue;
+      if (ignoreSet && ignoreSet.has(o)) continue;
+      if (o.maxY <= headMin || o.minY >= headMax) continue;
+      if (px >= o.minX && px <= o.maxX && pz >= o.minZ && pz <= o.maxZ) {
+        blockedAbove = true;
+        break;
+      }
+    }
+    if (!blockedAbove) {
+      bestY = b.maxY;
+    }
+  }
+  return bestY;
+}
+

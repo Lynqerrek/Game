@@ -40,6 +40,7 @@ export function resolveEnemyAIConfig(options: SimpleEnemyAIOptions = {}): EnemyA
     hearingMultiplier: options.hearingMultiplier ?? 1.0,
     fovHalfAngleRad,
     cosHalfFov: Math.cos(fovHalfAngleRad),
+    maxEyeYawRad: options.maxEyeYawRad ?? 0.78,
     eyeHeight: options.eyeHeight ?? 1.48,
     chaseStopDistance: options.chaseStopDistance ?? 0.62,
     canAttackDistance: options.canAttackDistance ?? 0.7,

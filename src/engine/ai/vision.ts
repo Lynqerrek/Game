@@ -57,11 +57,15 @@ export function detectPlayer(
   losBuffer: ColliderBox[],
   config: EnemyAIConfig,
   out: EnemyVisionResult,
+  eyePitch = 0,
+  eyeBlink = 0,
 ): EnemyVisionResult {
   out.visible = false;
   out.distance = Infinity;
 
   if (player.isHidden) return out;
+  // Brief natural blink window: momentarily misses new visual acquisition at peak closure
+  if (eyeBlink > 0.85) return out;
   if (
     !Number.isFinite(player.posX) ||
     !Number.isFinite(player.posZ) ||
@@ -71,12 +75,23 @@ export function detectPlayer(
   }
 
   const dy = player.feetY - y;
-  if (dy > 2.4 || dy < -1.5) return out;
+  if (dy > 4.2 || dy < -4.2) return out;
 
   const dx = player.posX - x;
   const dz = player.posZ - z;
   const distSq = dx * dx + dz * dz;
-  const maxSight = player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand;
+
+  // Vertical gaze trade-off:
+  // - Looking UP (eyePitch < -0.14): better range on higher targets, weaker low crouch sight.
+  // - Looking DOWN (eyePitch > 0.14): sharper low crouch sight, weaker overhead balcony sight.
+  let maxSight = player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand;
+  if (eyePitch < -0.14) {
+    if (player.isCrouched && dy < 0.4) maxSight *= 0.55;
+    else if (dy > 0.8) maxSight *= 1.2;
+  } else if (eyePitch > 0.14) {
+    if (player.isCrouched && dy < 0.5) maxSight *= 1.22;
+    else if (dy > 1.2) maxSight *= 0.55;
+  }
   if (distSq > maxSight * maxSight) return out;
 
   const dist = Math.sqrt(distSq);

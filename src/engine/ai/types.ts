@@ -42,7 +42,13 @@ export interface EnemyAISnapshot {
   y: number;
   z: number;
   yaw: number;
+  gazeYaw: number;
+  eyeYawOffset: number;
+  eyePitch: number;
+  eyeBlink: number;
+  eyeFocus: number;
   canAttack: boolean;
+  ghostMode: boolean;
   distanceToPlayer: number;
 }
 
@@ -73,6 +79,7 @@ export interface EnemyAIConfig {
   hearingMultiplier: number;
   fovHalfAngleRad: number;
   cosHalfFov: number;
+  maxEyeYawRad: number;
   eyeHeight: number;
   chaseStopDistance: number;
   canAttackDistance: number;
@@ -113,6 +120,7 @@ export interface SimpleEnemyAIOptions {
   senseRangeCrouch?: number;
   hearingMultiplier?: number;
   fovHalfAngleRad?: number;
+  maxEyeYawRad?: number;
   eyeHeight?: number;
   chaseStopDistance?: number;
   canAttackDistance?: number;
@@ -126,5 +134,6 @@ export interface SimpleEnemyAIOptions {
   height?: number;
   navCellSize?: number;
   autoOpenDoors?: boolean;
+  ghostMode?: boolean;
   mesh?: EnemyMeshHandle;
 }

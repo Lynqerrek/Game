@@ -47,6 +47,7 @@ export interface EnemyAISnapshot {
   eyePitch: number;
   eyeBlink: number;
   eyeFocus: number;
+  eyeAwareness?: number;
   canAttack: boolean;
   ghostMode: boolean;
   distanceToPlayer: number;
@@ -63,6 +64,8 @@ export interface EnemyVisionResult {
   pointY: number;
   pointZ: number;
   distance: number;
+  angleRad?: number;
+  foveaFactor?: number;
 }
 
 export interface EnemyAIConfig {

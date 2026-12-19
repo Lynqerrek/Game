@@ -92,10 +92,20 @@ describe('Hardcore Full-System Integration & Regression Suite', () => {
       const upFill = fovMat.uniforms.uFillAlpha.value as number;
       assert.ok(upScaleZ > levelScaleZ && upFill < levelFill);
 
+      const eyelidsFrame = eyeMount0.children[3] as THREE.Group;
+      const upperLid = eyelidsFrame.children[0] as THREE.Group;
+      const lowerLid = eyelidsFrame.children[1] as THREE.Group;
+      assert.ok(upperLid && lowerLid, 'Whole-eye upper and lower eyelid pivots must exist');
+
+      const openUpperX = upperLid.rotation.x;
+      const openLowerX = lowerLid.rotation.x;
       handle.setPose(0, 0, 0, 0, 'patrol', 0, 0, 0.95, 0); // peak BLINK
       const blinkFill = fovMat.uniforms.uFillAlpha.value as number;
       assert.ok(blinkFill < levelFill * 0.5, 'Peak blink should dim floor FOV cone');
-      assert.ok(pupilGroup.scale.y < 0.2, 'Blink should visibly squeeze circle vertically');
+      assert.ok(upperLid.rotation.x > 0.1 && upperLid.rotation.x > openUpperX + 0.9, 'Upper eyelid must sweep down past midline to close whole eye');
+      assert.ok(lowerLid.rotation.x < -0.05 && lowerLid.rotation.x < openLowerX - 0.9, 'Lower eyelid must rise past midline to meet upper lid');
+      assert.equal(pivot0.visible, false, 'Pupil must be tucked safely behind closed eyelids at peak blink');
+      assert.ok(Math.abs(pupilGroup.scale.x - pupilGroup.scale.y) < 1e-5, 'Pupil must stay round instead of squashing vertically');
     } finally {
       handle.dispose();
     }

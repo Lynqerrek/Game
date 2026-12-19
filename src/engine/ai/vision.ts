@@ -95,11 +95,13 @@ export function detectPlayer(
 ): EnemyVisionResult {
   out.visible = false;
   out.distance = Infinity;
+  out.angleRad = Math.PI;
+  out.foveaFactor = 0;
 
   if (player.isHidden) return out;
   const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
-  // Brief natural blink window: momentarily misses new visual acquisition at peak closure
-  if (safeBlink > 0.85) return out;
+  // Brief natural blink window: momentarily misses new visual acquisition when eyelids seal shut
+  if (safeBlink > 0.80) return out;
   if (
     !Number.isFinite(x) ||
     !Number.isFinite(y) ||
@@ -135,12 +137,22 @@ export function detectPlayer(
 
   const dist = Math.sqrt(distSq);
   const senseRange = player.isCrouched ? config.senseRangeCrouch : config.senseRangeStand;
-  if ((senseRange <= 0 || dist > senseRange) && dist > 1e-4) {
+  let angleRad = 0;
+  let foveaFactor = 1;
+  if (dist > 1e-4) {
     const fwdX = Math.sin(yaw);
     const fwdZ = Math.cos(yaw);
-    const dot = (dx * fwdX + dz * fwdZ) / dist;
-    if (dot < config.cosHalfFov) return out;
+    const rawDot = (dx * fwdX + dz * fwdZ) / dist;
+    const clampedDot = rawDot > 1 ? 1 : rawDot < -1 ? -1 : rawDot;
+    angleRad = Math.acos(clampedDot);
+    if ((senseRange <= 0 || dist > senseRange) && rawDot < config.cosHalfFov) return out;
+    foveaFactor =
+      config.fovHalfAngleRad > 1e-4
+        ? Math.max(0, Math.min(1, 1 - angleRad / config.fovHalfAngleRad))
+        : 1;
   }
+  out.angleRad = angleRad;
+  out.foveaFactor = foveaFactor;
 
   const eyeY = y + config.eyeHeight;
 

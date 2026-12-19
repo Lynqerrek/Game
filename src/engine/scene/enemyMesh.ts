@@ -19,6 +19,7 @@ export interface EnemyMeshHandle {
     eyePitch?: number,
     eyeBlink?: number,
     eyeFocus?: number,
+    eyeAwareness?: number,
   ) => void;
   setVisible: (visible: boolean) => void;
   setFovVisible: (visible: boolean) => void;
@@ -169,8 +170,39 @@ export function buildEnemyMesh(
   eyesGroup.name = 'EnemyEyes';
   eyesGroup.position.set(0, 1.44, 0.242);
 
+  // Curved front-facing eyelid shells matched to the body skin tone so the ENTIRE eye closes
+  // (black sclera + iris + glint) instead of squashing only the pupil dot.
+  const eyelidMat = new THREE.MeshStandardMaterial({
+    color: COLOR_PATROL,
+    roughness: 0.78,
+    metalness: 0.03,
+    side: THREE.DoubleSide,
+  });
+  const lidSeamMat = new THREE.MeshBasicMaterial({ color: 0x050507 });
+  const upperLidGeom = new THREE.SphereGeometry(
+    0.060,
+    18,
+    10,
+    0.04,
+    Math.PI - 0.08,
+    0,
+    Math.PI * 0.5,
+  );
+  const lowerLidGeom = new THREE.SphereGeometry(
+    0.060,
+    18,
+    10,
+    0.04,
+    Math.PI - 0.08,
+    Math.PI * 0.5,
+    Math.PI * 0.5,
+  );
+  const lidSeamGeom = new THREE.TorusGeometry(0.0603, 0.0015, 6, 18, Math.PI * 0.88);
+
   const eyeballPivots: THREE.Group[] = [];
   const pupilScales: THREE.Group[] = [];
+  const upperLids: THREE.Group[] = [];
+  const lowerLids: THREE.Group[] = [];
   const eyeOffsets = [-0.098, 0.098];
   const MOUNT_YAW = 0.20;
   for (let i = 0; i < eyeOffsets.length; i++) {
@@ -199,37 +231,38 @@ export function buildEnemyMesh(
     // Independently rotating gaze pivot tracking the curved front surface of the black eye
     const pivot = new THREE.Group();
     pivot.name = `EnemyEyeball_${i}`;
-    pivot.position.set(0, 0, 0.008);
+    pivot.position.set(0, 0, 0.006);
 
     const pupilScaleGroup = new THREE.Group();
-    pupilScaleGroup.position.set(0, 0, 0.0415);
+    pupilScaleGroup.position.set(0, 0, 0.0405);
 
     // Razor-tight anti-aliased edge around the center circle (does not wash the black sclera)
     const halo = new THREE.Mesh(pupilHaloGeom, pupilHaloMat);
-    halo.scale.set(1.0, 1.0, 0.22);
+    halo.scale.set(1.0, 1.0, 0.16);
     halo.castShadow = false;
     halo.receiveShadow = false;
     pupilScaleGroup.add(halo);
 
     // Crisp solid center circle (white normally, red when hunting)
     const orb = new THREE.Mesh(pupilOrbGeom, pupilOrbMat);
-    orb.position.set(0, 0, 0.0012);
-    orb.scale.set(1.0, 1.0, 0.24);
+    orb.position.set(0, 0, 0.0010);
+    orb.scale.set(1.0, 1.0, 0.18);
     orb.castShadow = false;
     orb.receiveShadow = false;
     pupilScaleGroup.add(orb);
 
     // Matching crisp inner disc
     const core = new THREE.Mesh(pupilCoreGeom, pupilCoreMat);
-    core.position.set(0, 0, 0.0032);
-    core.scale.set(1.0, 1.0, 0.22);
+    core.position.set(0, 0, 0.0020);
+    core.scale.set(1.0, 1.0, 0.16);
     core.castShadow = false;
     core.receiveShadow = false;
     pupilScaleGroup.add(core);
 
     // Tiny subtle wet catchlight
     const glint = new THREE.Mesh(pupilGlintGeom, pupilGlintMat);
-    glint.position.set(0.0042, 0.0048, 0.0046);
+    glint.position.set(0.0042, 0.0048, 0.0026);
+    glint.scale.set(1.0, 1.0, 0.45);
     glint.castShadow = false;
     glint.receiveShadow = false;
     pupilScaleGroup.add(glint);
@@ -238,6 +271,40 @@ export function buildEnemyMesh(
     eyeMount.add(pivot);
     eyeballPivots.push(pivot);
     pupilScales.push(pupilScaleGroup);
+
+    // Tight-wrapping eyelid frame (~1.5mm larger than socketRim so lids hug the eye snugly)
+    const eyelidFrame = new THREE.Group();
+    eyelidFrame.name = `EnemyEyelids_${i}`;
+    eyelidFrame.position.set(0, 0, 0.0055);
+    eyelidFrame.scale.set(1.09, 0.89, 0.74);
+
+    const upperLidPivot = new THREE.Group();
+    upperLidPivot.name = `EnemyUpperLid_${i}`;
+    const upperLid = new THREE.Mesh(upperLidGeom, eyelidMat);
+    upperLid.castShadow = false;
+    upperLid.receiveShadow = false;
+    upperLidPivot.add(upperLid);
+
+    // Crisp dark eyelid crease along the upper lid rim so shut eyes read cleanly from afar
+    const lidSeam = new THREE.Mesh(lidSeamGeom, lidSeamMat);
+    lidSeam.rotation.x = Math.PI * 0.5;
+    lidSeam.rotation.z = Math.PI * 0.06;
+    lidSeam.castShadow = false;
+    lidSeam.receiveShadow = false;
+    upperLidPivot.add(lidSeam);
+
+    const lowerLidPivot = new THREE.Group();
+    lowerLidPivot.name = `EnemyLowerLid_${i}`;
+    const lowerLid = new THREE.Mesh(lowerLidGeom, eyelidMat);
+    lowerLid.castShadow = false;
+    lowerLid.receiveShadow = false;
+    lowerLidPivot.add(lowerLid);
+
+    eyelidFrame.add(upperLidPivot);
+    eyelidFrame.add(lowerLidPivot);
+    eyeMount.add(eyelidFrame);
+    upperLids.push(upperLidPivot);
+    lowerLids.push(lowerLidPivot);
 
     eyesGroup.add(eyeMount);
   }
@@ -288,6 +355,7 @@ export function buildEnemyMesh(
     eyePitch = 0,
     eyeBlink = 0,
     eyeFocus = 0,
+    eyeAwareness = 0,
   ) => {
     root.position.set(x, y, z);
     root.rotation.y = yaw;
@@ -296,6 +364,7 @@ export function buildEnemyMesh(
     const safePitch = Number.isFinite(eyePitch) ? eyePitch : 0;
     const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
     const safeFocus = Number.isFinite(eyeFocus) ? eyeFocus : 0;
+    const safeAwareness = Number.isFinite(eyeAwareness) ? eyeAwareness : 0;
 
     // Rotate monster pupils AND the visible FOV cone identically to match actual gaze direction
     eyesGroup.visible = mood !== 'idle';
@@ -304,23 +373,44 @@ export function buildEnemyMesh(
     const clampedEyePitch = THREE.MathUtils.clamp(safePitch, -0.40, 0.42);
     const blinkT = THREE.MathUtils.clamp(safeBlink, 0, 1);
     const focusT = THREE.MathUtils.clamp(safeFocus, 0, 1);
+    const awarenessT = THREE.MathUtils.clamp(safeAwareness, 0, 1);
 
-    // Keep the center circle small inside the black eye; slightly tighter when focused
-    const sizeBase = mood === 'chase' ? 1.02 - focusT * 0.14 : mood === 'search' ? 1.0 : 0.96;
-    const blinkSqY = Math.max(0.06, 1 - blinkT * 0.94);
+    // Keep the center circle naturally ROUND; modulate subtle iris dilation with focus/suspicion.
+    const sizeBase =
+      mood === 'chase'
+        ? 1.04 - focusT * 0.16
+        : mood === 'search'
+          ? 1.02 - focusT * 0.08
+          : 0.96 + awarenessT * 0.10;
+
+    // Asymmetric human-like eyelid closure (~68% upper lid drop, ~32% lower lid rise)
+    // plus subtle narrowing glare when suspicious/focused and natural pitch follow.
+    const squintT =
+      mood === 'chase'
+        ? THREE.MathUtils.clamp(focusT * 0.28, 0, 0.28)
+        : THREE.MathUtils.clamp(focusT * 0.20 + awarenessT * 0.34, 0, 0.44);
+    const upperOpen = THREE.MathUtils.clamp(-1.16 + squintT * 0.42 + clampedEyePitch * 0.36, -1.26, -0.62);
+    const lowerOpen = THREE.MathUtils.clamp(1.14 - squintT * 0.34 + clampedEyePitch * 0.14, 0.62, 1.24);
+    const upperRotX = THREE.MathUtils.lerp(upperOpen, 0.18, blinkT);
+    const lowerRotX = THREE.MathUtils.lerp(lowerOpen, -0.12, blinkT);
+    const hidePupilUnderShutLid = blinkT >= 0.82;
 
     // Smooth vertical & blink readability on the floor FOV cone (zero sudden alpha/scale pops)
     const downT = THREE.MathUtils.smoothstep(clampedEyePitch, 0.08, 0.22);
     const upT = THREE.MathUtils.smoothstep(-clampedEyePitch, 0.08, 0.22);
-    const blinkFade = 1 - blinkT * 0.58;
+    const blinkFade = 1 - blinkT * 0.62;
     const pitchAlphaMult = 1 + downT * 0.18 - upT * 0.32;
+    const awarenessBoost = mood === 'chase' ? 0 : awarenessT * 0.09;
     fovCone.scale.set(1, 1, 1 - downT * 0.12 + upT * 0.06);
 
     for (let i = 0; i < eyeballPivots.length; i++) {
       const side = i === 0 ? -1 : 1;
       eyeballPivots[i].rotation.y = clampedEyeYaw - side * MOUNT_YAW;
       eyeballPivots[i].rotation.x = clampedEyePitch;
-      pupilScales[i].scale.set(sizeBase, sizeBase * blinkSqY, 1);
+      eyeballPivots[i].visible = !hidePupilUnderShutLid;
+      pupilScales[i].scale.set(sizeBase, sizeBase, 1);
+      upperLids[i].rotation.x = upperRotX;
+      lowerLids[i].rotation.x = lowerRotX;
     }
 
     if (mood !== lastMood) {
@@ -328,6 +418,7 @@ export function buildEnemyMesh(
       lastMood = mood;
       if (mood === 'chase') {
         material.color.copy(COLOR_CHASE);
+        eyelidMat.color.copy(COLOR_CHASE);
         pupilHaloMat.color.setHex(0xe61919);
         pupilHaloMat.opacity = 0.18;
         pupilOrbMat.color.setHex(0xe61919);
@@ -336,6 +427,7 @@ export function buildEnemyMesh(
         targetFovColor.copy(FOV_COLOR_CHASE);
       } else if (mood === 'search') {
         material.color.copy(COLOR_SEARCH);
+        eyelidMat.color.copy(COLOR_SEARCH);
         pupilHaloMat.color.setHex(0xffffff);
         pupilHaloMat.opacity = 0.14;
         pupilOrbMat.color.setHex(0xffffff);
@@ -344,6 +436,7 @@ export function buildEnemyMesh(
         targetFovColor.copy(FOV_COLOR_SEARCH);
       } else if (mood === 'idle') {
         material.color.copy(COLOR_DISABLED);
+        eyelidMat.color.copy(COLOR_DISABLED);
         pupilHaloMat.color.setHex(0xffffff);
         pupilHaloMat.opacity = 0.08;
         pupilOrbMat.color.setHex(0xffffff);
@@ -352,6 +445,7 @@ export function buildEnemyMesh(
         targetFovColor.copy(FOV_COLOR_DISABLED);
       } else {
         material.color.copy(COLOR_PATROL);
+        eyelidMat.color.copy(COLOR_PATROL);
         pupilHaloMat.color.setHex(0xffffff);
         pupilHaloMat.opacity = 0.12;
         pupilOrbMat.color.setHex(0xffffff);
@@ -364,14 +458,14 @@ export function buildEnemyMesh(
       }
     }
 
-    let desiredFill = 0.14 * pitchAlphaMult;
-    let desiredEdge = 0.26 * pitchAlphaMult;
+    let desiredFill = (0.14 + awarenessBoost * 0.7) * pitchAlphaMult;
+    let desiredEdge = (0.26 + awarenessBoost) * pitchAlphaMult;
     if (mood === 'chase') {
       desiredFill = (0.20 + focusT * 0.05) * pitchAlphaMult;
       desiredEdge = (0.34 + focusT * 0.05) * pitchAlphaMult;
     } else if (mood === 'search') {
-      desiredFill = 0.17 * pitchAlphaMult;
-      desiredEdge = 0.30 * pitchAlphaMult;
+      desiredFill = (0.17 + awarenessBoost * 0.5) * pitchAlphaMult;
+      desiredEdge = (0.30 + awarenessBoost * 0.7) * pitchAlphaMult;
     } else if (mood === 'idle') {
       desiredFill = 0.05;
       desiredEdge = 0.11;
@@ -412,6 +506,11 @@ export function buildEnemyMesh(
       pupilCoreMat.dispose();
       pupilGlintGeom.dispose();
       pupilGlintMat.dispose();
+      upperLidGeom.dispose();
+      lowerLidGeom.dispose();
+      lidSeamGeom.dispose();
+      eyelidMat.dispose();
+      lidSeamMat.dispose();
       fovGeometry.dispose();
       fovMaterial.dispose();
     },

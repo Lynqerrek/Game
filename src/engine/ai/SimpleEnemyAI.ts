@@ -96,8 +96,15 @@ export class SimpleEnemyAI {
     sightRangeStand: 12.2,
     leftBlocked: false,
     rightBlocked: false,
+    awareness: 0,
+    peripheralVisible: false,
   };
   private prevState: EnemyAIState = 'patrol';
+  private awareness = 0;
+  private peripheralSeen = false;
+  private lastGlimpseX = 0;
+  private lastGlimpseY = 0;
+  private lastGlimpseZ = 0;
   private sideProbeTimer = 0;
   private sideLeftBlocked = false;
   private sideRightBlocked = false;
@@ -223,6 +230,7 @@ export class SimpleEnemyAI {
       eyePitch: 0,
       eyeBlink: 0,
       eyeFocus: 0,
+      eyeAwareness: 0,
       canAttack: false,
       ghostMode: this.ghostMode,
       distanceToPlayer: Infinity,
@@ -457,6 +465,12 @@ export class SimpleEnemyAI {
     this.gazeResult.gazeYaw = this.yaw;
     this.gazeResult.eyeBlink = 0;
     this.gazeResult.eyeFocus = 0;
+    this.gazeResult.eyeAwareness = 0;
+    this.awareness = 0;
+    this.peripheralSeen = false;
+    this.lastGlimpseX = this.x;
+    this.lastGlimpseY = 0;
+    this.lastGlimpseZ = this.z;
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
     }
@@ -542,7 +556,61 @@ export class SimpleEnemyAI {
         (player.posZ - this.ignoredSpotZ) * (player.posZ - this.ignoredSpotZ) <=
         UNREACHABLE_SPOT_RADIUS_SQ;
 
-    if (vision.visible && !playerIgnoredUnreachable) {
+    const rawPlayerVisible = vision.visible && !playerIgnoredUnreachable;
+    let lockedVisible = false;
+    this.peripheralSeen = false;
+
+    if (rawPlayerVisible) {
+      const playerSpeed = this.lastPlayerValid
+        ? Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ)
+        : 0;
+      const angleRad = vision.angleRad ?? 0;
+      const fovea = vision.foveaFactor ?? 1;
+      const dist = vision.distance;
+      const isCloseOrFovea =
+        this.state === 'chase' ||
+        (!player.isCrouched && dist <= 5.5) ||
+        (player.isCrouched && dist <= 3.6) ||
+        (this.awareness === 0 && angleRad <= 0.56 && dist <= (player.isCrouched ? 5.2 : 9.0));
+
+      if (isCloseOrFovea) {
+        this.awareness = 1;
+        lockedVisible = true;
+      } else {
+        // Fair peripheral / long-range crouch vision: builds suspicion instead of instant lock
+        // Moving across her edge vision catches her eye faster; staying still crouched buys time.
+        const maxSight = player.isCrouched
+          ? Math.max(1, this.config.sightRangeCrouch)
+          : Math.max(1, this.config.sightRangeStand);
+        const distNorm = clamp(1.18 - dist / maxSight, 0.30, 1.15);
+        const angleFactor = 0.48 + fovea * 0.92;
+        const postureFactor = player.isCrouched ? 0.58 : 1.0;
+        const moveFactor = clamp(0.62 + playerSpeed * 0.42, 0.62, 1.55);
+        const buildRate = 1.45 * distNorm * angleFactor * postureFactor * moveFactor;
+        this.awareness = Math.min(1, this.awareness + buildRate * dt);
+        this.lastGlimpseX = player.posX;
+        this.lastGlimpseY = vision.pointY;
+        this.lastGlimpseZ = player.posZ;
+        if (this.awareness >= 1) {
+          lockedVisible = true;
+        } else {
+          this.peripheralSeen = true;
+        }
+      }
+    } else {
+      // If a suspicious glimpse broke line of sight mid-buildup, investigate the spot in search
+      if (this.state === 'patrol' && !this.ghostMode && !player.isHidden && this.awareness >= 0.42) {
+        this.lastKnownX = this.lastGlimpseX;
+        this.lastKnownY = this.navGrid.resolveGroundY(this.lastGlimpseX, this.lastGlimpseZ, this.lastGlimpseY);
+        this.lastKnownZ = this.lastGlimpseZ;
+        this.sawPlayerHide = false;
+        this.enterSearchState(false);
+      }
+      const decayRate = this.state === 'chase' ? 0.15 : 0.42;
+      this.awareness = Math.max(0, this.awareness - decayRate * dt);
+    }
+
+    if (lockedVisible) {
       this.lastKnownX = player.posX;
       this.lastKnownY = Number.isFinite(player.feetY) ? Math.max(0, player.feetY) : 0;
       this.lastKnownZ = player.posZ;
@@ -650,15 +718,26 @@ export class SimpleEnemyAI {
       }
     }
 
-    const lockLivePlayer = this.state === 'chase' && vision.visible && !playerIgnoredUnreachable;
-    const hasGazeTarget = lockLivePlayer || this.state === 'chase' || this.state === 'search';
-    const gazeTargetX = lockLivePlayer ? player.posX : this.lastKnownX;
-    const gazeTargetZ = lockLivePlayer ? player.posZ : this.lastKnownZ;
+    const lockLivePlayer = this.state === 'chase' && lockedVisible;
+    const hasGazeTarget =
+      lockLivePlayer || this.peripheralSeen || this.state === 'chase' || this.state === 'search';
+    const gazeTargetX = lockLivePlayer
+      ? player.posX
+      : this.peripheralSeen
+        ? this.lastGlimpseX
+        : this.lastKnownX;
+    const gazeTargetZ = lockLivePlayer
+      ? player.posZ
+      : this.peripheralSeen
+        ? this.lastGlimpseZ
+        : this.lastKnownZ;
     // Track the exact exposed body point when visible; otherwise look toward the remembered elevation
     // (fixes staring at the ground floor when a target is upstairs on the balcony).
     const gazeTargetY = lockLivePlayer
       ? vision.pointY
-      : this.lastKnownY + (this.state === 'search' ? 0.65 : 1.1);
+      : this.peripheralSeen
+        ? this.lastGlimpseY
+        : this.lastKnownY + (this.state === 'search' ? 0.65 : 1.1);
 
     // Throttled zero-alloc side wall probes so patrol/search eye sweeps prefer open rooms/doorways
     const needsSideProbe =
@@ -711,7 +790,7 @@ export class SimpleEnemyAI {
     gi.maxEyeYawRad = this.config.maxEyeYawRad;
     gi.isPaused = this.pauseTimer > 0;
     gi.isSearchArrived = this.searchArrived;
-    gi.visionVisible = vision.visible && !playerIgnoredUnreachable;
+    gi.visionVisible = lockedVisible;
     gi.visionDistance = vision.distance;
     gi.targetX = gazeTargetX;
     gi.targetY = gazeTargetY;
@@ -723,6 +802,8 @@ export class SimpleEnemyAI {
     gi.sightRangeStand = this.config.sightRangeStand;
     gi.leftBlocked = this.sideLeftBlocked;
     gi.rightBlocked = this.sideRightBlocked;
+    gi.awareness = this.awareness;
+    gi.peripheralVisible = this.peripheralSeen;
 
     this.gaze.update(gi, this.gazeResult);
     this.prevState = this.state;
@@ -1411,6 +1492,7 @@ export class SimpleEnemyAI {
     this.snapshot.eyePitch = this.gazeResult.eyePitch;
     this.snapshot.eyeBlink = this.gazeResult.eyeBlink;
     this.snapshot.eyeFocus = this.gazeResult.eyeFocus;
+    this.snapshot.eyeAwareness = this.awareness;
     this.snapshot.canAttack = canAttack;
     this.snapshot.ghostMode = this.ghostMode;
     this.snapshot.distanceToPlayer = distanceToPlayer;
@@ -1430,6 +1512,7 @@ export class SimpleEnemyAI {
       this.gazeResult.eyePitch,
       this.gazeResult.eyeBlink,
       this.gazeResult.eyeFocus,
+      this.awareness,
     );
   }
 }

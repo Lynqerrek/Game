@@ -1531,5 +1531,50 @@ describe('Simple Enemy AI', () => {
       rig.dispose();
     }
   });
+
+  it('uses fair peripheral awareness with eye-dart telegraphing, investigates broken glimpses, and keeps crouched edge vision forgiving', () => {
+    const ai = new SimpleEnemyAI([], {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 0, z: 12 },
+      ],
+    });
+    const hidden = { posX: -12, feetY: 0, posZ: -12, isCrouched: true, isHidden: true };
+
+    // Outer peripheral edge (~56° off-axis at 8.2m): must NOT snap to chase on frame 1
+    const angle = 0.98;
+    const edgePlayer = {
+      posX: Math.sin(angle) * 8.2,
+      feetY: 0,
+      posZ: Math.cos(angle) * 8.2,
+      isCrouched: false,
+      isHidden: false,
+    };
+    const first = ai.update(1 / 60, edgePlayer);
+    assert.equal(first.state, 'patrol', 'Outer peripheral vision must not instant-lock chase on frame 1');
+    assert.ok((first.eyeAwareness ?? 0) > 0, 'Expected peripheral awareness buildup to begin');
+
+    // Breaking line of sight after partial suspicion (e.g., >= 0.42) prompts search investigation, not chase
+    let snap = first;
+    for (let i = 0; i < 120 && (snap.eyeAwareness ?? 0) < 0.48; i++) {
+      snap = ai.update(1 / 60, edgePlayer);
+    }
+    assert.ok(snap.eyeYawOffset > 0.15, `Expected eyes to dart toward peripheral movement as a telegraph, got ${snap.eyeYawOffset.toFixed(3)}`);
+    assert.equal(snap.state, 'patrol', 'Expected awareness buildup window before full lock');
+    assert.ok((snap.eyeAwareness ?? 0) >= 0.42);
+    const broke = ai.update(1 / 60, { ...edgePlayer, posX: -10, posZ: -10 });
+    assert.equal(broke.state, 'search', 'Broken high-suspicion glimpse should trigger search investigation');
+
+    // Reset and verify close/center standing target still locks chase instantly
+    ai.resetToSpawn();
+    const closeCenter = ai.update(1 / 60, { posX: 0, feetY: 0, posZ: 3.0, isCrouched: false, isHidden: false });
+    assert.equal(closeCenter.state, 'chase', 'Close foveal sight must still lock chase immediately');
+
+    // Ensure hidden resets awareness cleanly without locking chase
+    ai.resetToSpawn();
+    const hidSnap = ai.update(1 / 60, hidden);
+    assert.equal(hidSnap.eyeAwareness ?? 0, 0);
+  });
 });
 

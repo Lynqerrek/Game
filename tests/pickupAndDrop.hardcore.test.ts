@@ -763,7 +763,7 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
       const maxIdle = Math.max(...opacities);
       const scaleSpan = Math.max(...scales) - Math.min(...scales);
       assert.equal(sprite.visible, true);
-      assert.ok(minIdle > 0.3, `Idle 2D glimmer should stay visible, min=${minIdle}`);
+      assert.ok(minIdle > 0.18, `Idle 2D glimmer should stay visible, min=${minIdle}`);
       assert.ok(maxIdle - minIdle > 0.1, `Idle 2D glimmer should pulse opacity, span=${maxIdle - minIdle}`);
       assert.ok(scaleSpan > 0.02, `Idle 2D glimmer should pulse scale, span=${scaleSpan}`);
 

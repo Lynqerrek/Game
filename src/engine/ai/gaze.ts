@@ -31,6 +31,10 @@ export interface GazeUpdateInput {
   awareness?: number;
   /** Optional subtle peripheral target glimpse so eyes flick toward edge movement during buildup. */
   peripheralVisible?: boolean;
+  /** Optional exit-lead world point so eyes track slightly past cover when player slips out of sight. */
+  hasLeadTarget?: boolean;
+  leadX?: number;
+  leadZ?: number;
 }
 
 export interface GazeResult {
@@ -40,12 +44,15 @@ export interface GazeResult {
   eyeBlink: number;
   eyeFocus: number;
   eyeAwareness?: number;
+  eyeSpotShock?: number;
+  eyeTired?: number;
 }
 
 const BLINK_CLOSE_DUR = 0.055;
 const BLINK_HOLD_DUR = 0.042;
 const BLINK_OPEN_DUR = 0.110;
 const BLINK_TOTAL_DUR = BLINK_CLOSE_DUR + BLINK_HOLD_DUR + BLINK_OPEN_DUR;
+const POST_BLINK_REFOCUS_DUR = 0.11;
 const SECTOR_COUNT = 5;
 
 /**
@@ -83,6 +90,9 @@ export class EnemyGazeController {
   private blinkTime = 0;
   private doubleBlinkPending = false;
   private lastScanTargetYaw = 0;
+  private postBlinkRefocusTimer = 0;
+  private spotShock = 0;
+  private tiredness = 0;
 
   // 5 relative yaw-sector ages so patrol/search eyes prioritize unseen open areas
   private readonly sectorAges = new Float32Array(SECTOR_COUNT);
@@ -111,6 +121,9 @@ export class EnemyGazeController {
     this.blinkTime = 0;
     this.doubleBlinkPending = false;
     this.lastScanTargetYaw = 0;
+    this.postBlinkRefocusTimer = 0;
+    this.spotShock = 0;
+    this.tiredness = 0;
     this.sectorAges.fill(4.0);
     this.sectorAges[2] = 0;
     this.lastSeenHoldTimer = 0;
@@ -168,6 +181,41 @@ export class EnemyGazeController {
 
   public triggerLookBackAt(worldX: number, worldZ: number, bodyX: number, bodyZ: number, pitch = 0.08): void {
     this.triggerGlanceToward(worldX, worldZ, bodyX, bodyZ, 0.85, pitch);
+    this.tiredness = Math.min(1, this.tiredness + 0.65);
+  }
+
+  public triggerSpotShock(): void {
+    this.spotShock = 1.0;
+    this.tiredness = 0;
+    this.blinkActive = false;
+    this.eyeBlink = 0;
+  }
+
+  public triggerItemGlance(
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    bodyX: number,
+    bodyY: number,
+    bodyZ: number,
+    eyeHeight: number,
+    duration = 0.55,
+  ): void {
+    const horiz = Math.max(0.35, Math.hypot(worldX - bodyX, worldZ - bodyZ));
+    const pitch = -Math.atan2(worldY - (bodyY + eyeHeight), horiz);
+    this.triggerGlanceToward(worldX, worldZ, bodyX, bodyZ, duration, pitch);
+  }
+
+  public isRefocusingAfterBlink(): boolean {
+    return this.postBlinkRefocusTimer > 0;
+  }
+
+  public getSpotShock(): number {
+    return this.spotShock;
+  }
+
+  public getTiredness(): number {
+    return this.tiredness;
   }
 
   private pickBestSectorSide(
@@ -216,6 +264,8 @@ export class EnemyGazeController {
         this.blinkActive = false;
         this.blinkTime = 0;
         this.eyeBlink = 0;
+        // Brief post-blink re-focus window just like real eyes readjusting after reopening
+        this.postBlinkRefocusTimer = POST_BLINK_REFOCUS_DUR;
         if (this.doubleBlinkPending) {
           this.doubleBlinkPending = false;
           this.blinkCooldown = 0.11 + Math.random() * 0.05;
@@ -276,11 +326,23 @@ export class EnemyGazeController {
       rightBlocked = false,
       awareness = 0,
       peripheralVisible = false,
+      hasLeadTarget = false,
+      leadX = 0,
+      leadZ = 0,
     } = input;
 
     const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.1) : 0;
     const maxEyeYawRad = Number.isFinite(rawMaxYaw) ? Math.max(0, rawMaxYaw) : 0.78;
     const safeAwareness = Number.isFinite(awareness) ? clamp(awareness, 0, 1) : 0;
+
+    if (this.postBlinkRefocusTimer > 0) {
+      this.postBlinkRefocusTimer = Math.max(0, this.postBlinkRefocusTimer - dt);
+    }
+    this.spotShock = Math.max(0, this.spotShock - dt * 2.8);
+    this.tiredness =
+      state === 'chase' || safeAwareness > 0.25
+        ? Math.max(0, this.tiredness - dt * 3.0)
+        : Math.max(0, this.tiredness - dt * 0.28);
 
     // Update relative sector attention memory so patrol/search eyes sweep stale areas first
     const activeBin =
@@ -355,8 +417,17 @@ export class EnemyGazeController {
       desiredFocus = 0.48 + safeAwareness * 0.42;
       turnSpeed = 10.2;
     } else if ((state === 'chase' || visionVisible) && hasTarget) {
-      // Direct locked pursuit gaze when visible; brief cover-edge hold or corner peek when chasing blind
-      if (!visionVisible && !hasCornerLookAhead && this.lastSeenHoldTimer > 0) {
+      // Direct locked pursuit gaze when visible; brief last-movement lead past cover when lost
+      if (!visionVisible && hasLeadTarget) {
+        const dx = leadX - bodyX;
+        const dz = leadZ - bodyZ;
+        const horiz = Math.hypot(dx, dz);
+        if (horiz > 0.05) {
+          desiredOffset = clamp(normalizeAngle(Math.atan2(dx, dz) - bodyYaw), -maxEyeYawRad, maxEyeYawRad);
+          const dy = targetY - (bodyY + eyeHeight);
+          desiredPitch = clamp(-Math.atan2(dy, Math.max(0.25, horiz)), -0.52, 0.55);
+        }
+      } else if (!visionVisible && !hasCornerLookAhead && this.lastSeenHoldTimer > 0) {
         desiredOffset = clamp(normalizeAngle(this.lastSeenHoldYaw - bodyYaw), -maxEyeYawRad, maxEyeYawRad);
         desiredPitch = this.lastSeenHoldPitch;
       } else {
@@ -598,6 +669,8 @@ export class EnemyGazeController {
     out.eyeBlink = this.eyeBlink;
     out.eyeFocus = this.eyeFocus;
     out.eyeAwareness = safeAwareness;
+    out.eyeSpotShock = this.spotShock;
+    out.eyeTired = this.tiredness;
     return out;
   }
 }

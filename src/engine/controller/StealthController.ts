@@ -62,6 +62,7 @@ export class StealthController {
 
   public readonly camera: THREE.PerspectiveCamera;
   private readonly viewModelCamera: THREE.PerspectiveCamera;
+  private readonly tmpLookDir = new THREE.Vector3();
 
   private readonly colliders: ColliderBox[];
   private readonly nearbyColliders: ColliderBox[] = [];
@@ -254,6 +255,7 @@ export class StealthController {
     posZ: number;
     isCrouched: boolean;
     isHidden: boolean;
+    lookYaw: number;
   } {
     const sys = this.systems;
     const fullyHidden = isFullyHiddenInSpot(sys);
@@ -262,6 +264,8 @@ export class StealthController {
       sys.cabinet.isAnimating() ||
       sys.bed.isAnimating() ||
       sys.chest.isAnimating();
+    const lookDir = this.camera.getWorldDirection(this.tmpLookDir);
+    const lookYaw = Math.atan2(lookDir.x, lookDir.z);
 
     // During vaulting & ladder climbs, track live animated camera position so the AI
     // can spot the player mid-arc over vault walls and climbing rungs.
@@ -273,6 +277,7 @@ export class StealthController {
         posZ: cam.z,
         isCrouched: false,
         isHidden: false,
+        lookYaw,
       };
     }
 
@@ -287,6 +292,7 @@ export class StealthController {
         posZ: cam.z,
         isCrouched: this.publicState.isCrouched || lowCam,
         isHidden: false,
+        lookYaw,
       };
     }
 
@@ -296,6 +302,7 @@ export class StealthController {
       posZ: this.state.posZ,
       isCrouched: this.publicState.isCrouched,
       isHidden: fullyHidden,
+      lookYaw,
     };
   }
 

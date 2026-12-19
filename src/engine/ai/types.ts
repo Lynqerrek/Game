@@ -33,6 +33,7 @@ export interface EnemyAIPlayerTarget {
   posZ: number;
   isCrouched: boolean;
   isHidden: boolean;
+  lookYaw?: number;
 }
 
 export interface EnemyAISnapshot {
@@ -48,6 +49,7 @@ export interface EnemyAISnapshot {
   eyeBlink: number;
   eyeFocus: number;
   eyeAwareness?: number;
+  isSpotStaring?: boolean;
   canAttack: boolean;
   ghostMode: boolean;
   distanceToPlayer: number;
@@ -66,6 +68,7 @@ export interface EnemyVisionResult {
   distance: number;
   angleRad?: number;
   foveaFactor?: number;
+  exposureFraction?: number;
 }
 
 export interface EnemyAIConfig {

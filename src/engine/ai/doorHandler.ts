@@ -11,6 +11,7 @@ export function tryOpenDoorAhead(
   moveAngle: number,
   doors: readonly SceneDoor[],
   openRange: number,
+  outPeek?: { x: number; z: number },
 ): boolean {
   if (doors.length === 0) return false;
   const maxDistSq = openRange * openRange;
@@ -46,6 +47,17 @@ export function tryOpenDoorAhead(
     d.openPosCollider.disabled = true;
     d.openNegCollider.disabled = true;
     d.pendingCollider = null;
+    if (outPeek && !openedAny) {
+      // Aim into the room interior on the side AWAY from the swinging door hinge
+      const dirSign = relZ >= 0 ? -1 : 1;
+      const pivotDx = d.centerX - d.doorPivot.position.x;
+      const pivotDz = d.centerZ - d.doorPivot.position.z;
+      const pLen = Math.hypot(pivotDx, pivotDz) || 1;
+      const awayHingeX = (pivotDx / pLen) * 0.55;
+      const awayHingeZ = (pivotDz / pLen) * 0.55;
+      outPeek.x = d.centerX + d.fwdX * dirSign * 2.1 + awayHingeX;
+      outPeek.z = d.centerZ + d.fwdZ * dirSign * 2.1 + awayHingeZ;
+    }
     openedAny = true;
   }
 

@@ -73,6 +73,60 @@ export function hasLineOfSight3D(
 }
 
 /**
+ * Fast slab ray-vs-AABB distance against cached enemy vision blockers (returns hit distance in [0, maxDist]).
+ */
+export function raycastVisionDistance(
+  ox: number,
+  oy: number,
+  oz: number,
+  dirX: number,
+  dirZ: number,
+  maxDist: number,
+  blockers: readonly ColliderBox[],
+): number {
+  let best = maxDist;
+  const invX = Math.abs(dirX) > 1e-8 ? 1 / dirX : 1e12;
+  const invZ = Math.abs(dirZ) > 1e-8 ? 1 / dirZ : 1e12;
+  for (let i = 0; i < blockers.length; i++) {
+    const b = blockers[i];
+    if (oy < b.minY || oy > b.maxY) continue;
+    let tx1 = (b.minX - ox) * invX;
+    let tx2 = (b.maxX - ox) * invX;
+    if (tx1 > tx2) {
+      const tmp = tx1;
+      tx1 = tx2;
+      tx2 = tmp;
+    }
+    let tz1 = (b.minZ - oz) * invZ;
+    let tz2 = (b.maxZ - oz) * invZ;
+    if (tz1 > tz2) {
+      const tmp = tz1;
+      tz1 = tz2;
+      tz2 = tmp;
+    }
+    const tEnter = tx1 > tz1 ? tx1 : tz1;
+    const tExit = tx2 < tz2 ? tx2 : tz2;
+    if (tExit >= 0 && tEnter <= tExit && tEnter >= 0 && tEnter < best) {
+      best = tEnter;
+    }
+  }
+  return best;
+}
+
+export function collectVisionBlockersInBox(
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  colliders: ColliderBox[],
+  buffer: ColliderBox[],
+): void {
+  collectVisionBlockers(minX, maxX, minY, maxY, minZ, maxZ, colliders, buffer);
+}
+
+/**
  * Multi-point visibility sensor (zero-allocation, single-pass broadphase):
  * - Standing behind a table (0.76m), chest (0.78m), cabinet (0.945m), or vault wall (1.12m)
  *   exposes head, eyes, and shoulders above the cover so the enemy spots you clearly.
@@ -97,6 +151,7 @@ export function detectPlayer(
   out.distance = Infinity;
   out.angleRad = Math.PI;
   out.foveaFactor = 0;
+  out.exposureFraction = 0;
 
   if (player.isHidden) return out;
   const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
@@ -169,21 +224,27 @@ export function detectPlayer(
       colliders,
       losBuffer,
     );
+    let clearCount = 0;
     if (isSegmentClearCached(x, eyeY, z, player.posX, tyEye, player.posZ, losBuffer)) {
-      out.visible = true;
-      out.pointX = player.posX;
-      out.pointY = tyEye;
-      out.pointZ = player.posZ;
-      out.distance = dist;
-      return out;
+      if (clearCount === 0) {
+        out.pointX = player.posX;
+        out.pointY = tyEye;
+        out.pointZ = player.posZ;
+      }
+      clearCount++;
     }
     if (isSegmentClearCached(x, eyeY, z, player.posX, tyTorso, player.posZ, losBuffer)) {
+      if (clearCount === 0) {
+        out.pointX = player.posX;
+        out.pointY = tyTorso;
+        out.pointZ = player.posZ;
+      }
+      clearCount++;
+    }
+    if (clearCount > 0) {
       out.visible = true;
-      out.pointX = player.posX;
-      out.pointY = tyTorso;
-      out.pointZ = player.posZ;
       out.distance = dist;
-      return out;
+      out.exposureFraction = clearCount / 2;
     }
     return out;
   }
@@ -205,32 +266,33 @@ export function detectPlayer(
     losBuffer,
   );
 
-  // Test head first when looking over cover, then eye level, then chest
+  // Test all exposed body points so partial peeks around corners scale suspicion fairly
   const p0 = safePitch > 0.05 || dy < -0.35 ? tyHead : tyEye;
   const p1 = p0 === tyHead ? tyEye : tyHead;
+  let clearCount = 0;
+  const totalRays = checkShoulders ? 5 : 3;
+
   if (isSegmentClearCached(x, eyeY, z, player.posX, p0, player.posZ, losBuffer)) {
-    out.visible = true;
     out.pointX = player.posX;
     out.pointY = p0;
     out.pointZ = player.posZ;
-    out.distance = dist;
-    return out;
+    clearCount++;
   }
   if (isSegmentClearCached(x, eyeY, z, player.posX, p1, player.posZ, losBuffer)) {
-    out.visible = true;
-    out.pointX = player.posX;
-    out.pointY = p1;
-    out.pointZ = player.posZ;
-    out.distance = dist;
-    return out;
+    if (clearCount === 0) {
+      out.pointX = player.posX;
+      out.pointY = p1;
+      out.pointZ = player.posZ;
+    }
+    clearCount++;
   }
   if (isSegmentClearCached(x, eyeY, z, player.posX, tyChest, player.posZ, losBuffer)) {
-    out.visible = true;
-    out.pointX = player.posX;
-    out.pointY = tyChest;
-    out.pointZ = player.posZ;
-    out.distance = dist;
-    return out;
+    if (clearCount === 0) {
+      out.pointX = player.posX;
+      out.pointY = tyChest;
+      out.pointZ = player.posZ;
+    }
+    clearCount++;
   }
 
   // Shoulder offsets perpendicular to the view ray
@@ -239,21 +301,27 @@ export function detectPlayer(
     const pz = (dx / dist) * SHOULDER_HALF_W;
     const sy = player.feetY + STAND_SHOULDER_Y;
     if (isSegmentClearCached(x, eyeY, z, player.posX + px, sy, player.posZ + pz, losBuffer)) {
-      out.visible = true;
-      out.pointX = player.posX + px;
-      out.pointY = sy;
-      out.pointZ = player.posZ + pz;
-      out.distance = dist;
-      return out;
+      if (clearCount === 0) {
+        out.pointX = player.posX + px;
+        out.pointY = sy;
+        out.pointZ = player.posZ + pz;
+      }
+      clearCount++;
     }
     if (isSegmentClearCached(x, eyeY, z, player.posX - px, sy, player.posZ - pz, losBuffer)) {
-      out.visible = true;
-      out.pointX = player.posX - px;
-      out.pointY = sy;
-      out.pointZ = player.posZ - pz;
-      out.distance = dist;
-      return out;
+      if (clearCount === 0) {
+        out.pointX = player.posX - px;
+        out.pointY = sy;
+        out.pointZ = player.posZ - pz;
+      }
+      clearCount++;
     }
+  }
+
+  if (clearCount > 0) {
+    out.visible = true;
+    out.distance = dist;
+    out.exposureFraction = clearCount / totalRays;
   }
 
   return out;

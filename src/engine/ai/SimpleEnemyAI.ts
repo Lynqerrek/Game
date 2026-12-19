@@ -22,7 +22,12 @@ import type {
   SimpleEnemyAIOptions,
   Vec2,
 } from './types';
-import { detectPlayer, hasLineOfSight3D } from './vision';
+import {
+  collectVisionBlockersInBox,
+  detectPlayer,
+  hasLineOfSight3D,
+  raycastVisionDistance,
+} from './vision';
 import type { EnemyMeshHandle, EnemyVisualMood } from '../scene/enemyMesh';
 import type { ColliderBox, SceneDoor } from '../types';
 
@@ -98,6 +103,9 @@ export class SimpleEnemyAI {
     rightBlocked: false,
     awareness: 0,
     peripheralVisible: false,
+    hasLeadTarget: false,
+    leadX: 0,
+    leadZ: 0,
   };
   private prevState: EnemyAIState = 'patrol';
   private awareness = 0;
@@ -105,6 +113,15 @@ export class SimpleEnemyAI {
   private lastGlimpseX = 0;
   private lastGlimpseY = 0;
   private lastGlimpseZ = 0;
+  private spotStareTimer = 0;
+  private lastSeenLeadTimer = 0;
+  private lastSeenLeadX = 0;
+  private lastSeenLeadZ = 0;
+  private lastCanAttack = false;
+  private lastDistToPlayer = Infinity;
+  private readonly doorPeekScratch = { x: 0, z: 0 };
+  private readonly fovRayDists = new Float32Array(65);
+  private fovRayTimer = 0;
   private sideProbeTimer = 0;
   private sideLeftBlocked = false;
   private sideRightBlocked = false;
@@ -231,6 +248,7 @@ export class SimpleEnemyAI {
       eyeBlink: 0,
       eyeFocus: 0,
       eyeAwareness: 0,
+      isSpotStaring: false,
       canAttack: false,
       ghostMode: this.ghostMode,
       distanceToPlayer: Infinity,
@@ -397,11 +415,25 @@ export class SimpleEnemyAI {
     this.lastKnownY = this.navGrid.resolveGroundY(this.lastKnownX, noiseZ, rawY);
     this.lastKnownZ = clamp(noiseZ, this.config.arenaMin, this.config.arenaMax);
     this.sawPlayerHide = false;
-    const noisePitch = -Math.atan2(
-      this.lastKnownY + 0.35 - (this.y + this.config.eyeHeight),
-      Math.max(0.4, Math.hypot(noiseX - this.x, noiseZ - this.z)),
-    );
-    this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.65, noisePitch);
+    if (isItemImpact) {
+      // Look right at the fallen/bounced object before sweeping the room
+      this.gaze.triggerItemGlance(
+        this.lastKnownX,
+        this.lastKnownY + 0.12,
+        this.lastKnownZ,
+        this.x,
+        this.y,
+        this.z,
+        this.config.eyeHeight,
+        0.65,
+      );
+    } else {
+      const noisePitch = -Math.atan2(
+        this.lastKnownY + 0.35 - (this.y + this.config.eyeHeight),
+        Math.max(0.4, Math.hypot(noiseX - this.x, noiseZ - this.z)),
+      );
+      this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.65, noisePitch);
+    }
     this.gaze.triggerBlink();
     this.enterSearchState(false);
     return true;
@@ -466,11 +498,21 @@ export class SimpleEnemyAI {
     this.gazeResult.eyeBlink = 0;
     this.gazeResult.eyeFocus = 0;
     this.gazeResult.eyeAwareness = 0;
+    this.gazeResult.eyeSpotShock = 0;
+    this.gazeResult.eyeTired = 0;
     this.awareness = 0;
     this.peripheralSeen = false;
     this.lastGlimpseX = this.x;
     this.lastGlimpseY = 0;
     this.lastGlimpseZ = this.z;
+    this.spotStareTimer = 0;
+    this.lastSeenLeadTimer = 0;
+    this.lastSeenLeadX = this.x;
+    this.lastSeenLeadZ = this.z;
+    this.lastCanAttack = false;
+    this.lastDistToPlayer = Infinity;
+    this.fovRayTimer = 0;
+    this.fovRayDists.fill(this.config.sightRangeStand);
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
     }
@@ -531,6 +573,19 @@ export class SimpleEnemyAI {
       }
     }
 
+    if (this.spotStareTimer > 0) {
+      this.spotStareTimer = Math.max(0, this.spotStareTimer - dt);
+    }
+    if (this.lastSeenLeadTimer > 0) {
+      this.lastSeenLeadTimer = Math.max(0, this.lastSeenLeadTimer - dt);
+    }
+
+    const blinkBlocked =
+      this.state === 'chase'
+        ? 0
+        : this.gaze.isRefocusingAfterBlink()
+          ? 1.0
+          : this.gaze.getEyeBlink();
     const vision = this.ghostMode
       ? ((this.visionResult.visible = false),
         (this.visionResult.distance = Infinity),
@@ -546,7 +601,7 @@ export class SimpleEnemyAI {
           this.config,
           this.visionResult,
           this.gaze.getEyePitch(),
-          this.state === 'chase' ? 0 : this.gaze.getEyeBlink(),
+          blinkBlocked,
         );
 
     const playerIgnoredUnreachable =
@@ -566,7 +621,21 @@ export class SimpleEnemyAI {
         : 0;
       const angleRad = vision.angleRad ?? 0;
       const fovea = vision.foveaFactor ?? 1;
+      const exposure = vision.exposureFraction ?? 1;
       const dist = vision.distance;
+
+      // Eye-contact reaction: if the player stares straight back into her eyes from <= 10m
+      let eyeContactBoost = 1.0;
+      if (Number.isFinite(player.lookYaw) && dist > 0.2 && dist <= 10.0) {
+        const toEnemyYaw = Math.atan2(this.x - player.posX, this.z - player.posZ);
+        let diff = toEnemyYaw - (player.lookYaw as number);
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= 0.36) {
+          eyeContactBoost = 1.55;
+        }
+      }
+
       const isCloseOrFovea =
         this.state === 'chase' ||
         (!player.isCrouched && dist <= 5.5) ||
@@ -577,16 +646,21 @@ export class SimpleEnemyAI {
         this.awareness = 1;
         lockedVisible = true;
       } else {
-        // Fair peripheral / long-range crouch vision: builds suspicion instead of instant lock
-        // Moving across her edge vision catches her eye faster; staying still crouched buys time.
+        // Fair peripheral / long-range crouch vision scaled by exposure, angle, distance, motion, and eye contact
         const maxSight = player.isCrouched
           ? Math.max(1, this.config.sightRangeCrouch)
           : Math.max(1, this.config.sightRangeStand);
         const distNorm = clamp(1.18 - dist / maxSight, 0.30, 1.15);
         const angleFactor = 0.48 + fovea * 0.92;
         const postureFactor = player.isCrouched ? 0.58 : 1.0;
-        const moveFactor = clamp(0.62 + playerSpeed * 0.42, 0.62, 1.55);
-        const buildRate = 1.45 * distNorm * angleFactor * postureFactor * moveFactor;
+        const exposureFactor = 0.38 + 0.62 * clamp(exposure, 0, 1);
+        // Motion-vs-stillness contrast: dead-still crouch is forgiving; fast running/vaulting spikes detection
+        const moveFactor =
+          player.isCrouched && playerSpeed < 0.25
+            ? 0.35
+            : clamp(0.55 + playerSpeed * 0.45, 0.55, 1.85);
+        const buildRate =
+          1.45 * distNorm * angleFactor * postureFactor * exposureFactor * moveFactor * eyeContactBoost;
         this.awareness = Math.min(1, this.awareness + buildRate * dt);
         this.lastGlimpseX = player.posX;
         this.lastGlimpseY = vision.pointY;
@@ -616,10 +690,14 @@ export class SimpleEnemyAI {
       this.lastKnownZ = player.posZ;
       this.timeSinceSeen = 0;
       this.sawPlayerHide = false;
+      this.lastSeenLeadTimer = 0;
       if (this.state !== 'chase') {
         this.state = 'chase';
         this.unreachableTimer = 0;
         this.clearPath();
+        // Look first, then chase: freeze feet briefly to lock wide eyes onto the player
+        this.spotStareTimer = vision.distance <= 1.3 ? 0.16 : 0.42;
+        this.gaze.triggerSpotShock();
       }
       this.searchTimer = 0;
       this.searchArrived = false;
@@ -628,6 +706,23 @@ export class SimpleEnemyAI {
       this.searchSubPauseTimer = 0;
       this.pauseTimer = 0;
     } else if (this.state === 'chase') {
+      if (this.timeSinceSeen === 0 && this.lastPlayerValid) {
+        // Compute exit-velocity lead point so eyes track slightly past the corner they ran behind
+        const spd = Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ);
+        if (spd > 0.35 && spd < 8) {
+          this.lastSeenLeadX = clamp(
+            this.lastKnownX + (this.lastPlayerVelX / spd) * 1.4,
+            this.config.arenaMin,
+            this.config.arenaMax,
+          );
+          this.lastSeenLeadZ = clamp(
+            this.lastKnownZ + (this.lastPlayerVelZ / spd) * 1.4,
+            this.config.arenaMin,
+            this.config.arenaMax,
+          );
+          this.lastSeenLeadTimer = 0.48;
+        }
+      }
       this.timeSinceSeen += dt;
       if (this.ghostMode) {
         this.sawPlayerHide = false;
@@ -804,6 +899,9 @@ export class SimpleEnemyAI {
     gi.rightBlocked = this.sideRightBlocked;
     gi.awareness = this.awareness;
     gi.peripheralVisible = this.peripheralSeen;
+    gi.hasLeadTarget = this.lastSeenLeadTimer > 0;
+    gi.leadX = this.lastSeenLeadX;
+    gi.leadZ = this.lastSeenLeadZ;
 
     this.gaze.update(gi, this.gazeResult);
     this.prevState = this.state;
@@ -812,6 +910,7 @@ export class SimpleEnemyAI {
       Number.isFinite(player.posX) && Number.isFinite(player.posZ)
         ? Math.hypot(player.posX - this.x, player.posZ - this.z)
         : Infinity;
+    this.lastDistToPlayer = distToPlayer;
     const verticalOverlap =
       Number.isFinite(player.feetY) && Math.abs(player.feetY - this.y) <= 1.25;
     const canAttack =
@@ -820,6 +919,16 @@ export class SimpleEnemyAI {
       !player.isHidden &&
       verticalOverlap &&
       distToPlayer <= this.config.canAttackDistance;
+    this.lastCanAttack = canAttack;
+
+    // Update wall/closed-door clipped floor FOV cone rays (throttled ~20Hz, zero allocation)
+    if (this.mesh && this.enabled) {
+      this.fovRayTimer -= dt;
+      if (this.fovRayTimer <= 0) {
+        this.fovRayTimer = 0.05;
+        this.updateFovRays();
+      }
+    }
 
     // Smooth visual vertical glide over stair risers (capped rate prevents vertical pops)
     const yDiff = this.y - this.visualY;
@@ -943,6 +1052,14 @@ export class SimpleEnemyAI {
     const dz = targetZ - this.z;
     const distSq = dx * dx + dz * dz;
     const dyAbs = Math.abs(targetY - this.y);
+
+    // Look-first stare pause: hold ground and lock body/eyes straight onto the target before sprinting
+    if (this.spotStareTimer > 0) {
+      const targetYaw = Math.atan2(dx, dz);
+      this.yaw = approachAngle(this.yaw, targetYaw, this.config.turnRateChase * 1.15 * dt);
+      this.stuckTimer = 0;
+      return;
+    }
 
     if (distSq <= this.config.chaseStopDistance * this.config.chaseStopDistance && dyAbs <= 0.8) {
       const targetYaw = Math.atan2(dx, dz);
@@ -1316,7 +1433,27 @@ export class SimpleEnemyAI {
     let moveAngle = Math.atan2(dx, dz);
 
     if (this.config.autoOpenDoors && this.doors.length > 0) {
-      tryOpenDoorAhead(this.x, this.z, moveAngle, this.doors, this.config.doorOpenRange);
+      if (
+        tryOpenDoorAhead(
+          this.x,
+          this.z,
+          moveAngle,
+          this.doors,
+          this.config.doorOpenRange,
+          this.doorPeekScratch,
+        ) &&
+        this.state !== 'chase'
+      ) {
+        // Sightline-aware door peek: pre-aim eyes into the room interior away from the hinge
+        this.gaze.triggerGlanceToward(
+          this.doorPeekScratch.x,
+          this.doorPeekScratch.z,
+          this.x,
+          this.z,
+          0.6,
+          0.02,
+        );
+      }
     }
 
     // Two-stage slope-aware forward probe:
@@ -1493,15 +1630,51 @@ export class SimpleEnemyAI {
     this.snapshot.eyeBlink = this.gazeResult.eyeBlink;
     this.snapshot.eyeFocus = this.gazeResult.eyeFocus;
     this.snapshot.eyeAwareness = this.awareness;
+    this.snapshot.isSpotStaring = this.spotStareTimer > 0;
     this.snapshot.canAttack = canAttack;
     this.snapshot.ghostMode = this.ghostMode;
     this.snapshot.distanceToPlayer = distanceToPlayer;
     return this.snapshot;
   }
 
+  private updateFovRays(): void {
+    if (!this.mesh) return;
+    const sightRange = this.config.sightRangeStand;
+    const eyeY = this.y + this.config.eyeHeight;
+    collectVisionBlockersInBox(
+      this.x - sightRange,
+      this.x + sightRange,
+      this.y + 0.2,
+      eyeY + 0.3,
+      this.z - sightRange,
+      this.z + sightRange,
+      this.colliders,
+      this.losColliders,
+    );
+    const gazeYaw = this.gaze.getGazeYaw(this.yaw);
+    const halfFov = this.config.fovHalfAngleRad;
+    for (let i = 0; i < 65; i++) {
+      const ang = gazeYaw + ((i / 64) * 2 - 1) * halfFov;
+      this.fovRayDists[i] = raycastVisionDistance(
+        this.x,
+        eyeY,
+        this.z,
+        Math.sin(ang),
+        Math.cos(ang),
+        sightRange,
+        this.losColliders,
+      );
+    }
+    this.mesh.setFovRays(this.fovRayDists);
+  }
+
   private syncMesh(): void {
     if (!this.mesh) return;
     const mood: EnemyVisualMood = this.state === 'disabled' ? 'idle' : this.state;
+    const convergence =
+      this.state === 'chase' && Number.isFinite(this.lastDistToPlayer)
+        ? clamp(1 - (this.lastDistToPlayer - 0.6) / 1.8, 0, 1)
+        : 0;
     this.mesh.setPose(
       this.x,
       this.visualY,
@@ -1513,6 +1686,10 @@ export class SimpleEnemyAI {
       this.gazeResult.eyeBlink,
       this.gazeResult.eyeFocus,
       this.awareness,
+      this.gaze.getSpotShock(),
+      convergence,
+      this.gaze.getTiredness(),
+      this.lastCanAttack,
     );
   }
 }

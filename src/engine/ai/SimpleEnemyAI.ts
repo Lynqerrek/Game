@@ -90,6 +90,7 @@ export class SimpleEnemyAI {
   private state: EnemyAIState;
   private x = 0;
   private y = 0;
+  private visualY = 0;
   private z = 0;
   private yaw = 0;
   private elapsed = 0;
@@ -138,6 +139,7 @@ export class SimpleEnemyAI {
 
   private pathIndex = 0;
   private pathGoalX = Number.NaN;
+  private pathGoalY = Number.NaN;
   private pathGoalZ = Number.NaN;
   private repathTimer = 0;
   private stuckTimer = 0;
@@ -362,6 +364,7 @@ export class SimpleEnemyAI {
     const start = this.waypoints[0];
     this.x = start.x;
     this.y = 0;
+    this.visualY = 0;
     this.z = start.z;
     this.elapsed = 0;
     this.waypointLastVisited.fill(-999);
@@ -654,6 +657,17 @@ export class SimpleEnemyAI {
       verticalOverlap &&
       distToPlayer <= this.config.canAttackDistance;
 
+    // Smooth visual vertical glide over stair risers (keeps authoritative `this.y` exact)
+    if (Math.abs(this.y - this.visualY) > 1.2) {
+      this.visualY = this.y;
+    } else {
+      const yAlpha = 1 - Math.exp(-dt * 14);
+      this.visualY += (this.y - this.visualY) * yAlpha;
+      if (Math.abs(this.y - this.visualY) < 0.002) {
+        this.visualY = this.y;
+      }
+    }
+
     this.syncMesh();
     return this.fillSnapshot(canAttack, distToPlayer);
   }
@@ -843,6 +857,7 @@ export class SimpleEnemyAI {
           this.lastKnownZ,
           this.config.searchSweepRadius,
           angleHint,
+          this.lastKnownY,
         );
         this.searchSubPauseTimer = 0;
         this.stuckTimer = 0;
@@ -987,6 +1002,7 @@ export class SimpleEnemyAI {
     this.path.length = 0;
     this.pathIndex = 0;
     this.pathGoalX = Number.NaN;
+    this.pathGoalY = Number.NaN;
     this.pathGoalZ = Number.NaN;
     this.goalUnwalkable = false;
     this.repathTimer = 0;
@@ -998,16 +1014,36 @@ export class SimpleEnemyAI {
         ? (goalX - this.pathGoalX) * (goalX - this.pathGoalX) +
           (goalZ - this.pathGoalZ) * (goalZ - this.pathGoalZ)
         : Infinity;
+    const goalDy = Number.isFinite(this.pathGoalY) ? Math.abs(goalY - this.pathGoalY) : Infinity;
 
     const exhausted = this.pathIndex >= this.path.length;
-    if ((!exhausted || this.goalUnwalkable) && this.repathTimer > 0 && goalShiftSq < 0.35 * 0.35) {
+    if (
+      (!exhausted || this.goalUnwalkable) &&
+      this.repathTimer > 0 &&
+      goalShiftSq < 0.35 * 0.35 &&
+      goalDy < 0.25
+    ) {
       return;
     }
 
     this.goalUnwalkable = !this.navGrid.isWorldWalkable(goalX, goalZ, goalY);
     this.navGrid.findPath(this.x, this.z, goalX, goalZ, this.y, this.path, goalY);
     this.pathIndex = 0;
+
+    // Skip leading nodes already within arrival reach (never skip hairpin corners through walls/stairs)
+    while (this.pathIndex + 1 < this.path.length) {
+      const a = this.path[this.pathIndex];
+      const dax = a.x - this.x;
+      const daz = a.z - this.z;
+      if (dax * dax + daz * daz <= 0.34 * 0.34) {
+        this.pathIndex++;
+        continue;
+      }
+      break;
+    }
+
     this.pathGoalX = goalX;
+    this.pathGoalY = goalY;
     this.pathGoalZ = goalZ;
     this.repathTimer = repathInterval;
   }
@@ -1028,12 +1064,12 @@ export class SimpleEnemyAI {
       const ndx = node.x - this.x;
       const ndz = node.z - this.z;
       const isLast = this.pathIndex === this.path.length - 1;
-      const reach = isLast ? (this.goalUnwalkable ? 0.24 : 0.14) : 0.32;
+      const reach = isLast ? (this.goalUnwalkable ? 0.24 : 0.16) : 0.34;
       if (ndx * ndx + ndz * ndz <= reach * reach) {
         this.pathIndex++;
-      } else {
-        break;
+        continue;
       }
+      break;
     }
 
     if (this.pathIndex >= this.path.length) {
@@ -1048,20 +1084,21 @@ export class SimpleEnemyAI {
 
     const directClear =
       !this.goalUnwalkable &&
-      Math.abs(goalY - this.y) <= 0.24 &&
       this.pathIndex < this.path.length - 1 &&
-      isSegmentClearForEnemy(
-        this.x,
-        this.z,
-        goalX,
-        goalZ,
-        this.y,
-        this.config.radius + this.config.navAgentMargin,
-        this.colliders,
-        this.nearbyColliders,
-        this.config,
-        this.doorColliders,
-      );
+      (Math.abs(goalY - this.y) <= 0.24
+        ? isSegmentClearForEnemy(
+            this.x,
+            this.z,
+            goalX,
+            goalZ,
+            this.y,
+            this.config.radius + this.config.navAgentMargin,
+            this.colliders,
+            this.nearbyColliders,
+            this.config,
+            this.doorColliders,
+          ) && this.navGrid.isSegmentWalkableSlope(this.x, this.z, this.y, goalX, goalZ, goalY)
+        : this.navGrid.isSegmentWalkableSlope(this.x, this.z, this.y, goalX, goalZ, goalY));
 
     const tx = directClear ? goalX : activeTarget.x;
     const tz = directClear ? goalZ : activeTarget.z;
@@ -1088,37 +1125,74 @@ export class SimpleEnemyAI {
       tryOpenDoorAhead(this.x, this.z, moveAngle, this.doors, this.config.doorOpenRange);
     }
 
-    const probeDist = Math.min(0.62, Math.max(0.30, dist));
-    const fwdX = Math.sin(moveAngle);
-    const fwdZ = Math.cos(moveAngle);
-
-    if (
-      isCircleBlockedForEnemy(
-        this.x + fwdX * probeDist,
-        this.z + fwdZ * probeDist,
+    // Two-stage slope-aware forward probe:
+    // Checks step-up height at 0.30m first so upcoming stair treads are never misread as solid walls.
+    const probeDirBlocked = (angle: number): boolean => {
+      const sx = Math.sin(angle);
+      const sz = Math.cos(angle);
+      const nearDist = Math.min(0.32, Math.max(0.20, dist));
+      const nx = this.x + sx * nearDist;
+      const nz = this.z + sz * nearDist;
+      const nearSupportY = findEnemySupportY(
+        nx,
+        nz,
         this.y,
-        this.config.radius,
         this.colliders,
         this.nearbyColliders,
         this.config,
         this.doorColliders,
-      )
-    ) {
+      );
+      if (nearSupportY < this.y - 0.55) return true;
+      const stepY = nearSupportY <= this.y + this.config.stepClearance ? Math.max(this.y, nearSupportY) : this.y;
+      if (
+        isCircleBlockedForEnemy(
+          nx,
+          nz,
+          stepY,
+          this.config.radius,
+          this.colliders,
+          this.nearbyColliders,
+          this.config,
+          this.doorColliders,
+        )
+      ) {
+        return true;
+      }
+
+      const farDist = Math.min(0.58, dist);
+      if (farDist > nearDist + 0.08) {
+        const fx = this.x + sx * farDist;
+        const fz = this.z + sz * farDist;
+        const farSupportY = findEnemySupportY(
+          fx,
+          fz,
+          stepY,
+          this.colliders,
+          this.nearbyColliders,
+          this.config,
+          this.doorColliders,
+        );
+        if (farSupportY < stepY - 0.55) return true;
+        const farStepY = farSupportY <= stepY + this.config.stepClearance ? Math.max(stepY, farSupportY) : stepY;
+        return isCircleBlockedForEnemy(
+          fx,
+          fz,
+          farStepY,
+          this.config.radius,
+          this.colliders,
+          this.nearbyColliders,
+          this.config,
+          this.doorColliders,
+        );
+      }
+      return false;
+    };
+
+    if (probeDirBlocked(moveAngle)) {
       let foundClear = false;
       for (let i = 0; i < STEER_ANGLE_OFFSETS.length; i++) {
         const cand = moveAngle + STEER_ANGLE_OFFSETS[i] * this.avoidSide;
-        if (
-          !isCircleBlockedForEnemy(
-            this.x + Math.sin(cand) * probeDist,
-            this.z + Math.cos(cand) * probeDist,
-            this.y,
-            this.config.radius,
-            this.colliders,
-            this.nearbyColliders,
-            this.config,
-            this.doorColliders,
-          )
-        ) {
+        if (!probeDirBlocked(cand)) {
           moveAngle = cand;
           foundClear = true;
           break;
@@ -1135,14 +1209,34 @@ export class SimpleEnemyAI {
 
     const step = Math.min(speed * dt, dist);
     const prevX = this.x;
+    const prevY = this.y;
     const prevZ = this.z;
-    this.posScratch.x = this.x + Math.sin(moveAngle) * step;
-    this.posScratch.y = this.y;
-    this.posScratch.z = this.z + Math.cos(moveAngle) * step;
+    const candX = this.x + Math.sin(moveAngle) * step;
+    const candZ = this.z + Math.cos(moveAngle) * step;
+
+    // Pre-sample step height before collision resolution so the capsule clears upcoming stair lips
+    // instead of getting shoved sideways/backward on the first frame of a riser.
+    const preSupportY = findEnemySupportY(
+      candX,
+      candZ,
+      this.y,
+      this.colliders,
+      this.nearbyColliders,
+      this.config,
+      this.doorColliders,
+    );
+    const resolveY =
+      preSupportY >= this.y - 0.55 && preSupportY <= this.y + this.config.stepClearance
+        ? Math.max(this.y, preSupportY)
+        : this.y;
+
+    this.posScratch.x = candX;
+    this.posScratch.y = resolveY;
+    this.posScratch.z = candZ;
 
     resolveEnemyCollisions(this.posScratch, this.colliders, this.nearbyColliders, this.config);
 
-    // Sample walkable stair/balcony support surface; refuse to step off sheer ledges
+    // Final support verification after resolution; refuse to step off sheer balcony ledges
     const nextSupportY = findEnemySupportY(
       this.posScratch.x,
       this.posScratch.z,
@@ -1165,14 +1259,15 @@ export class SimpleEnemyAI {
     this.y = nextSupportY;
 
     const actualDist = Math.hypot(this.x - prevX, this.z - prevZ);
+    const movedUpOrDown = Math.abs(this.y - prevY) > 0.05;
 
-    if (actualDist < step * 0.28) {
+    if (!movedUpOrDown && actualDist < step * 0.28) {
       this.stuckTimer += dt;
       if (this.stuckTimer > 0.45) {
         this.repathTimer = 0;
       }
     } else {
-      this.stuckTimer = Math.max(0, this.stuckTimer - dt * 0.6);
+      this.stuckTimer = Math.max(0, this.stuckTimer - dt * 0.65);
     }
     return actualDist;
   }
@@ -1200,7 +1295,7 @@ export class SimpleEnemyAI {
     const mood: EnemyVisualMood = this.state === 'disabled' ? 'idle' : this.state;
     this.mesh.setPose(
       this.x,
-      this.y,
+      this.visualY,
       this.z,
       this.yaw,
       mood,

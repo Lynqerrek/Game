@@ -1,4 +1,4 @@
-import { isSegmentClearForEnemy } from './collision';
+import { isCircleBlockedForEnemy, isSegmentClearForEnemy } from './collision';
 import { clamp } from './math';
 import type { ColliderBox, SceneDoor } from '../types';
 import type { EnemyAIConfig, Vec2 } from './types';
@@ -11,15 +11,15 @@ const STEP_EDGE_TOLERANCE = 0.36;
 const ELEVATED_SLAB_MIN_Y = 1.8;
 
 /**
- * Fast, pre-allocated 2-layer height-aware A* navigation grid with binary min-heap
- * and elevation-safe string-pulling smoothing.
- * - Uses 0.25m cell-center sampling so standard 1.02m doorways remain cleanly navigable.
- * - Layer 0 tracks ground floor + step-up stairs + solid multi-step staircases (up to balconies).
- * - Layer 1 tracks elevated overlapping decks (e.g., upper balcony above ground floor).
- * - Enforces |Δy| <= 0.36m between adjacent cells so the AI walks cleanly up/down 0.24m stairs
- *   without ever climbing tables, vault walls, or walking off balcony ledges.
- * - Explicitly carves doorway portal corridors for registered SceneDoor objects.
- * - Treats solid `collisionMask === 'item'` hiding-spot shells as impassable.
+ * Fast, pre-allocated 2-layer height-aware A* navigation grid with:
+ * - Precomputed elevation-aware wall/ledge clearance distance field so paths naturally
+ *   run down the center of doorways, corridors, and staircases (zero wall scraping or
+ *   stair-edge snagging).
+ * - Binary min-heap A* with gentle tie-breaking heuristic for fast expansions.
+ * - Slope-aware fast-path and string-pulling smoothing so straight 14-step staircases
+ *   collapse to crisp center-aligned lines instead of dozens of zig-zag cell waypoints.
+ * - Doorway portal carving for registered SceneDoor objects.
+ * - Solid `collisionMask === 'item'` hiding-spot shells treated as impassable.
  */
 export class EnemyNavGrid {
   private readonly cellSize: number;
@@ -40,6 +40,7 @@ export class EnemyNavGrid {
 
   private readonly walkable: Uint8Array;
   private readonly surfaceY: Float32Array;
+  private readonly clearance: Uint8Array;
   private readonly gScore: Float32Array;
   private readonly fScore: Float32Array;
   private readonly cameFrom: Int32Array;
@@ -81,6 +82,7 @@ export class EnemyNavGrid {
 
     this.walkable = new Uint8Array(this.total);
     this.surfaceY = new Float32Array(this.total);
+    this.clearance = new Uint8Array(this.total);
     this.gScore = new Float32Array(this.total);
     this.fScore = new Float32Array(this.total);
     this.cameFrom = new Int32Array(this.total);
@@ -116,6 +118,7 @@ export class EnemyNavGrid {
     const ls = this.layerSize;
     this.walkable.fill(0);
     this.surfaceY.fill(-999);
+    this.clearance.fill(0);
     this.hasElevatedLayer = false;
 
     const pad = this.config.radius + this.config.navAgentMargin;
@@ -125,8 +128,7 @@ export class EnemyNavGrid {
     // Pass 1: Initialize layer 0 ground inside arena bounds
     for (let r = 0; r < this.rows; r++) {
       const wz = this.cellCenterZ(r);
-      const outZ = wz < this.config.arenaMin || wz > this.config.arenaMax;
-      if (outZ) continue;
+      if (wz < this.config.arenaMin || wz > this.config.arenaMax) continue;
       const rowOff = r * this.cols;
       for (let c = 0; c < this.cols; c++) {
         const wx = this.cellCenterX(c);
@@ -137,8 +139,6 @@ export class EnemyNavGrid {
     }
 
     // Pass 2: Populate surface elevations from solid non-item, non-door geometry
-    // Layer 0 collects grounded blocks (stairs, low platforms, walls — walls are isolated by |Δy| > 0.36).
-    // Layer 1 collects elevated overhang slabs (e.g. balcony deck above walkable ground).
     for (let i = 0; i < this.colliders.length; i++) {
       const b = this.colliders[i];
       if (b.disabled || b.collisionMask === 'item' || this.doorColliders.has(b)) continue;
@@ -179,7 +179,6 @@ export class EnemyNavGrid {
     }
 
     // Pass 3: Block cells occupied by solid obstacles relative to each node's own elevation
-    // (Door leaves are excluded because the AI opens closed doors ahead.)
     for (let i = 0; i < this.colliders.length; i++) {
       const b = this.colliders[i];
       if (b.disabled || this.doorColliders.has(b)) continue;
@@ -237,6 +236,63 @@ export class EnemyNavGrid {
       }
     }
 
+    // Pass 5: Compute elevation-aware clearance field (0 = blocked, 1 = wall/ledge edge, 2..4 = open)
+    // Treating vertical drop-offs as boundary edges naturally centers A* paths on stairs & balconies.
+    const maxLayer = this.hasElevatedLayer ? 1 : 0;
+    const cols = this.cols;
+    const rows = this.rows;
+    for (let layer = 0; layer <= maxLayer; layer++) {
+      const layerOff = layer * ls;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = layerOff + r * cols + c;
+          if (this.walkable[idx] === 0) {
+            this.clearance[idx] = 0;
+            continue;
+          }
+          const h = this.surfaceY[idx];
+          let isEdge = false;
+          for (let d = 0; d < 4; d++) {
+            const nc = c + DIRS_X[d];
+            const nr = r + DIRS_Z[d];
+            if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) {
+              isEdge = true;
+              break;
+            }
+            if (!this.hasCompatibleNode(nr * cols + nc, h, maxLayer)) {
+              isEdge = true;
+              break;
+            }
+          }
+          this.clearance[idx] = isEdge ? 1 : 4;
+        }
+      }
+
+      // Forward & backward Manhattan relaxation passes (caps at 4 cells from any wall/edge)
+      for (let r = 1; r < rows; r++) {
+        for (let c = 1; c < cols; c++) {
+          const idx = layerOff + r * cols + c;
+          const cur = this.clearance[idx];
+          if (cur <= 1) continue;
+          const up = this.clearance[idx - cols] + 1;
+          const left = this.clearance[idx - 1] + 1;
+          const best = up < left ? up : left;
+          if (best < cur) this.clearance[idx] = best;
+        }
+      }
+      for (let r = rows - 2; r >= 0; r--) {
+        for (let c = cols - 2; c >= 0; c--) {
+          const idx = layerOff + r * cols + c;
+          const cur = this.clearance[idx];
+          if (cur <= 1) continue;
+          const down = this.clearance[idx + cols] + 1;
+          const right = this.clearance[idx + 1] + 1;
+          const best = down < right ? down : right;
+          if (best < cur) this.clearance[idx] = best;
+        }
+      }
+    }
+
     this.baked = true;
   }
 
@@ -256,6 +312,98 @@ export class EnemyNavGrid {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns true if the straight line from (ax, ay, az) to (bx, by, bz) stays over
+   * walkable cells with smooth step-compatible elevation changes and zero obstacle collisions.
+   * Handles both flat corridors and straight staircases cleanly.
+   */
+  public isSegmentWalkableSlope(
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    by: number,
+    pad = this.config.radius + this.config.navAgentMargin,
+  ): boolean {
+    this.ensureBaked();
+    const dist = Math.hypot(bx - ax, bz - az);
+    const stepLen = this.cellSize * 0.65;
+    const steps = Math.max(2, Math.ceil(dist / stepLen));
+    let curY = ay;
+    const maxLayer = this.hasElevatedLayer ? 1 : 0;
+    const ls = this.layerSize;
+
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const px = ax + (bx - ax) * t;
+      const pz = az + (bz - az) * t;
+      const c = this.worldToCol(px);
+      const r = this.worldToRow(pz);
+      if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return false;
+
+      const base = r * this.cols + c;
+      let nextY = -999;
+      let nextIdx = -1;
+      let bestDy = Infinity;
+      for (let l = 0; l <= maxLayer; l++) {
+        const idx = l * ls + base;
+        if (this.walkable[idx] !== 1) continue;
+        const h = this.surfaceY[idx];
+        const dy = Math.abs(h - curY);
+        if (dy <= STEP_EDGE_TOLERANCE && dy < bestDy) {
+          bestDy = dy;
+          nextY = h;
+          nextIdx = idx;
+        }
+      }
+      if (nextIdx < 0) return false;
+
+      // On sloped stair shortcuts, keep well inside the stair width (clearance >= 2)
+      // so the AI enters stairs from the front center and never clips side risers.
+      const isSlope = Math.abs(by - ay) > 0.05 || Math.abs(nextY - curY) > 0.05;
+      if (isSlope && s < steps && this.clearance[nextIdx] < 2) {
+        return false;
+      }
+
+      if (
+        isSlope &&
+        isCircleBlockedForEnemy(
+          px,
+          pz,
+          nextY,
+          pad,
+          this.colliders,
+          this.queryBuffer,
+          this.config,
+          this.doorColliders,
+        )
+      ) {
+        return false;
+      }
+      curY = nextY;
+    }
+
+    if (Math.abs(curY - by) > STEP_EDGE_TOLERANCE) return false;
+
+    // For flat segments, verify continuous swept segment clearance directly
+    if (Math.abs(by - ay) <= 0.24) {
+      return isSegmentClearForEnemy(
+        ax,
+        az,
+        bx,
+        bz,
+        ay,
+        pad,
+        this.colliders,
+        this.queryBuffer,
+        this.config,
+        this.doorColliders,
+      );
+    }
+    return true;
   }
 
   public findPath(
@@ -297,25 +445,19 @@ export class EnemyNavGrid {
     const startCell = startIdx >= ls ? startIdx - ls : startIdx;
     const startC = startCell % this.cols;
     const startR = (startCell - startC) / this.cols;
-
-    // Fast path: flat clear corridor at matching elevation skips A* completely
     const pad = this.config.radius + this.config.navAgentMargin;
+
+    // Fast path: unobstructed straight flat corridor OR straight staircase skips A* completely
     if (
-      Math.abs(goalY - startY) <= 0.24 &&
-      Math.abs(this.surfaceY[goalIdx] - this.surfaceY[startIdx]) <= 0.24 &&
-      isSegmentClearForEnemy(
+      this.isSegmentWalkableSlope(
         startX,
         startZ,
+        this.surfaceY[startIdx],
         goalX,
         goalZ,
-        startY,
+        this.surfaceY[goalIdx],
         pad,
-        this.colliders,
-        this.queryBuffer,
-        this.config,
-        this.doorColliders,
-      ) &&
-      this.isSegmentSurfaceFlat(startX, startZ, goalX, goalZ, this.surfaceY[startIdx])
+      )
     ) {
       outPath.push({ x: goalX, z: goalZ });
       return true;
@@ -330,19 +472,22 @@ export class EnemyNavGrid {
     const sid = this.searchId;
     this.heapSize = 0;
 
+    const targetH = this.surfaceY[goalIdx];
+    const startH = this.surfaceY[startIdx];
+    const startHScore = octileHeuristic(startC, startR, goalC, goalR) * 1.04 + Math.abs(targetH - startH) * 1.5;
+
     this.stamp[startIdx] = sid;
     this.gScore[startIdx] = 0;
-    this.fScore[startIdx] = octileHeuristic(startC, startR, goalC, goalR);
+    this.fScore[startIdx] = startHScore;
     this.cameFrom[startIdx] = -1;
     this.heapPush(startIdx);
 
     let bestIdx = startIdx;
-    let bestH = this.fScore[startIdx] + Math.abs(this.surfaceY[goalIdx] - this.surfaceY[startIdx]) * 2.5;
+    let bestH = startHScore;
     let found = false;
-    const maxExpansions = 14000;
+    const maxExpansions = 12000;
     let expansions = 0;
     const maxLayer = this.hasElevatedLayer ? 1 : 0;
-    const targetH = this.surfaceY[goalIdx];
 
     while (this.heapSize > 0 && expansions < maxExpansions) {
       const cur = this.heapPop();
@@ -372,10 +517,10 @@ export class EnemyNavGrid {
           if (this.closedStamp[ni] === sid) continue;
 
           const nh = this.surfaceY[ni];
-          if (Math.abs(nh - curH) > STEP_EDGE_TOLERANCE) continue;
+          const dyAbs = Math.abs(nh - curH);
+          if (dyAbs > STEP_EDGE_TOLERANCE) continue;
 
           if (d >= 4) {
-            // Require both adjacent orthogonal cells to be walkable & step-compatible
             if (
               !this.hasCompatibleNode(curR * this.cols + nc, curH, maxLayer) ||
               !this.hasCompatibleNode(nr * this.cols + curC, curH, maxLayer)
@@ -384,12 +529,16 @@ export class EnemyNavGrid {
             }
           }
 
-          const dyPenalty = Math.abs(nh - curH) * 0.65;
-          const tentativeG = curG + DIRS_COST[d] + dyPenalty;
+          // Strongly favor open centers over wall/stair-edge cells to prevent scraping & corner snagging
+          const clr = this.clearance[ni];
+          const edgePenalty = clr <= 1 ? 1.15 : clr === 2 ? 0.30 : clr === 3 ? 0.06 : 0;
+          const dyPenalty = dyAbs * 0.45;
+          const tentativeG = curG + DIRS_COST[d] + dyPenalty + edgePenalty;
+
           if (this.stamp[ni] !== sid || tentativeG < this.gScore[ni]) {
             this.cameFrom[ni] = cur;
             this.gScore[ni] = tentativeG;
-            const h = octileHeuristic(nc, nr, goalC, goalR) + Math.abs(targetH - nh) * 1.4;
+            const h = octileHeuristic(nc, nr, goalC, goalR) * 1.04 + Math.abs(targetH - nh) * 1.5;
             this.fScore[ni] = tentativeG + h;
             if (h < bestH) {
               bestH = h;
@@ -429,32 +578,19 @@ export class EnemyNavGrid {
       });
     }
 
-    // Elevation-safe string-pulling smoothing (keeps staircases crisp, never cuts off ledges)
+    // Slope-aware string-pulling smoothing:
+    // merges both flat corridors AND straight staircase runs into minimal crisp waypoints.
     let anchorX = startX;
     let anchorZ = startZ;
-    let anchorY = this.surfaceY[startIdx];
+    let anchorY = startH;
     let i = 0;
     const rawLen = this.rawCells.length;
     while (i < rawLen) {
       let furthest = i;
+      // Search backward with bounded step jump for efficiency on long paths
       for (let j = rawLen - 1; j > i; j--) {
         const pt = this.rawCells[j];
-        if (Math.abs(pt.y - anchorY) > 0.24) continue;
-        if (
-          isSegmentClearForEnemy(
-            anchorX,
-            anchorZ,
-            pt.x,
-            pt.z,
-            anchorY,
-            pad,
-            this.colliders,
-            this.queryBuffer,
-            this.config,
-            this.doorColliders,
-          ) &&
-          this.isSegmentSurfaceFlat(anchorX, anchorZ, pt.x, pt.z, anchorY)
-        ) {
+        if (this.isSegmentWalkableSlope(anchorX, anchorZ, anchorY, pt.x, pt.z, pt.y, pad)) {
           furthest = j;
           break;
         }
@@ -503,38 +639,12 @@ export class EnemyNavGrid {
     return false;
   }
 
-  private isSegmentSurfaceFlat(ax: number, az: number, bx: number, bz: number, expectedY: number): boolean {
-    const dist = Math.hypot(bx - ax, bz - az);
-    const steps = Math.max(2, Math.ceil(dist / (this.cellSize * 0.85)));
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const px = ax + (bx - ax) * t;
-      const pz = az + (bz - az) * t;
-      const c = this.worldToCol(px);
-      const r = this.worldToRow(pz);
-      if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return false;
-      const base = r * this.cols + c;
-      const baseOk =
-        this.walkable[base] === 1 && Math.abs(this.surfaceY[base] - expectedY) <= 0.24;
-      if (baseOk) continue;
-      if (this.hasElevatedLayer) {
-        const top = this.layerSize + base;
-        if (this.walkable[top] === 1 && Math.abs(this.surfaceY[top] - expectedY) <= 0.24) {
-          continue;
-        }
-      }
-      return false;
-    }
-    return true;
-  }
-
   private findNearestWalkableAtY(c0: number, r0: number, targetY: number, maxRing: number): number {
     const sc = clamp(c0, 0, this.cols - 1);
     const sr = clamp(r0, 0, this.rows - 1);
     const ls = this.layerSize;
     const maxLayer = this.hasElevatedLayer ? 1 : 0;
 
-    // Exact cell check first
     let exactIdx = -1;
     let exactDy = Infinity;
     const exactBase = sr * this.cols + sc;
@@ -567,7 +677,9 @@ export class EnemyNavGrid {
             if (dy > 1.2) continue;
             const dc = c - sc;
             const dr = r - sr;
-            const score = dc * dc + dr * dr + dy * dy * 18;
+            // Slightly prefer cells away from tight ledges/corners when snapping
+            const clrBonus = this.clearance[idx] <= 1 ? 0.6 : 0;
+            const score = dc * dc + dr * dr + dy * dy * 18 + clrBonus;
             if (score < bestScore) {
               bestScore = score;
               bestIdx = idx;

@@ -177,7 +177,7 @@ export function findEnemySupportY(
   config: EnemyAIConfig,
   ignoreSet?: ReadonlySet<ColliderBox>,
 ): number {
-  const footMargin = 0.08;
+  const footMargin = 0.03;
   collectNearbyColliders(
     px - footMargin,
     px + footMargin,

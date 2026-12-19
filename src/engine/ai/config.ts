@@ -58,9 +58,9 @@ export function resolveEnemyAIConfig(options: SimpleEnemyAIOptions = {}): EnemyA
     arenaMax: 14.1,
     navCellSize: options.navCellSize ?? 0.25,
     navAgentMargin: 0.02,
-    navRepathChase: 0.16,
-    navRepathSearch: 0.32,
-    navRepathPatrol: 0.75,
+    navRepathChase: 0.22,
+    navRepathSearch: 0.38,
+    navRepathPatrol: 0.9,
     doorOpenRange: 1.65,
     autoOpenDoors: options.autoOpenDoors ?? true,
   };

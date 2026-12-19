@@ -17,15 +17,15 @@ export function computeItemImpactNoise(
   if (kind === 'wall') {
     const t = Math.min(1, Math.max(0, (speed - 1.0) / 5.5));
     return {
-      radius: 8.5 + t * 8.5,
-      loudness: 0.65 + t * 0.35,
+      radius: 14.0 + t * 12.0,
+      loudness: 0.75 + t * 0.35,
       kind: 'item_wall',
     };
   }
   const t = Math.min(1, Math.max(0, (speed - 0.85) / 6.0));
   return {
-    radius: 7.5 + t * 18.5,
-    loudness: 0.6 + t * 0.6,
+    radius: 18.0 + t * 20.0,
+    loudness: 0.9 + t * 0.4,
     kind: 'item_drop',
   };
 }
@@ -99,8 +99,10 @@ export function evaluateSoundHearing(
     colliders,
     buffer,
   );
-  const attenuationPerWall = event.kind === 'door' ? 0.80 : 0.88;
-  const atten = Math.max(0.60, Math.pow(attenuationPerWall, occluders));
+  const attenuationPerWall =
+    event.kind === 'door' ? 0.80 : event.kind === 'item_drop' ? 0.96 : 0.90;
+  const minAtten = event.kind === 'item_drop' ? 0.85 : 0.60;
+  const atten = Math.max(minAtten, Math.pow(attenuationPerWall, occluders));
   const effectiveRadius = baseRadius * atten;
 
   return {

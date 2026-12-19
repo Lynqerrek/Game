@@ -80,6 +80,8 @@ export interface EnemyAIConfig {
   searchSweepRadius: number;
   searchSubSpots: number;
   loseSightGrace: number;
+  unreachableGiveUpTime: number;
+  unreachableIgnoreCooldown: number;
   radius: number;
   radiusSq: number;
   height: number;
@@ -118,6 +120,8 @@ export interface SimpleEnemyAIOptions {
   searchSweepRadius?: number;
   searchSubSpots?: number;
   loseSightGrace?: number;
+  unreachableGiveUpTime?: number;
+  unreachableIgnoreCooldown?: number;
   radius?: number;
   height?: number;
   navCellSize?: number;

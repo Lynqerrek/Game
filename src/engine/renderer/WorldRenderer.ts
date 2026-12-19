@@ -181,7 +181,7 @@ export function createWorldEngine(
   let prevAiEnabled = enemyAI.isEnabled();
   let prevAiState: EnemyAIState = enemyAI.getState();
   let prevAiCanAttack = false;
-  let prevDoorRev = controller.getDoorRevision();
+  let prevHardLanding = false;
   const impactBuffer: DropImpactEvent[] = [];
   const emitAiChange = (
     enabled: boolean,
@@ -264,22 +264,7 @@ export function createWorldEngine(
     const state = controller.update(dt);
     const playerPose = controller.getPlayerPose();
 
-    // Door noise & actual physical item impact sounds attract the stalker enemy
-    const doorRev = controller.getDoorRevision();
-    if (doorRev !== prevDoorRev) {
-      prevDoorRev = doorRev;
-      for (let i = 0; i < built.doors.length; i++) {
-        const d = built.doors[i];
-        if (Math.hypot(d.centerX - playerPose.posX, d.centerZ - playerPose.posZ) <= 3.2) {
-          enemyAI.alertToNoise(d.centerX, d.centerZ, {
-            radius: 8.5,
-            loudness: 0.55,
-            kind: 'door',
-          });
-          break;
-        }
-      }
-    }
+    // Standard doors are silent (they only block sight). Dropped items & hard landings draw the AI.
     if (controller.drainItemImpactEvents(impactBuffer) > 0) {
       for (let i = 0; i < impactBuffer.length; i++) {
         const ev = impactBuffer[i];
@@ -293,6 +278,17 @@ export function createWorldEngine(
       }
       impactBuffer.length = 0;
     }
+
+    // Hard landings attract the AI from across the house (pure AI system trigger, no audio)
+    if (state.isHardLanding && !prevHardLanding) {
+      enemyAI.alertToNoise(playerPose.posX, playerPose.posZ, {
+        y: playerPose.feetY,
+        radius: 22.0,
+        loudness: 0.95,
+        kind: 'footstep',
+      });
+    }
+    prevHardLanding = state.isHardLanding;
 
     const aiSnapshot = enemyAI.update(dt, playerPose);
     controller.resolveExternalCircleCollider(

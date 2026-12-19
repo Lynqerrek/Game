@@ -15,19 +15,17 @@ export interface EnemyMeshHandle {
     z: number,
     yaw: number,
     mood: EnemyVisualMood,
-    gaitPhase?: number,
-    moveSpeed?: number,
   ) => void;
   setVisible: (visible: boolean) => void;
   setFovVisible: (visible: boolean) => void;
   dispose: () => void;
 }
 
-// Muted, grounded horror palette (no harsh red effects)
+// Muted, grounded neutral palette (no harsh red effects)
 const COLOR_DISABLED = new THREE.Color(0x525866);
-const COLOR_PATROL = new THREE.Color(0xc8c0b4);
-const COLOR_SEARCH = new THREE.Color(0xc29b68);
-const COLOR_CHASE = new THREE.Color(0x8e725c);
+const COLOR_PATROL = new THREE.Color(0xc2b9ac);
+const COLOR_SEARCH = new THREE.Color(0xba9666);
+const COLOR_CHASE = new THREE.Color(0x806652);
 
 const FOV_COLOR_DISABLED = new THREE.Color(0x64748b);
 const FOV_COLOR_PATROL = new THREE.Color(0xe2e8f0);
@@ -60,8 +58,9 @@ function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments =
 }
 
 /**
- * Simple capsule enemy placeholder with subtle limping gait sway and a
- * floor-projected translucent FOV vision cone matching forward (+Z) sight.
+ * Simple capsule enemy figure with pale eyes on the +Z face so gaze direction
+ * stays clear, plus a floor-projected translucent FOV vision cone.
+ * (No extra body/limp animations.)
  */
 export function buildEnemyMesh(
   scene: THREE.Scene,
@@ -73,8 +72,8 @@ export function buildEnemyMesh(
   const geometry = new THREE.CapsuleGeometry(BEAN_RADIUS, BEAN_LENGTH, 8, 16);
   const material = new THREE.MeshStandardMaterial({
     color: COLOR_PATROL,
-    roughness: 0.72,
-    metalness: 0.04,
+    roughness: 0.78,
+    metalness: 0.03,
   });
 
   const bean = new THREE.Mesh(geometry, material);
@@ -82,6 +81,31 @@ export function buildEnemyMesh(
   bean.castShadow = false;
   bean.receiveShadow = false;
   root.add(bean);
+
+  // Subtle recessed eyes on the +Z face so look direction is always clear
+  const socketGeom = new THREE.SphereGeometry(0.042, 8, 8);
+  const socketMat = new THREE.MeshBasicMaterial({ color: 0x161412 });
+  const pupilGeom = new THREE.SphereGeometry(0.015, 6, 6);
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0xede6d6 });
+
+  const eyeOffsets = [-0.095, 0.095];
+  const eyesGroup = new THREE.Group();
+  eyesGroup.position.set(0, 1.44, 0.255);
+  for (let i = 0; i < eyeOffsets.length; i++) {
+    const socket = new THREE.Mesh(socketGeom, socketMat);
+    socket.position.set(eyeOffsets[i], 0, 0);
+    socket.scale.set(1, 0.85, 0.65);
+    socket.castShadow = false;
+    socket.receiveShadow = false;
+    eyesGroup.add(socket);
+
+    const pupil = new THREE.Mesh(pupilGeom, pupilMat);
+    pupil.position.set(eyeOffsets[i], 0, 0.025);
+    pupil.castShadow = false;
+    pupil.receiveShadow = false;
+    eyesGroup.add(pupil);
+  }
+  root.add(eyesGroup);
 
   // Subtle translucent FOV cone on floor aligned with +Z forward
   const halfAngle = fovOptions.fovHalfAngleRad ?? 1.08;
@@ -103,27 +127,10 @@ export function buildEnemyMesh(
 
   scene.add(root);
 
-  const setPose: EnemyMeshHandle['setPose'] = (
-    x,
-    y,
-    z,
-    yaw,
-    mood,
-    gaitPhase = 0,
-    moveSpeed = 0,
-  ) => {
+  const setPose: EnemyMeshHandle['setPose'] = (x, y, z, yaw, mood) => {
     root.position.set(x, y, z);
     root.rotation.y = yaw;
-
-    // Subtle creepy limp/sway while walking (always kept flush at y >= 0)
-    const walkWeight = Math.min(1, moveSpeed / 1.4);
-    const sway = Math.sin(gaitPhase) * 0.045 * walkWeight;
-    const bob = Math.abs(Math.sin(gaitPhase)) * 0.03 * walkWeight;
-    const lean = mood === 'chase' ? 0.08 * walkWeight : 0;
-    const lift = lean * 0.25 + bob;
-
-    bean.position.set(0, BEAN_CENTER_Y + lift, lean * 0.3);
-    bean.rotation.set(lean, 0, sway);
+    eyesGroup.visible = mood !== 'idle';
 
     if (mood === 'chase') {
       material.color.copy(COLOR_CHASE);
@@ -157,6 +164,10 @@ export function buildEnemyMesh(
       scene.remove(root);
       geometry.dispose();
       material.dispose();
+      socketGeom.dispose();
+      socketMat.dispose();
+      pupilGeom.dispose();
+      pupilMat.dispose();
       fovGeometry.dispose();
       fovMaterial.dispose();
     },

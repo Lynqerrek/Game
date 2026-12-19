@@ -29,18 +29,24 @@ export type {
 } from './types';
 
 const STEER_ANGLE_OFFSETS = [0.52, -0.52, 1.05, -1.05, 1.58, -1.58];
+const UNREACHABLE_SPOT_RADIUS_SQ = 1.25 * 1.25;
+const UNREACHABLE_PATH_GAP_SQ = 0.85 * 0.85;
+const PENDING_NOISE_TTL = 10.0;
 
 /**
- * Modular stealth-horror stalker AI (patrol -> chase -> methodical search).
- * - Fine 0.25m A* grid with doorway portal carving & string-pulling smoothing
- *   so she smoothly curves around corners, tables, and straight through doors.
- * - Opens closed doors ahead during patrol, search, and chase.
- * - Treats hiding-spot solid shells (`collisionMask === 'item'`) as impassable
- *   so she can never enter lockers, cabinets, chests, or under beds.
- * - Strictly respects her visible FOV cone (walking behind her stays unseen),
- *   while multi-point LOS spots you standing behind tables or low ledges.
- * - Uses recency-aware patrol and multi-spot investigation when losing sight,
- *   plus a passive `canAttack` range check (`<= 0.7m`) without striking.
+ * Modular classic house-horror stealth AI:
+ * - Random/recency-weighted waypoint wandering across rooms (no predictable loops).
+ * - Fine 0.25m A* grid with doorway portal carving; opens closed doors ahead.
+ * - Acoustic hearing with wall muffling & loudness priority. Noises heard during an
+ *   active chase are queued and investigated once visual contact breaks / player hides.
+ * - Unreachable crouch-spot / under-table de-aggro: if the player is inside an area
+ *   the AI cannot physically walk to (table, low crouch gap, sealed ledge), she refuses
+ *   to chase indefinitely, loses interest after a short check, puts that spot on cooldown,
+ *   and walks away until the player leaves the safe zone.
+ * - Hiding memory: remembers whether the player vanished inside her line of sight vs.
+ *   out of sight, and never clips into hiding-spot shells (`collisionMask === 'item'`).
+ * - Strictly respects her visible FOV cone and exposes passive `canAttack` (`<= 0.7m`)
+ *   without executing strikes or audio/animation effects.
  */
 export class SimpleEnemyAI {
   private readonly colliders: ColliderBox[];
@@ -71,10 +77,9 @@ export class SimpleEnemyAI {
   private z = 0;
   private yaw = 0;
   private elapsed = 0;
-  private gaitPhase = 0;
-  private currentSpeed = 0;
 
   private waypointIndex = 1;
+  private prevWaypointIndex = 0;
   private pauseTimer = 0;
   private pauseBaseYaw = 0;
 
@@ -84,6 +89,7 @@ export class SimpleEnemyAI {
   private searchSubGoal: Vec2 | null = null;
   private searchSubSpotsDone = 0;
   private searchSubPauseTimer = 0;
+  private sawPlayerHide = false;
 
   private lastKnownX = 0;
   private lastKnownZ = 0;
@@ -93,10 +99,24 @@ export class SimpleEnemyAI {
   private lastPlayerVelX = 0;
   private lastPlayerVelZ = 0;
   private timeSinceSeen = 0;
+
+  // Unreachable-spot (under table / crouch area) lose-interest tracking
+  private unreachableTimer = 0;
+  private ignoredSpotActive = false;
+  private ignoredSpotX = 0;
+  private ignoredSpotZ = 0;
+  private ignoredSpotUntil = -999;
+
+  // Noise debouncing, priority, and queued noise remembered during chase
   private lastNoiseTime = -999;
   private lastNoiseLoudness = 0;
   private lastNoiseX = 0;
   private lastNoiseZ = 0;
+  private hasPendingNoise = false;
+  private pendingNoiseX = 0;
+  private pendingNoiseZ = 0;
+  private pendingNoiseLoudness = 0;
+  private pendingNoiseTime = -999;
 
   private pathIndex = 0;
   private pathGoalX = Number.NaN;
@@ -195,7 +215,6 @@ export class SimpleEnemyAI {
       this.state = 'disabled';
       this.pauseTimer = 0;
       this.searchTimer = 0;
-      this.currentSpeed = 0;
       this.syncMesh();
     } else {
       if (this.state === 'disabled') {
@@ -218,7 +237,6 @@ export class SimpleEnemyAI {
   ): boolean {
     if (!this.enabled) return false;
     if (!Number.isFinite(noiseX) || !Number.isFinite(noiseZ)) return false;
-    if (this.state === 'chase') return false;
 
     const event: EnemySoundEvent = {
       x: noiseX,
@@ -240,6 +258,23 @@ export class SimpleEnemyAI {
     );
     if (!hearing.heard) return false;
 
+    // Never interrupt an active visual chase, but log the latest loud noise
+    // so she investigates it right after losing sight or the player hides.
+    if (this.state === 'chase') {
+      if (
+        !this.hasPendingNoise ||
+        this.elapsed - this.pendingNoiseTime > 2.5 ||
+        event.loudness + 0.1 >= this.pendingNoiseLoudness
+      ) {
+        this.hasPendingNoise = true;
+        this.pendingNoiseX = clamp(noiseX, this.config.arenaMin, this.config.arenaMax);
+        this.pendingNoiseZ = clamp(noiseZ, this.config.arenaMin, this.config.arenaMax);
+        this.pendingNoiseLoudness = event.loudness;
+        this.pendingNoiseTime = this.elapsed;
+      }
+      return false;
+    }
+
     // Debounce tiny rapid clatters from the same spot unless the new hit is louder
     const dtNoise = this.elapsed - this.lastNoiseTime;
     const sameSpot = Math.hypot(noiseX - this.lastNoiseX, noiseZ - this.lastNoiseZ) < 0.45;
@@ -247,8 +282,11 @@ export class SimpleEnemyAI {
       return false;
     }
 
-    // Do not let a quieter sound distract while actively heading to a louder recent noise
+    // Allow item drops/throws to immediately redirect her (classic distraction baiting),
+    // while still preventing quieter ambient noises from overriding a loud active drop.
+    const isItemImpact = event.kind === 'item_drop' || event.kind === 'item_wall';
     if (
+      !isItemImpact &&
       this.state === 'search' &&
       !this.searchArrived &&
       dtNoise < 1.8 &&
@@ -261,8 +299,10 @@ export class SimpleEnemyAI {
     this.lastNoiseLoudness = event.loudness;
     this.lastNoiseX = noiseX;
     this.lastNoiseZ = noiseZ;
+    this.hasPendingNoise = false;
     this.lastKnownX = clamp(noiseX, this.config.arenaMin, this.config.arenaMax);
     this.lastKnownZ = clamp(noiseZ, this.config.arenaMin, this.config.arenaMax);
+    this.sawPlayerHide = false;
     this.enterSearchState(false);
     return true;
   }
@@ -273,10 +313,9 @@ export class SimpleEnemyAI {
     this.y = 0;
     this.z = start.z;
     this.elapsed = 0;
-    this.gaitPhase = 0;
-    this.currentSpeed = 0;
     this.waypointLastVisited.fill(-999);
     this.waypointLastVisited[0] = 0;
+    this.prevWaypointIndex = 0;
     this.waypointIndex = this.waypoints.length > 1 ? 1 : 0;
     const next = this.waypoints[this.waypointIndex];
     this.yaw = Math.atan2(next.x - this.x, next.z - this.z);
@@ -288,6 +327,7 @@ export class SimpleEnemyAI {
     this.searchSubGoal = null;
     this.searchSubSpotsDone = 0;
     this.searchSubPauseTimer = 0;
+    this.sawPlayerHide = false;
     this.stuckTimer = 0;
     this.avoidFlipCooldown = 0;
     this.goalUnwalkable = false;
@@ -297,10 +337,20 @@ export class SimpleEnemyAI {
     this.lastPlayerValid = false;
     this.lastPlayerVelX = 0;
     this.lastPlayerVelZ = 0;
+    this.unreachableTimer = 0;
+    this.ignoredSpotActive = false;
+    this.ignoredSpotX = 0;
+    this.ignoredSpotZ = 0;
+    this.ignoredSpotUntil = -999;
     this.lastNoiseTime = -999;
     this.lastNoiseLoudness = 0;
     this.lastNoiseX = 0;
     this.lastNoiseZ = 0;
+    this.hasPendingNoise = false;
+    this.pendingNoiseX = 0;
+    this.pendingNoiseZ = 0;
+    this.pendingNoiseLoudness = 0;
+    this.pendingNoiseTime = -999;
     this.clearPath();
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
@@ -312,14 +362,12 @@ export class SimpleEnemyAI {
     const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 0), 0.05) : 0;
     if (!this.enabled) {
       this.state = 'disabled';
-      this.currentSpeed = 0;
       return this.fillSnapshot(false, Infinity);
     }
 
     this.elapsed += dt;
     this.repathTimer = Math.max(0, this.repathTimer - dt);
     this.avoidFlipCooldown = Math.max(0, this.avoidFlipCooldown - dt);
-    this.currentSpeed = 0;
 
     // Track player velocity briefly so losing sight predicts direction through doorways/corners
     if (
@@ -329,14 +377,31 @@ export class SimpleEnemyAI {
       dt > 1e-4
     ) {
       if (this.lastPlayerValid) {
-        const vx = (player.posX - this.lastPlayerX) / dt;
-        const vz = (player.posZ - this.lastPlayerZ) / dt;
-        this.lastPlayerVelX = vx;
-        this.lastPlayerVelZ = vz;
+        this.lastPlayerVelX = (player.posX - this.lastPlayerX) / dt;
+        this.lastPlayerVelZ = (player.posZ - this.lastPlayerZ) / dt;
       }
       this.lastPlayerX = player.posX;
       this.lastPlayerZ = player.posZ;
       this.lastPlayerValid = true;
+    }
+
+    // Clear ignored unreachable spot immediately once the player walks back into a reachable area
+    // or after the cooldown expires.
+    const playerReachable =
+      Number.isFinite(player.posX) &&
+      Number.isFinite(player.posZ) &&
+      this.isPlayerSpotReachable(player);
+
+    if (this.ignoredSpotActive) {
+      const stillNearIgnored =
+        Number.isFinite(player.posX) &&
+        Number.isFinite(player.posZ) &&
+        (player.posX - this.ignoredSpotX) * (player.posX - this.ignoredSpotX) +
+          (player.posZ - this.ignoredSpotZ) * (player.posZ - this.ignoredSpotZ) <=
+          UNREACHABLE_SPOT_RADIUS_SQ;
+      if (this.elapsed >= this.ignoredSpotUntil || (playerReachable && !stillNearIgnored)) {
+        this.ignoredSpotActive = false;
+      }
     }
 
     const vision = detectPlayer(
@@ -351,12 +416,21 @@ export class SimpleEnemyAI {
       this.visionResult,
     );
 
-    if (vision.visible) {
+    const playerIgnoredUnreachable =
+      this.ignoredSpotActive &&
+      !playerReachable &&
+      (player.posX - this.ignoredSpotX) * (player.posX - this.ignoredSpotX) +
+        (player.posZ - this.ignoredSpotZ) * (player.posZ - this.ignoredSpotZ) <=
+        UNREACHABLE_SPOT_RADIUS_SQ;
+
+    if (vision.visible && !playerIgnoredUnreachable) {
       this.lastKnownX = player.posX;
       this.lastKnownZ = player.posZ;
       this.timeSinceSeen = 0;
+      this.sawPlayerHide = false;
       if (this.state !== 'chase') {
         this.state = 'chase';
+        this.unreachableTimer = 0;
         this.clearPath();
       }
       this.searchTimer = 0;
@@ -367,9 +441,39 @@ export class SimpleEnemyAI {
       this.pauseTimer = 0;
     } else if (this.state === 'chase') {
       this.timeSinceSeen += dt;
-      // Immediately switch to search when player hides; otherwise keep chasing briefly around corners
-      if (player.isHidden || this.timeSinceSeen > this.config.loseSightGrace) {
-        this.enterSearchState(!player.isHidden);
+      if (player.isHidden) {
+        // Classic hiding rule: remember whether she actually saw you duck into the spot
+        this.sawPlayerHide = this.timeSinceSeen <= 0.35;
+        this.enterSearchState(false);
+      } else if (playerIgnoredUnreachable || this.timeSinceSeen > this.config.loseSightGrace) {
+        if (!this.tryPivotToPendingNoise()) {
+          this.enterSearchState(!playerIgnoredUnreachable);
+        }
+      }
+    }
+
+    // Lose-interest logic for unreachable crouch spots / under-table areas:
+    // if the player stays somewhere the AI cannot physically walk to, give up
+    // and move on rather than staring or camping forever.
+    if (this.state === 'chase') {
+      if (!playerReachable && !player.isHidden) {
+        const pathTailDistSq =
+          this.path.length > 0
+            ? (this.path[this.path.length - 1].x - player.posX) *
+                (this.path[this.path.length - 1].x - player.posX) +
+              (this.path[this.path.length - 1].z - player.posZ) *
+                (this.path[this.path.length - 1].z - player.posZ)
+            : Infinity;
+        const nearUnreachableEdge =
+          this.goalUnwalkable || pathTailDistSq > UNREACHABLE_PATH_GAP_SQ;
+        if (nearUnreachableEdge) {
+          this.unreachableTimer += dt;
+          if (this.unreachableTimer >= this.config.unreachableGiveUpTime) {
+            this.loseInterestInUnreachableSpot(player.posX, player.posZ);
+          }
+        }
+      } else {
+        this.unreachableTimer = 0;
       }
     }
 
@@ -379,10 +483,6 @@ export class SimpleEnemyAI {
       this.updateSearch(dt);
     } else {
       this.updatePatrol(dt);
-    }
-
-    if (this.currentSpeed > 0.05) {
-      this.gaitPhase += dt * (2.6 + this.currentSpeed * 2.1);
     }
 
     const distToPlayer =
@@ -401,6 +501,64 @@ export class SimpleEnemyAI {
     return this.fillSnapshot(canAttack, distToPlayer);
   }
 
+  private isPlayerSpotReachable(player: EnemyAIPlayerTarget): boolean {
+    if (!this.navGrid.isWorldWalkable(player.posX, player.posZ)) {
+      return false;
+    }
+    // Check overhead clearance too: crouched under a low table/vent where the enemy's
+    // full standing height cannot fit is treated as unreachable.
+    if (
+      player.isCrouched &&
+      isCircleBlockedForEnemy(
+        player.posX,
+        player.posZ,
+        player.feetY,
+        this.config.radius,
+        this.colliders,
+        this.nearbyColliders,
+        this.config,
+        this.doorColliders,
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private loseInterestInUnreachableSpot(spotX: number, spotZ: number): void {
+    this.ignoredSpotActive = true;
+    this.ignoredSpotX = spotX;
+    this.ignoredSpotZ = spotZ;
+    this.ignoredSpotUntil = this.elapsed + this.config.unreachableIgnoreCooldown;
+    this.unreachableTimer = 0;
+    this.sawPlayerHide = false;
+    this.stuckTimer = 0;
+
+    if (!this.tryPivotToPendingNoise()) {
+      this.state = 'patrol';
+      this.waypointIndex = this.pickNextPatrolWaypoint();
+      this.pauseTimer = 0;
+      this.clearPath();
+    }
+  }
+
+  private tryPivotToPendingNoise(): boolean {
+    if (!this.hasPendingNoise) return false;
+    const fresh = this.elapsed - this.pendingNoiseTime <= PENDING_NOISE_TTL;
+    this.hasPendingNoise = false;
+    if (!fresh) return false;
+
+    this.lastKnownX = this.pendingNoiseX;
+    this.lastKnownZ = this.pendingNoiseZ;
+    this.lastNoiseX = this.pendingNoiseX;
+    this.lastNoiseZ = this.pendingNoiseZ;
+    this.lastNoiseLoudness = this.pendingNoiseLoudness;
+    this.lastNoiseTime = this.elapsed;
+    this.sawPlayerHide = false;
+    this.enterSearchState(false);
+    return true;
+  }
+
   private enterSearchState(predictDirection: boolean): void {
     this.state = 'search';
     this.searchTimer = 0;
@@ -409,6 +567,7 @@ export class SimpleEnemyAI {
     this.searchSubGoal = null;
     this.searchSubSpotsDone = 0;
     this.searchSubPauseTimer = 0;
+    this.unreachableTimer = 0;
     this.stuckTimer = 0;
 
     if (predictDirection && this.lastPlayerValid) {
@@ -457,8 +616,6 @@ export class SimpleEnemyAI {
       dt,
     );
 
-    // If player is tucked inside an unwalkable obstacle (e.g. under a table)
-    // and the enemy has reached the closest walkable edge, hold still and stare smoothly.
     if (reachedEdge && this.goalUnwalkable) {
       const targetYaw = Math.atan2(dx, dz);
       this.yaw = approachAngle(this.yaw, targetYaw, this.config.turnRateChase * dt);
@@ -467,7 +624,10 @@ export class SimpleEnemyAI {
   }
 
   private updateSearch(dt: number): void {
-    const initialSweepDur = 1.9;
+    const waitDuration = this.sawPlayerHide
+      ? Math.max(3.8, this.config.searchDuration)
+      : this.config.searchDuration;
+    const initialSweepDur = this.config.searchSubSpots > 0 ? Math.min(2.0, waitDuration) : waitDuration;
 
     if (!this.searchArrived) {
       const dx = this.lastKnownX - this.x;
@@ -487,7 +647,7 @@ export class SimpleEnemyAI {
         }
       }
       this.searchArrived = true;
-      this.searchBaseYaw = this.yaw;
+      this.searchBaseYaw = distSq > 0.04 ? Math.atan2(dx, dz) : this.yaw;
       this.searchTimer = 0;
       this.stuckTimer = 0;
       this.clearPath();
@@ -495,9 +655,8 @@ export class SimpleEnemyAI {
 
     this.searchTimer += dt;
 
-    // Slow, eerie left-right head/body sweep at the last known spot
     if (this.searchTimer < initialSweepDur) {
-      const sweep = Math.sin((this.searchTimer / initialSweepDur) * Math.PI * 2) * 1.18;
+      const sweep = Math.sin((this.searchTimer / initialSweepDur) * Math.PI * 2) * (this.sawPlayerHide ? 0.55 : 1.18);
       this.yaw = approachAngle(
         this.yaw,
         this.searchBaseYaw + sweep,
@@ -506,8 +665,11 @@ export class SimpleEnemyAI {
       return;
     }
 
-    // Methodically check nearby walkable spots (around corners, tables, doorways)
-    if (this.searchSubSpotsDone < this.config.searchSubSpots && this.searchTimer < this.config.searchDuration) {
+    if (
+      !this.sawPlayerHide &&
+      this.searchSubSpotsDone < this.config.searchSubSpots &&
+      this.searchTimer < this.config.searchDuration
+    ) {
       if (!this.searchSubGoal) {
         const angleHint = this.searchBaseYaw + (this.searchSubSpotsDone % 2 === 0 ? 1.05 : -1.05);
         this.searchSubGoal = this.navGrid.findWalkableNear(
@@ -535,7 +697,6 @@ export class SimpleEnemyAI {
           );
           if (!reached) return;
         }
-        // Pause & glance around at each checked corner
         this.searchSubPauseTimer += dt;
         const sweep = Math.sin(this.searchSubPauseTimer * 2.8) * 1.05;
         this.yaw = approachAngle(
@@ -543,7 +704,7 @@ export class SimpleEnemyAI {
           this.searchBaseYaw + sweep,
           this.config.turnRateSearch * dt,
         );
-        if (this.searchSubPauseTimer >= 1.1) {
+        if (this.searchSubPauseTimer >= 1.0) {
           this.searchSubSpotsDone++;
           this.searchSubGoal = null;
           this.searchSubPauseTimer = 0;
@@ -554,36 +715,54 @@ export class SimpleEnemyAI {
       this.searchSubSpotsDone = this.config.searchSubSpots;
     }
 
-    if (this.searchTimer >= this.config.searchDuration) {
-      this.state = 'patrol';
-      this.searchTimer = 0;
-      this.searchArrived = false;
-      this.searchSubGoal = null;
-      this.searchSubSpotsDone = 0;
-      this.searchSubPauseTimer = 0;
-      this.stuckTimer = 0;
-      this.waypointIndex = this.pickNextPatrolWaypoint();
-      this.clearPath();
+    if (this.searchTimer >= waitDuration) {
+      this.sawPlayerHide = false;
+      if (!this.tryPivotToPendingNoise()) {
+        this.state = 'patrol';
+        this.searchTimer = 0;
+        this.searchArrived = false;
+        this.searchSubGoal = null;
+        this.searchSubSpotsDone = 0;
+        this.searchSubPauseTimer = 0;
+        this.stuckTimer = 0;
+        this.waypointIndex = this.pickNextPatrolWaypoint();
+        this.clearPath();
+      }
     }
   }
 
+  /**
+   * Unpredictable room-roaming selector: picks from the least-recently-visited
+   * waypoints (avoiding the current & immediately previous node when possible).
+   */
   private pickNextPatrolWaypoint(): number {
-    if (this.waypoints.length <= 1) return 0;
-    // Prefer unvisited or long-unvisited waypoints while favoring reasonable distance
-    let bestIdx = (this.waypointIndex + 1) % this.waypoints.length;
+    const n = this.waypoints.length;
+    if (n <= 1) return 0;
+    if (n === 2) return (this.waypointIndex + 1) % 2;
+
     let bestScore = -Infinity;
-    for (let i = 0; i < this.waypoints.length; i++) {
+    const candidates: Array<{ idx: number; score: number }> = [];
+    for (let i = 0; i < n; i++) {
       if (i === this.waypointIndex) continue;
+      if (i === this.prevWaypointIndex && n > 3) continue;
       const wp = this.waypoints[i];
       const dist = Math.hypot(wp.x - this.x, wp.z - this.z);
-      const age = this.elapsed - this.waypointLastVisited[i];
-      const score = age * 2.2 - dist * 0.25;
-      if (score > bestScore) {
-        bestScore = score;
-        bestIdx = i;
+      const age = Math.min(45, this.elapsed - this.waypointLastVisited[i]);
+      // Favor unvisited rooms while adding gentle variety so routes aren't predictable loops
+      const score = age * 1.4 + (dist > 3.0 ? 4.0 : 0.0) - dist * 0.18;
+      if (score > bestScore) bestScore = score;
+      candidates.push({ idx: i, score });
+    }
+
+    // Pick among the top candidates near the best score
+    const pool: number[] = [];
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].score >= bestScore - 6.0) {
+        pool.push(candidates[i].idx);
       }
     }
-    return bestIdx;
+    if (pool.length === 0) return (this.waypointIndex + 1) % n;
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   private updatePatrol(dt: number): void {
@@ -599,7 +778,6 @@ export class SimpleEnemyAI {
           this.pauseBaseYaw = this.yaw;
         }
         this.pauseTimer += dt;
-        // Subtle eerie glance left/right when pausing at waypoints
         const glance = Math.sin((this.pauseTimer / Math.max(0.4, pauseDuration)) * Math.PI * 2) * 0.65;
         this.yaw = approachAngle(
           this.yaw,
@@ -611,7 +789,8 @@ export class SimpleEnemyAI {
       this.pauseTimer = 0;
       this.stuckTimer = 0;
       this.waypointLastVisited[this.waypointIndex] = this.elapsed;
-      this.waypointIndex = (this.waypointIndex + 1) % this.waypoints.length;
+      this.prevWaypointIndex = this.waypointIndex;
+      this.waypointIndex = this.pickNextPatrolWaypoint();
       this.clearPath();
       return;
     }
@@ -629,7 +808,8 @@ export class SimpleEnemyAI {
       this.stuckTimer = 0;
       this.avoidSide = -this.avoidSide;
       this.waypointLastVisited[this.waypointIndex] = this.elapsed;
-      this.waypointIndex = (this.waypointIndex + 1) % this.waypoints.length;
+      this.prevWaypointIndex = this.waypointIndex;
+      this.waypointIndex = this.pickNextPatrolWaypoint();
       this.clearPath();
     }
   }
@@ -696,7 +876,6 @@ export class SimpleEnemyAI {
 
     const activeTarget = this.path[this.pathIndex];
 
-    // Smooth lookahead: skip straight to final goal if corridor is fully unobstructed
     const directClear =
       !this.goalUnwalkable &&
       this.pathIndex < this.path.length - 1 &&
@@ -734,7 +913,6 @@ export class SimpleEnemyAI {
 
     let moveAngle = Math.atan2(dx, dz);
 
-    // Open closed doors ahead so the enemy flows cleanly room-to-room
     if (this.config.autoOpenDoors && this.doors.length > 0) {
       tryOpenDoorAhead(this.x, this.z, moveAngle, this.doors, this.config.doorOpenRange);
     }
@@ -796,7 +974,6 @@ export class SimpleEnemyAI {
     this.z = this.posScratch.z;
 
     const actualDist = Math.hypot(this.x - prevX, this.z - prevZ);
-    this.currentSpeed = dt > 1e-4 ? actualDist / dt : 0;
 
     if (actualDist < step * 0.28) {
       this.stuckTimer += dt;
@@ -824,6 +1001,6 @@ export class SimpleEnemyAI {
   private syncMesh(): void {
     if (!this.mesh) return;
     const mood: EnemyVisualMood = this.state === 'disabled' ? 'idle' : this.state;
-    this.mesh.setPose(this.x, this.y, this.z, this.yaw, mood, this.gaitPhase, this.currentSpeed);
+    this.mesh.setPose(this.x, this.y, this.z, this.yaw, mood);
   }
 }

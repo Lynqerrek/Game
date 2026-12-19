@@ -301,41 +301,51 @@ describe('Simple Enemy AI', () => {
     assert.ok(dist <= 0.68 && dist >= 0.56, `Expected flush contact (~0.62m), got ${dist.toFixed(3)}m`);
   });
 
-  it('stands still smoothly without shaking when player crouches under a table', () => {
+  it('loses interest and walks away cleanly when player stays under a table instead of shaking or camping', () => {
     const rig = createFullSceneRig();
     try {
-      // Table at (-2.6, 5.2), W=2.05, D=1.36
+      // Table at (-2.6, 5.2), W=2.05, D=1.36 (unreachable for full standing height)
       const ai = new SimpleEnemyAI(rig.built.colliders, {
         enabled: true,
         doors: rig.built.doors,
         waypoints: [
           { x: -2.6, z: 3.5 },
-          { x: -2.6, z: 8.0 },
+          { x: 4.0, z: -1.4 },
         ],
+        unreachableGiveUpTime: 1.0,
+        unreachableIgnoreCooldown: 5.0,
       });
       const underTable = { posX: -2.6, feetY: 0, posZ: 5.2, isCrouched: true, isHidden: false };
-      // Let enemy spot & walk up to the table edge
-      for (let i = 0; i < 60 * 3; i++) {
-        ai.update(1 / 60, underTable);
-      }
-      // Measure yaw & position jitter over the next 2 seconds
-      let prev = ai.getPosition();
-      let yawFlips = 0;
-      let prevSign = 0;
-      let totalMove = 0;
-      for (let i = 0; i < 60 * 2; i++) {
+
+      let lostInterest = false;
+      for (let i = 0; i < 60 * 6; i++) {
         const snap = ai.update(1 / 60, underTable);
-        totalMove += Math.hypot(snap.x - prev.x, snap.z - prev.z);
-        const dyaw = snap.yaw - prev.yaw;
-        if (Math.abs(dyaw) > 0.02) {
-          const sign = Math.sign(dyaw);
-          if (prevSign !== 0 && sign !== prevSign) yawFlips++;
-          prevSign = sign;
+        if (i > 30 && snap.state === 'patrol') {
+          lostInterest = true;
+          break;
         }
-        prev = snap;
       }
-      assert.ok(yawFlips <= 1, `AI yaw shook/jittered under table (${yawFlips} direction flips)`);
-      assert.ok(totalMove < 0.35, `AI kept jittering at table edge (moved ${totalMove.toFixed(2)}m in 2s)`);
+      assert.ok(lostInterest, 'AI must lose interest and leave chase when player is unreachable under a table');
+
+      // While remaining tucked under the same table during cooldown, she must NOT immediately re-aggro
+      const staySnap = ai.update(1 / 60, underTable);
+      assert.notEqual(staySnap.state, 'chase', 'AI must ignore unreachable under-table spot during cooldown');
+
+      // Once player walks back out into open reachable floor in view, she resumes chasing
+      const steppedOut = { posX: staySnap.x, feetY: 0, posZ: staySnap.z + 2.0, isCrouched: false, isHidden: false };
+      let reAggro = false;
+      for (let i = 0; i < 10; i++) {
+        const s = ai.update(1 / 60, {
+          ...steppedOut,
+          posX: staySnap.x + Math.sin(staySnap.yaw) * 2.0,
+          posZ: staySnap.z + Math.cos(staySnap.yaw) * 2.0,
+        });
+        if (s.state === 'chase') {
+          reAggro = true;
+          break;
+        }
+      }
+      assert.ok(reAggro, 'AI should immediately chase again once player leaves the unreachable crouch spot');
     } finally {
       rig.dispose();
     }
@@ -528,22 +538,22 @@ describe('Simple Enemy AI', () => {
     assert.equal(ai.alertToNoise(0, 7.5, { radius: 8.5, loudness: 0.55, kind: 'door' }), false);
     assert.equal(ai.getState(), 'patrol');
 
-    // Louder dropped-item clatter at 11.0m passes through the wall and triggers search
+    // Louder dropped-item clatter is heard globally across the house even through walls
     const dropNoise = computeItemImpactNoise(5.2, 'surface');
-    assert.ok(dropNoise.radius >= 17 && dropNoise.radius <= 24, `Expected loud item drop radius, got ${dropNoise.radius.toFixed(2)}`);
+    assert.ok(dropNoise.radius >= 24, `Expected house-wide item drop radius, got ${dropNoise.radius.toFixed(2)}`);
     assert.equal(
       ai.alertToNoise(0, 11.0, { radius: dropNoise.radius, loudness: dropNoise.loudness, kind: dropNoise.kind }),
       true,
     );
     assert.equal(ai.getState(), 'search');
 
-    // Quieter door noise nearby should NOT distract while heading to a louder recent item drop
+    // Quieter door noise nearby should NOT distract while heading to a loud item drop
     assert.equal(ai.alertToNoise(0, 1.5, { radius: 8.5, loudness: 0.55, kind: 'door' }), false);
 
-    // A louder new drop overrides the search target
-    const loudNoise = computeItemImpactNoise(7.0, 'surface');
+    // Another dropped item immediately redirects her (classic distraction baiting, no lockout)
+    const baitNoise = computeItemImpactNoise(3.0, 'surface');
     assert.equal(
-      ai.alertToNoise(-4.0, 2.0, { radius: loudNoise.radius, loudness: loudNoise.loudness, kind: loudNoise.kind }),
+      ai.alertToNoise(-4.0, 2.0, { radius: baitNoise.radius, loudness: baitNoise.loudness, kind: baitNoise.kind }),
       true,
     );
 
@@ -625,6 +635,90 @@ describe('Simple Enemy AI', () => {
 
     dummyMesh.geometry.dispose();
     (dummyMesh.material as THREE.Material).dispose();
+  });
+
+  it('queues noises heard during an active chase and investigates them once sight breaks', () => {
+    const ai = new SimpleEnemyAI([], {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 0, z: 10 },
+      ],
+      loseSightGrace: 0.4,
+    });
+
+    const visible = { posX: 0, feetY: 0, posZ: 3.0, isCrouched: false, isHidden: false };
+    assert.equal(ai.update(1 / 60, visible).state, 'chase');
+
+    // Noise heard during chase does NOT interrupt chase, but is logged for afterward
+    assert.equal(
+      ai.alertToNoise(-4.5, 0.0, { radius: 22, loudness: 1.1, kind: 'item_drop' }),
+      false,
+    );
+    assert.equal(ai.getState(), 'chase');
+
+    // Break line of sight (player moves out of sight range)
+    const outOfSight = { posX: 0, feetY: 0, posZ: -20, isCrouched: true, isHidden: false };
+    let pivotedToSearch = false;
+    for (let i = 0; i < 60; i++) {
+      if (ai.update(1 / 60, outOfSight).state === 'search') {
+        pivotedToSearch = true;
+        break;
+      }
+    }
+    assert.ok(pivotedToSearch, 'AI must switch to search after losing sight');
+
+    // She should walk toward the queued item-drop X coordinate (-4.5)
+    for (let i = 0; i < 120; i++) {
+      ai.update(1 / 60, outOfSight);
+    }
+    assert.ok(
+      ai.getPosition().x < -1.0,
+      `Expected AI to pivot toward queued noise at x=-4.5, got x=${ai.getPosition().x.toFixed(2)}`,
+    );
+  });
+
+  it('loses interest under a low crouch ceiling and ignores it without camping', () => {
+    // Low overhead slab (minY=0.85, maxY=1.2) lets crouched player fit (0.68m) but blocks standing AI (1.66m)
+    const lowShelf = {
+      minX: -1.5,
+      maxX: 1.5,
+      minY: 0.85,
+      maxY: 1.2,
+      minZ: 2.0,
+      maxZ: 4.5,
+    };
+    const ai = new SimpleEnemyAI([lowShelf], {
+      enabled: true,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 0, z: -8 },
+      ],
+      unreachableGiveUpTime: 0.8,
+      unreachableIgnoreCooldown: 5.0,
+    });
+    const underCrouchArea = { posX: 0, feetY: 0, posZ: 3.2, isCrouched: true, isHidden: false };
+
+    let gaveUp = false;
+    for (let i = 0; i < 60 * 4; i++) {
+      const snap = ai.update(1 / 60, underCrouchArea);
+      if (i > 10 && snap.state === 'patrol') {
+        gaveUp = true;
+        break;
+      }
+    }
+    assert.ok(gaveUp, 'AI must lose interest when player stays inside an unreachable crouch area');
+
+    // Verify eyes are preserved on the enemy mesh
+    const scene = new THREE.Scene();
+    const mesh = buildEnemyMesh(scene);
+    let meshCount = 0;
+    mesh.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) meshCount++;
+    });
+    // capsule + 2 sockets + 2 pupils + fov cone = 6 meshes
+    assert.ok(meshCount >= 6, `Expected capsule, eyes, and FOV cone meshes, got ${meshCount}`);
+    mesh.dispose();
   });
 });
 

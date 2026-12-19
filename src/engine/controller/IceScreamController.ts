@@ -34,12 +34,25 @@ import { LockerHandler } from './locker';
 import { RaySyncState } from './math';
 import { PickupHandler } from './pickup';
 import {
+  cloneDefaultWorldConfig,
+  KeybindingsConfig,
+  ResolvedWorldConfig,
+} from '../modding/config';
+import type { ControllerModHooks, ModRuntimeContext } from '../modding/registry';
+import {
   createDefaultControllerState,
   createInitialMotionState,
   PlayerMotionState,
 } from './state';
 import { StunHandler } from './stun';
 import { VaultHandler } from './vault';
+
+export interface ControllerOptions {
+  config?: ResolvedWorldConfig;
+  createSystems?: (defaults: ControllerSystems) => ControllerSystems;
+  hooks?: ControllerModHooks;
+  scene?: THREE.Scene;
+}
 
 export class IceScreamController {
   public static readonly FOV = CONTROLLER_CONSTANTS.FOV;
@@ -53,10 +66,13 @@ export class IceScreamController {
   private readonly raycaster = new THREE.Raycaster();
   private readonly raySync: RaySyncState = { ready: false };
 
-  private readonly state: PlayerMotionState = createInitialMotionState();
+  private readonly config: ResolvedWorldConfig;
+  private readonly hooks?: ControllerModHooks;
+  private readonly state: PlayerMotionState;
   private readonly publicState: ControllerState = createDefaultControllerState();
   private readonly systems: ControllerSystems;
   private readonly input: ControllerInputHandler;
+  private readonly modContext: ModRuntimeContext;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -71,10 +87,14 @@ export class IceScreamController {
     chests: HidingChest[] = [],
     pickups: PickupItem[] = [],
     viewModelCamera: THREE.PerspectiveCamera = camera,
+    options: ControllerOptions = {},
   ) {
     this.camera = camera;
     this.viewModelCamera = viewModelCamera;
     this.colliders = colliders;
+    this.config = options.config ?? cloneDefaultWorldConfig();
+    this.hooks = options.hooks;
+    this.state = createInitialMotionState(this.config.spawn);
     this.refs = {
       colliders,
       vaultWalls,
@@ -87,7 +107,7 @@ export class IceScreamController {
       pickups,
     };
 
-    this.systems = {
+    const defaultSystems: ControllerSystems = {
       vault: new VaultHandler(),
       stun: new StunHandler(),
       locker: new LockerHandler(),
@@ -98,6 +118,19 @@ export class IceScreamController {
       door: new DoorHandler(),
       pickup: new PickupHandler(),
     };
+    this.systems = options.createSystems
+      ? options.createSystems(defaultSystems)
+      : defaultSystems;
+
+    this.modContext = {
+      scene: options.scene,
+      camera: this.camera,
+      viewModelCamera: this.viewModelCamera,
+      state: this.state,
+      systems: this.systems,
+      refs: this.refs,
+      config: this.config,
+    };
 
     this.camera.fov = CONTROLLER_CONSTANTS.FOV;
     this.camera.rotation.order = 'YXZ';
@@ -106,31 +139,46 @@ export class IceScreamController {
     const sys = this.systems;
     const refs = this.refs;
 
-    this.input = new ControllerInputHandler(domElement, {
-      canToggleCrouch: () =>
-        !sys.vault.isVaulting &&
-        !sys.ladder.isClimbing &&
-        !sys.stun.isStunned &&
-        sys.cabinet.phase === 'none' &&
-        sys.bed.phase === 'none' &&
-        sys.chest.phase === 'none' &&
-        (sys.locker.phase === 'none' || sys.locker.phase === 'hidden'),
-      onToggleCrouch: () => {
-        this.state.wantCrouch = !this.state.wantCrouch;
+    this.input = new ControllerInputHandler(
+      domElement,
+      {
+        canToggleCrouch: () =>
+          !sys.vault.isVaulting &&
+          !sys.ladder.isClimbing &&
+          !sys.stun.isStunned &&
+          sys.cabinet.phase === 'none' &&
+          sys.bed.phase === 'none' &&
+          sys.chest.phase === 'none' &&
+          (sys.locker.phase === 'none' || sys.locker.phase === 'hidden'),
+        onToggleCrouch: () => {
+          this.state.wantCrouch = !this.state.wantCrouch;
+        },
+        canInteract: () => !isAnyScriptedActionAnimating(sys),
+        onInteract: (trigger) => {
+          if (this.hooks?.onInteract?.(trigger, this.modContext) === true) return;
+          routeInteractTrigger(trigger, this.camera, this.raycaster, this.state, sys, refs);
+        },
+        canLook: () => !sys.stun.isStunned,
+        onLookDelta: (dx, dy) => routeLookDelta(dx, dy, this.state, sys),
+        canDrop: () => !isAnyScriptedActionAnimating(sys) && !isInsideAnyHidingSpot(sys),
+        onDrop: () => {
+          sys.pickup.tryDrop(this.state, this.colliders);
+        },
       },
-      canInteract: () => !isAnyScriptedActionAnimating(sys),
-      onInteract: (trigger) =>
-        routeInteractTrigger(trigger, this.camera, this.raycaster, this.state, sys, refs),
-      canLook: () => !sys.stun.isStunned,
-      onLookDelta: (dx, dy) => routeLookDelta(dx, dy, this.state, sys),
-      canDrop: () => !isAnyScriptedActionAnimating(sys) && !isInsideAnyHidingSpot(sys),
-      onDrop: () => {
-        sys.pickup.tryDrop(this.state, this.colliders);
-      },
-    });
+      this.config.keybindings,
+    );
 
     sys.pickup.attachToCamera(this.viewModelCamera);
     routeCameraSync(this.camera, this.state, sys);
+  }
+
+  public getModContext(): ModRuntimeContext {
+    return this.modContext;
+  }
+
+  public setKeybindings(bindings: Partial<KeybindingsConfig>): void {
+    this.config.keybindings = { ...this.config.keybindings, ...bindings };
+    this.input.setKeybindings(bindings);
   }
 
   private resetPublicState(): ControllerState {
@@ -165,6 +213,7 @@ export class IceScreamController {
     this.systems.pickup.updateHeld(dt, this.state, isConcealed);
     this.systems.pickup.updateGlow(dt, this.refs.pickups, isConcealed);
     ps.hasHeldItem = this.systems.pickup.heldItem !== null;
+    this.hooks?.onAfterUpdate?.(dt, ps, this.modContext);
     return ps;
   }
 
@@ -185,6 +234,7 @@ export class IceScreamController {
   }
 
   public dispose(): void {
+    this.hooks?.onDispose?.(this.modContext);
     this.systems.pickup.dispose();
     this.input.dispose();
   }
@@ -194,6 +244,8 @@ export class IceScreamController {
     const s = this.state;
     const sys = this.systems;
     const refs = this.refs;
+
+    this.hooks?.onBeforeUpdate?.(dt, this.modContext);
 
     s.wantSquint = !isAnyScriptedActionAnimating(sys) && this.input.isRightMouseDown;
     if (dt > 0) {
@@ -221,6 +273,7 @@ export class IceScreamController {
         this.nearbyColliders,
         sys,
         ps,
+        this.config.keybindings,
       )
     ) {
       routeCameraSync(this.camera, s, sys);
@@ -237,6 +290,7 @@ export class IceScreamController {
       refs.doors,
       sys.door,
       sys.stun,
+      this.config.keybindings,
     );
 
     sys.pickup.recordSafeAnchor(s, this.colliders);

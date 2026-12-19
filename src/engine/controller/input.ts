@@ -1,3 +1,5 @@
+import { DEFAULT_KEYBINDINGS, KeybindingsConfig } from '../modding/config';
+
 export type InteractTrigger = 'space' | 'e' | 'f' | 'w' | 'r';
 
 export interface InputCallbacks {
@@ -19,6 +21,7 @@ export class ControllerInputHandler {
 
   private readonly domElement: HTMLElement;
   private readonly callbacks: InputCallbacks;
+  private bindings: KeybindingsConfig;
   private isDragging = false;
   private lastDragX = 0;
   private lastDragY = 0;
@@ -37,9 +40,14 @@ export class ControllerInputHandler {
   private readonly boundContextMenu: (e: Event) => void;
   private readonly boundPointerLockChange: () => void;
 
-  constructor(domElement: HTMLElement, callbacks: InputCallbacks) {
+  constructor(
+    domElement: HTMLElement,
+    callbacks: InputCallbacks,
+    bindings: Partial<KeybindingsConfig> = {},
+  ) {
     this.domElement = domElement;
     this.callbacks = callbacks;
+    this.bindings = { ...DEFAULT_KEYBINDINGS, ...bindings };
 
     this.boundKeyDown = this.onKeyDown.bind(this);
     this.boundKeyUp = this.onKeyUp.bind(this);
@@ -66,6 +74,14 @@ export class ControllerInputHandler {
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
     window.addEventListener('pointercancel', this.boundPointerCancel);
+  }
+
+  public setKeybindings(bindings: Partial<KeybindingsConfig>): void {
+    this.bindings = { ...this.bindings, ...bindings };
+  }
+
+  public getKeybindings(): Readonly<KeybindingsConfig> {
+    return this.bindings;
   }
 
   public requestPointerLock(): void {
@@ -110,34 +126,31 @@ export class ControllerInputHandler {
     }
   }
 
+  private resolveInteractTrigger(code: string): InteractTrigger | null {
+    const b = this.bindings;
+    if (b.interactE.includes(code)) return 'e';
+    if (b.interactF.includes(code)) return 'f';
+    if (b.exitHideExtra.includes(code)) return 'w';
+    if (b.hide.includes(code)) return 'r';
+    if (b.interactPrimary.includes(code)) return 'space';
+    return null;
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     this.keys.add(e.code);
     if (
-      (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') &&
+      this.bindings.crouch.includes(e.code) &&
       !e.repeat &&
       this.callbacks.canToggleCrouch()
     ) {
       this.callbacks.onToggleCrouch();
     }
-    if (
-      (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'KeyW' || e.code === 'KeyR') &&
-      !e.repeat &&
-      this.callbacks.canInteract()
-    ) {
-      if (e.code === 'Space') e.preventDefault();
-      this.callbacks.onInteract(
-        e.code === 'KeyE'
-          ? 'e'
-          : e.code === 'KeyF'
-            ? 'f'
-            : e.code === 'KeyW'
-              ? 'w'
-              : e.code === 'KeyR'
-                ? 'r'
-                : 'space',
-      );
+    const trigger = !e.repeat ? this.resolveInteractTrigger(e.code) : null;
+    if (trigger && this.callbacks.canInteract()) {
+      if (trigger === 'space' && e.code === 'Space') e.preventDefault();
+      this.callbacks.onInteract(trigger);
     }
-    if (e.code === 'KeyQ' && !e.repeat && this.callbacks.canDrop?.()) {
+    if (this.bindings.drop.includes(e.code) && !e.repeat && this.callbacks.canDrop?.()) {
       this.callbacks.onDrop?.();
     }
   }

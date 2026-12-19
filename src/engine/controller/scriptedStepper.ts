@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEFAULT_KEYBINDINGS, hasAnyKey, KeybindingsConfig } from '../modding/config';
 import { ColliderBox, ControllerState } from '../types';
 import type { ControllerSystems } from './actionRouter';
 import { collectNearbyColliders } from './collision';
@@ -13,6 +14,7 @@ export function stepActiveScriptedState(
   nearbyColliders: ColliderBox[],
   sys: ControllerSystems,
   ps: ControllerState,
+  bindings: KeybindingsConfig = DEFAULT_KEYBINDINGS,
 ): boolean {
   if (sys.locker.isAnimating()) {
     const entering = sys.locker.phase === 'entering';
@@ -59,8 +61,8 @@ export function stepActiveScriptedState(
 
   if (sys.bed.phase === 'hidden') {
     const bedInX =
-      (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
-      (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
+      (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
     collectNearbyColliders(
       state.posX - 1.6,
       state.posX + 1.6,

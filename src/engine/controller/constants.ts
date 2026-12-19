@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export const CONTROLLER_CONSTANTS = {
+export const DEFAULT_CONTROLLER_CONSTANTS = Object.freeze({
   RADIUS: 0.32,
   STAND_HEIGHT: 1.58,
   CROUCH_HEIGHT: 0.68,
@@ -80,4 +80,22 @@ export const CONTROLLER_CONSTANTS = {
   LADDER_LOOK_MAX_PITCH: THREE.MathUtils.degToRad(9),
   HIDE_ANIM_LOOK_MAX_YAW: THREE.MathUtils.degToRad(6),
   HIDE_ANIM_LOOK_MAX_PITCH: THREE.MathUtils.degToRad(5),
-} as const;
+});
+
+export type ControllerConstants = {
+  -readonly [K in keyof typeof DEFAULT_CONTROLLER_CONSTANTS]: number;
+};
+
+/**
+ * Live engine tuning table read directly by all controller systems.
+ * Matches DEFAULT_CONTROLLER_CONSTANTS unless customized by a mod config.
+ */
+export const CONTROLLER_CONSTANTS: ControllerConstants = { ...DEFAULT_CONTROLLER_CONSTANTS };
+
+export function applyControllerConstants(overrides: Partial<ControllerConstants>): void {
+  Object.assign(CONTROLLER_CONSTANTS, overrides);
+}
+
+export function resetControllerConstants(): void {
+  Object.assign(CONTROLLER_CONSTANTS, DEFAULT_CONTROLLER_CONSTANTS);
+}

@@ -1,7 +1,13 @@
 import * as THREE from 'three';
-import { CONTROLLER_CONSTANTS } from '../controller/constants';
+import {
+  applyControllerConstants,
+  CONTROLLER_CONSTANTS,
+} from '../controller/constants';
 import { IceScreamController } from '../controller/IceScreamController';
 import { createDefaultControllerState } from '../controller/state';
+import { ModConfigOverrides, ResolvedWorldConfig } from '../modding/config';
+import { composeMods, GameMod, ModRuntimeContext, ModSceneContext } from '../modding/registry';
+import { ScenePropDescriptor } from '../scene/propRegistry';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ControllerState } from '../types';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
@@ -33,14 +39,36 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isSquinting',
 ];
 
+export interface WorldEngineOptions {
+  mods?: readonly GameMod[];
+  config?: ModConfigOverrides;
+  sceneLayout?: readonly ScenePropDescriptor[];
+  includeArena?: boolean;
+  extendScene?: (ctx: ModSceneContext) => void;
+  includeRegisteredMods?: boolean;
+}
+
 export interface WorldEngineHandle {
+  controller: IceScreamController;
+  config: ResolvedWorldConfig;
+  getContext: () => ModRuntimeContext;
   dispose: () => void;
 }
 
 export function createWorldEngine(
   container: HTMLElement,
   onStateChange: (state: ControllerState) => void,
+  options: WorldEngineOptions = {},
 ): WorldEngineHandle {
+  const composed = composeMods(
+    options.mods,
+    options.config,
+    options.includeRegisteredMods !== false,
+  );
+  const { config } = composed;
+  const prevConstants = { ...CONTROLLER_CONSTANTS };
+  applyControllerConstants(config.constants);
+
   const isSoftwareGl = detectSoftwareGl();
 
   const renderer = new THREE.WebGLRenderer({
@@ -50,7 +78,7 @@ export function createWorldEngine(
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = config.lighting.toneMappingExposure;
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -69,13 +97,13 @@ export function createWorldEngine(
   container.appendChild(canvas);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x181d26);
-  scene.fog = new THREE.FogExp2(0x181d26, 0.025);
+  scene.background = new THREE.Color(config.lighting.backgroundColor);
+  scene.fog = new THREE.FogExp2(config.lighting.fogColor, config.lighting.fogDensity);
 
-  const lighting = setupSceneLighting(scene, renderer, isSoftwareGl);
+  const lighting = setupSceneLighting(scene, renderer, isSoftwareGl, config.lighting);
 
   const camera = new THREE.PerspectiveCamera(
-    IceScreamController.FOV,
+    CONTROLLER_CONSTANTS.FOV,
     lastW / lastH,
     0.08,
     120,
@@ -84,7 +112,7 @@ export function createWorldEngine(
 
   // Dedicated viewmodel scene & fixed-FOV camera so held items never clip into walls or warp with world FOV
   const viewModelScene = new THREE.Scene();
-  setupViewModelLighting(viewModelScene, lighting.envTex);
+  setupViewModelLighting(viewModelScene, lighting.envTex, config.lighting);
   const viewModelCamera = new THREE.PerspectiveCamera(
     CONTROLLER_CONSTANTS.VIEWMODEL_FOV,
     lastW / lastH,
@@ -93,7 +121,17 @@ export function createWorldEngine(
   );
   viewModelScene.add(viewModelCamera);
 
-  const built = buildMovementTestScene(scene, renderer);
+  const built = buildMovementTestScene(scene, renderer, {
+    layout: options.sceneLayout,
+    includeArena: options.includeArena,
+    extendScene:
+      composed.extendScene || options.extendScene
+        ? (ctx) => {
+            composed.extendScene?.(ctx);
+            options.extendScene?.(ctx);
+          }
+        : undefined,
+  });
   const controller = new IceScreamController(
     camera,
     canvas,
@@ -107,7 +145,15 @@ export function createWorldEngine(
     built.chests,
     built.pickups,
     viewModelCamera,
+    {
+      config,
+      createSystems: composed.hasMods ? composed.applySystemOverrides : undefined,
+      hooks: composed.hooks,
+      scene,
+    },
   );
+  const modContext = controller.getModContext();
+  const cleanupMods = composed.initAll(modContext);
 
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
@@ -188,6 +234,7 @@ export function createWorldEngine(
 
     if (hasStateChanged(state, prevState)) {
       Object.assign(prevState, state);
+      composed.hooks?.onStateChange?.(state, modContext);
       onStateChange({ ...state });
     }
 
@@ -202,6 +249,9 @@ export function createWorldEngine(
   frameId = requestAnimationFrame(tick);
 
   return {
+    controller,
+    config,
+    getContext: () => modContext,
     dispose: () => {
       disposed = true;
       cancelScheduledDraw?.();
@@ -210,10 +260,12 @@ export function createWorldEngine(
       clearTimeout(frameId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
+      cleanupMods();
       controller.dispose();
       built.dispose();
       lighting.dispose();
       renderer.dispose();
+      applyControllerConstants(prevConstants);
       if (canvas.parentElement === container) {
         container.removeChild(canvas);
       }

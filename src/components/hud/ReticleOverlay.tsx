@@ -1,11 +1,13 @@
 import { memo } from 'react';
+import { DEFAULT_HUD_PROMPTS, HudPromptConfig } from '../../engine/modding/config';
 import { ControllerState } from '../../engine/types';
 
 interface ReticleOverlayProps {
   state: ControllerState;
+  prompts?: Partial<HudPromptConfig>;
 }
 
-function getCenterPrompt(s: ControllerState): string | null {
+function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null {
   if (
     s.isVaulting ||
     s.isClimbing ||
@@ -17,17 +19,18 @@ function getCenterPrompt(s: ControllerState): string | null {
   ) {
     return null;
   }
-  if (s.canPickup) return 'E / F / Space · Pickup';
-  if (s.canVault) return 'E / F / Space · Vault';
-  if (s.canDoorOpen) return 'E / F / Space · Open';
-  if (s.canDoorClose) return 'E / F / Space · Close';
-  if (s.canClimb) return 'E / F / Space · Climb';
-  if (s.canHide) return 'E / F / R / Space · Hide';
+  if (s.canPickup) return p.pickup;
+  if (s.canVault) return p.vault;
+  if (s.canDoorOpen) return p.doorOpen;
+  if (s.canDoorClose) return p.doorClose;
+  if (s.canClimb) return p.climb;
+  if (s.canHide) return p.hide;
   return null;
 }
 
-export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOverlayProps) {
-  const centerPrompt = getCenterPrompt(state);
+export const ReticleOverlay = memo(function ReticleOverlay({ state, prompts }: ReticleOverlayProps) {
+  const resolvedPrompts = prompts ? { ...DEFAULT_HUD_PROMPTS, ...prompts } : DEFAULT_HUD_PROMPTS;
+  const centerPrompt = getCenterPrompt(state, resolvedPrompts);
   const showExitPrompt =
     state.isHiding &&
     !state.isLockerAnimating &&
@@ -88,7 +91,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       {showExitPrompt && (
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
-            E / F / R / W / Space · Exit
+            {resolvedPrompts.exitHide}
           </div>
         </div>
       )}
@@ -96,7 +99,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       {showDropPrompt && (
         <div className="pointer-events-none fixed bottom-8 left-1/2 z-20 -translate-x-1/2">
           <div className="font-fell-sc readable-center-text text-[26px] leading-none tracking-wide">
-            Q to drop
+            {resolvedPrompts.drop}
           </div>
         </div>
       )}

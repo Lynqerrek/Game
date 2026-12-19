@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEFAULT_KEYBINDINGS, hasAnyKey, KeybindingsConfig } from '../modding/config';
 import { ColliderBox, SceneDoor } from '../types';
 import {
   checkOverheadBlocked,
@@ -78,6 +79,7 @@ export function stepFreeLocomotion(
   doors: SceneDoor[],
   door: DoorHandler,
   stun: StunHandler,
+  bindings: KeybindingsConfig = DEFAULT_KEYBINDINGS,
 ): boolean {
   const d15 = 1 - Math.exp(-15 * dt);
   const d16 = 1 - Math.exp(-16 * dt);
@@ -115,11 +117,11 @@ export function stepFreeLocomotion(
   s.stepSmoothOffset += -s.stepSmoothOffset * d24;
 
   let inZ =
-    (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
-    (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    (hasAnyKey(keys, bindings.moveForward) ? 1 : 0) -
+    (hasAnyKey(keys, bindings.moveBackward) ? 1 : 0);
   let inX =
-    (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
-    (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
+    (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
 
   const len = Math.hypot(inX, inZ);
   if (len > 1) {

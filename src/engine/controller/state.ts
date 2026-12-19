@@ -1,3 +1,4 @@
+import { DEFAULT_PLAYER_SPAWN, PlayerSpawnConfig } from '../modding/config';
 import { ControllerState } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 
@@ -48,17 +49,23 @@ export interface PlayerMotionState {
   fallAirSwayPhase: number;
 }
 
-export function createInitialMotionState(): PlayerMotionState {
+export function createInitialMotionState(spawn?: Partial<PlayerSpawnConfig>): PlayerMotionState {
+  const posX = spawn?.posX ?? DEFAULT_PLAYER_SPAWN.posX;
+  const feetY = spawn?.feetY ?? DEFAULT_PLAYER_SPAWN.feetY;
+  const posZ = spawn?.posZ ?? DEFAULT_PLAYER_SPAWN.posZ;
+  const yaw = spawn?.yaw ?? DEFAULT_PLAYER_SPAWN.yaw;
+  const pitch = spawn?.pitch ?? DEFAULT_PLAYER_SPAWN.pitch;
+
   return {
-    posX: 0,
-    feetY: 0,
-    posZ: 8,
+    posX,
+    feetY,
+    posZ,
     velX: 0,
     velY: 0,
     velZ: 0,
     isGrounded: true,
-    yaw: 0,
-    pitch: 0,
+    yaw,
+    pitch,
     wantCrouch: false,
     isCrouchBlocked: false,
     wantSquint: false,
@@ -90,7 +97,7 @@ export function createInitialMotionState(): PlayerMotionState {
     turnRoll: 0,
     turnRollTarget: 0,
     landingRecoveryTimer: 0,
-    fallPeakY: 0,
+    fallPeakY: feetY,
     fallVarScale: 1,
     fallRollBias: 1,
     fallAirSwayPhase: 0,

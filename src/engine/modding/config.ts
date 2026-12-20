@@ -1,3 +1,5 @@
+import { DEFAULT_WAYPOINTS } from '../ai/config';
+import type { EnemyWaypoint } from '../ai/types';
 import {
   ControllerConstants,
   DEFAULT_CONTROLLER_CONSTANTS,
@@ -119,6 +121,106 @@ export const DEFAULT_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
   drop: 'Q to drop',
 });
 
+export interface AiModConfig {
+  enabled: boolean;
+  ghostMode: boolean;
+  showFovCone: boolean;
+  waypoints: readonly EnemyWaypoint[];
+  patrolSpeed: number;
+  searchSpeed: number;
+  chaseSpeed: number;
+  turnRatePatrol: number;
+  turnRateSearch: number;
+  turnRateChase: number;
+  sightRangeStand: number;
+  sightRangeCrouch: number;
+  senseRangeStand: number;
+  senseRangeCrouch: number;
+  hearingMultiplier: number;
+  fovHalfAngleRad: number;
+  maxEyeYawRad: number;
+  eyeHeight: number;
+  chaseStopDistance: number;
+  canAttackDistance: number;
+  searchDuration: number;
+  searchSweepRadius: number;
+  searchSubSpots: number;
+  loseSightGrace: number;
+  unreachableGiveUpTime: number;
+  unreachableIgnoreCooldown: number;
+  radius: number;
+  height: number;
+  stepClearance: number;
+  arenaMin: number;
+  arenaMax: number;
+  navCellSize: number;
+  navAgentMargin: number;
+  navRepathChase: number;
+  navRepathSearch: number;
+  navRepathPatrol: number;
+  doorOpenRange: number;
+  autoOpenDoors: boolean;
+}
+
+export const DEFAULT_AI_CONFIG: Readonly<AiModConfig> = Object.freeze({
+  enabled: true,
+  ghostMode: false,
+  showFovCone: true,
+  waypoints: DEFAULT_WAYPOINTS,
+  patrolSpeed: 1.05,
+  searchSpeed: 1.72,
+  chaseSpeed: 2.02,
+  turnRatePatrol: 2.9,
+  turnRateSearch: 5.0,
+  turnRateChase: 7.0,
+  sightRangeStand: 12.2,
+  sightRangeCrouch: 6.8,
+  senseRangeStand: 0,
+  senseRangeCrouch: 0,
+  hearingMultiplier: 1.0,
+  fovHalfAngleRad: 1.08,
+  maxEyeYawRad: 0.78,
+  eyeHeight: 1.48,
+  chaseStopDistance: 0.62,
+  canAttackDistance: 0.7,
+  searchDuration: 3.2,
+  searchSweepRadius: 2.6,
+  searchSubSpots: 0,
+  loseSightGrace: 0.9,
+  unreachableGiveUpTime: 1.35,
+  unreachableIgnoreCooldown: 6.0,
+  radius: 0.30,
+  height: 1.66,
+  stepClearance: 0.34,
+  arenaMin: -14.1,
+  arenaMax: 14.1,
+  navCellSize: 0.25,
+  navAgentMargin: 0.02,
+  navRepathChase: 0.22,
+  navRepathSearch: 0.38,
+  navRepathPatrol: 0.9,
+  doorOpenRange: 1.65,
+  autoOpenDoors: true,
+});
+
+export interface RendererModConfig {
+  maxPixelRatio: number;
+  shadowsEnabled: boolean;
+  pickupGlowEnabled: boolean;
+  cameraNear: number;
+  cameraFar: number;
+  antialias: boolean;
+}
+
+export const DEFAULT_RENDERER_CONFIG: Readonly<RendererModConfig> = Object.freeze({
+  maxPixelRatio: 1.5,
+  shadowsEnabled: true,
+  pickupGlowEnabled: true,
+  cameraNear: 0.08,
+  cameraFar: 120,
+  antialias: true,
+});
+
 export interface ModConfigOverrides {
   constants?: Partial<ControllerConstants>;
   keybindings?: Partial<KeybindingsConfig>;
@@ -128,6 +230,8 @@ export interface ModConfigOverrides {
   };
   spawn?: Partial<PlayerSpawnConfig>;
   hudPrompts?: Partial<HudPromptConfig>;
+  ai?: Partial<AiModConfig>;
+  renderer?: Partial<RendererModConfig>;
 }
 
 export interface ResolvedWorldConfig {
@@ -136,6 +240,8 @@ export interface ResolvedWorldConfig {
   lighting: LightingConfig;
   spawn: PlayerSpawnConfig;
   hudPrompts: HudPromptConfig;
+  ai: AiModConfig;
+  renderer: RendererModConfig;
 }
 
 export const DEFAULT_WORLD_CONFIG: Readonly<ResolvedWorldConfig> = Object.freeze({
@@ -144,6 +250,8 @@ export const DEFAULT_WORLD_CONFIG: Readonly<ResolvedWorldConfig> = Object.freeze
   lighting: DEFAULT_LIGHTING_CONFIG as LightingConfig,
   spawn: DEFAULT_PLAYER_SPAWN as PlayerSpawnConfig,
   hudPrompts: DEFAULT_HUD_PROMPTS as HudPromptConfig,
+  ai: DEFAULT_AI_CONFIG as AiModConfig,
+  renderer: DEFAULT_RENDERER_CONFIG as RendererModConfig,
 });
 
 export function cloneDefaultWorldConfig(): ResolvedWorldConfig {
@@ -176,6 +284,11 @@ export function cloneDefaultWorldConfig(): ResolvedWorldConfig {
     },
     spawn: { ...DEFAULT_PLAYER_SPAWN },
     hudPrompts: { ...DEFAULT_HUD_PROMPTS },
+    ai: {
+      ...DEFAULT_AI_CONFIG,
+      waypoints: DEFAULT_AI_CONFIG.waypoints.map((w) => ({ ...w })),
+    },
+    renderer: { ...DEFAULT_RENDERER_CONFIG },
   };
 }
 
@@ -207,6 +320,18 @@ export function mergeModConfig(
     hudPrompts: overrides.hudPrompts
       ? { ...base.hudPrompts, ...overrides.hudPrompts }
       : base.hudPrompts,
+    ai: overrides.ai
+      ? {
+          ...base.ai,
+          ...overrides.ai,
+          waypoints: overrides.ai.waypoints
+            ? overrides.ai.waypoints.map((w) => ({ ...w }))
+            : base.ai.waypoints,
+        }
+      : base.ai,
+    renderer: overrides.renderer
+      ? { ...base.renderer, ...overrides.renderer }
+      : base.renderer,
   };
 }
 

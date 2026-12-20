@@ -332,6 +332,37 @@ export class SimpleEnemyAI {
     return this.path;
   }
 
+  public getConfig(): Readonly<EnemyAIConfig> {
+    return this.config;
+  }
+
+  public getWaypoints(): readonly EnemyWaypoint[] {
+    return this.waypoints;
+  }
+
+  /** Hot-tune AI config values at runtime without recreating the navgrid or losing state. */
+  public applyConfig(overrides: Partial<SimpleEnemyAIOptions>): void {
+    const merged = resolveEnemyAIConfig({
+      ...this.config,
+      ...overrides,
+    });
+    Object.assign(this.config, merged);
+    this.lastFovStateHash = -1;
+    this.syncMesh();
+  }
+
+  public forceState(next: EnemyAIState): void {
+    if (next === 'disabled') {
+      this.setEnabled(false);
+      return;
+    }
+    this.enabled = true;
+    this.state = next;
+    this.prevState = next;
+    this.clearPath();
+    this.syncMesh();
+  }
+
   public setFovCulled(culled: boolean): void {
     if (this.fovCulled === culled) return;
     this.fovCulled = culled;

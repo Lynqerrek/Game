@@ -1,16 +1,25 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
+import { resolveEnemyAIConfig, DEFAULT_WAYPOINTS } from '../src/engine/ai/config';
+import { SimpleEnemyAI } from '../src/engine/ai/SimpleEnemyAI';
 import { StealthController } from '../src/engine/controller/StealthController';
 import {
   applyControllerConstants,
   clearRegisteredMods,
   composeMods,
   CONTROLLER_CONSTANTS,
+  createAiTunerMod,
+  createConstantsMod,
+  createModEventBus,
+  DEFAULT_AI_CONFIG,
   DEFAULT_CONTROLLER_CONSTANTS,
+  DEFAULT_RENDERER_CONFIG,
   DEFAULT_SCENE_LAYOUT,
+  defineMod,
   registerMod,
   registerSceneProp,
+  registerSimpleBoxProp,
   resetControllerConstants,
   unregisterSceneProp,
 } from '../src/engine/modding';
@@ -163,5 +172,132 @@ describe('Modding & Modularity', () => {
     controller.dispose();
     assert.equal(disposed, true);
     env.restore();
+  });
+
+  it('orders mods by priority, skips disabled mods, and matches default AI/renderer config 1:1', () => {
+    const resolvedAi = resolveEnemyAIConfig();
+    assert.equal(DEFAULT_AI_CONFIG.patrolSpeed, resolvedAi.patrolSpeed);
+    assert.equal(DEFAULT_AI_CONFIG.searchSpeed, resolvedAi.searchSpeed);
+    assert.equal(DEFAULT_AI_CONFIG.chaseSpeed, resolvedAi.chaseSpeed);
+    assert.equal(DEFAULT_AI_CONFIG.sightRangeStand, resolvedAi.sightRangeStand);
+    assert.equal(DEFAULT_AI_CONFIG.sightRangeCrouch, resolvedAi.sightRangeCrouch);
+    assert.equal(DEFAULT_AI_CONFIG.fovHalfAngleRad, resolvedAi.fovHalfAngleRad);
+    assert.equal(DEFAULT_AI_CONFIG.stepClearance, resolvedAi.stepClearance);
+    assert.equal(DEFAULT_AI_CONFIG.arenaMin, resolvedAi.arenaMin);
+    assert.equal(DEFAULT_AI_CONFIG.arenaMax, resolvedAi.arenaMax);
+    assert.equal(DEFAULT_AI_CONFIG.navAgentMargin, resolvedAi.navAgentMargin);
+    assert.equal(DEFAULT_AI_CONFIG.doorOpenRange, resolvedAi.doorOpenRange);
+    assert.deepEqual(DEFAULT_AI_CONFIG.waypoints, DEFAULT_WAYPOINTS);
+    assert.equal(DEFAULT_RENDERER_CONFIG.maxPixelRatio, 1.5);
+    assert.equal(DEFAULT_RENDERER_CONFIG.cameraNear, 0.08);
+    assert.equal(DEFAULT_RENDERER_CONFIG.cameraFar, 120);
+
+    const order: string[] = [];
+    const composed = composeMods(
+      [
+        defineMod({
+          id: 'late',
+          priority: 10,
+          config: { ai: { chaseSpeed: 3.1 }, renderer: { pickupGlowEnabled: false } },
+          onAiUpdate: () => {
+            order.push('late');
+          },
+        }),
+        defineMod({
+          id: 'disabled',
+          priority: -10,
+          enabled: false,
+          config: { ai: { chaseSpeed: 9.9 } },
+        }),
+        createConstantsMod('early', { WALK_SPEED: 3.0 }, -5),
+        createAiTunerMod('mid', { chaseSpeed: 2.5 }, 0),
+        defineMod({
+          id: 'first-hook',
+          priority: 1,
+          onAiUpdate: () => {
+            order.push('first');
+          },
+        }),
+      ],
+      undefined,
+      false,
+    );
+
+    assert.deepEqual(
+      composed.mods.map((m) => m.id),
+      ['early', 'mid', 'first-hook', 'late'],
+    );
+    assert.equal(composed.config.constants.WALK_SPEED, 3.0);
+    assert.equal(composed.config.ai.chaseSpeed, 3.1);
+    assert.equal(composed.config.renderer.pickupGlowEnabled, false);
+
+    const ai = new SimpleEnemyAI([]);
+    assert.equal(ai.getConfig().chaseSpeed, resolvedAi.chaseSpeed);
+    assert.equal(ai.getWaypoints().length, DEFAULT_WAYPOINTS.length);
+    ai.applyConfig({ chaseSpeed: 2.8, sightRangeStand: 14 });
+    assert.equal(ai.getConfig().chaseSpeed, 2.8);
+    assert.equal(ai.getConfig().sightRangeStand, 14);
+    ai.forceState('chase');
+    assert.equal(ai.getState(), 'chase');
+    ai.forceState('patrol');
+    assert.equal(ai.getState(), 'patrol');
+
+    const fakeSnapshot = {
+      enabled: true,
+      ghostMode: false,
+      state: 'patrol' as const,
+      x: 0,
+      y: 0,
+      z: 0,
+      yaw: 0,
+      gazeYaw: 0,
+      gazePitch: 0,
+      eyeYawOffset: 0,
+      eyePitch: 0,
+      eyeBlink: 0,
+      eyeFocus: 0,
+      speed: 0,
+      distanceToPlayer: 5,
+      seesPlayer: false,
+      canAttack: false,
+    };
+    composed.engineHooks?.onAiUpdate?.(fakeSnapshot, 1 / 60, {} as never);
+    assert.deepEqual(order, ['first', 'late']);
+  });
+
+  it('supports typed mod event bus and registerSimpleBoxProp helper', () => {
+    const bus = createModEventBus();
+    const seen: string[] = [];
+    const off = bus.on('ai:noise', (e) => {
+      seen.push(`on:${e.x}:${e.heard}`);
+    });
+    bus.once('ai:noise', (e) => {
+      seen.push(`once:${e.z}`);
+    });
+    assert.equal(bus.hasListeners('ai:noise'), true);
+    bus.emit('ai:noise', { x: 1, z: 2, heard: true });
+    bus.emit('ai:noise', { x: 3, z: 4, heard: false });
+    assert.deepEqual(seen, ['on:1:true', 'once:2', 'on:3:false']);
+    off();
+    assert.equal(bus.hasListeners('ai:noise'), false);
+    bus.on('mod:ready', () => seen.push('ready'));
+    bus.clear();
+    assert.equal(bus.hasListeners('mod:ready'), false);
+
+    const propType = 'test-simple-box';
+    const unregister = registerSimpleBoxProp(propType);
+    const scene = new THREE.Scene();
+    const mockRenderer = {
+      capabilities: { getMaxAnisotropy: () => 4 },
+    } as unknown as THREE.WebGLRenderer;
+    const built = buildMovementTestScene(scene, mockRenderer, {
+      includeArena: false,
+      layout: [{ type: propType, cx: 2, cz: -1, sx: 1, sy: 2, sz: 1, color: 0x334155 }],
+    });
+    assert.equal(built.colliders.length, 1);
+    assert.equal(built.colliders[0].minX, 1.5);
+    assert.equal(built.colliders[0].maxY, 2);
+    built.dispose();
+    unregister();
   });
 });

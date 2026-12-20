@@ -7,10 +7,12 @@ import type { DropImpactEvent } from '../controller/pickupDrop';
 import { StealthController } from '../controller/StealthController';
 import { createDefaultControllerState } from '../controller/state';
 import { ModConfigOverrides, ResolvedWorldConfig } from '../modding/config';
+import { createModEventBus, ModEventBus } from '../modding/events';
 import { composeMods, GameMod, ModRuntimeContext, ModSceneContext } from '../modding/registry';
 import { EnemyAIState, SimpleEnemyAI } from '../ai/SimpleEnemyAI';
 import { computeItemImpactNoise } from '../ai/sound';
-import { buildEnemyMesh } from '../scene/enemyMesh';
+import type { EnemyAISnapshot, EnemyNoiseOptions, SimpleEnemyAIOptions } from '../ai/types';
+import { buildEnemyMesh, EnemyMeshHandle } from '../scene/enemyMesh';
 import { ScenePropDescriptor } from '../scene/propRegistry';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ControllerState } from '../types';
@@ -65,8 +67,13 @@ export interface WorldEngineOptions {
 
 export interface WorldEngineHandle {
   controller: StealthController;
+  enemyAI: SimpleEnemyAI;
+  enemyMesh: EnemyMeshHandle;
+  events: ModEventBus;
+  services: Map<string, unknown>;
   config: ResolvedWorldConfig;
   getContext: () => ModRuntimeContext;
+  emitNoise: (x: number, z: number, options?: EnemyNoiseOptions) => boolean;
   setAiEnabled: (enabled: boolean) => void;
   isAiEnabled: () => boolean;
   toggleAi: () => boolean;
@@ -86,22 +93,27 @@ export function createWorldEngine(
     options.config,
     options.includeRegisteredMods !== false,
   );
+  const events = createModEventBus();
+  const services = new Map<string, unknown>();
   const { config } = composed;
   const prevConstants = { ...CONTROLLER_CONSTANTS };
   applyControllerConstants(config.constants);
 
   const isSoftwareGl = detectSoftwareGl();
+  const rendererCfg = config.renderer;
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && rendererCfg.antialias,
     powerPreference: 'high-performance',
     stencil: true,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = config.lighting.toneMappingExposure;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
-  renderer.shadowMap.enabled = !isSoftwareGl;
+  renderer.setPixelRatio(
+    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, rendererCfg.maxPixelRatio),
+  );
+  renderer.shadowMap.enabled = !isSoftwareGl && rendererCfg.shadowsEnabled;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
@@ -127,8 +139,8 @@ export function createWorldEngine(
   const camera = new THREE.PerspectiveCamera(
     CONTROLLER_CONSTANTS.FOV,
     lastW / lastH,
-    0.08,
-    120,
+    rendererCfg.cameraNear,
+    rendererCfg.cameraFar,
   );
   scene.add(camera);
 
@@ -144,13 +156,14 @@ export function createWorldEngine(
   viewModelScene.add(viewModelCamera);
 
   const built = buildMovementTestScene(scene, renderer, {
-    layout: options.sceneLayout,
-    includeArena: options.includeArena,
+    layout: options.sceneLayout ?? composed.sceneLayout,
+    includeArena: options.includeArena ?? composed.includeArena,
     extendScene:
       composed.extendScene || options.extendScene
         ? (ctx) => {
-            composed.extendScene?.(ctx);
-            options.extendScene?.(ctx);
+            const enriched: ModSceneContext = { ...ctx, config, events, services };
+            composed.extendScene?.(enriched);
+            options.extendScene?.(enriched);
           }
         : undefined,
   });
@@ -174,29 +187,93 @@ export function createWorldEngine(
       scene,
     },
   );
-  const enemyMesh = buildEnemyMesh(scene, {
-    fovHalfAngleRad: 1.08,
-    sightRange: 12.2,
-  });
-  const enemyAI = new SimpleEnemyAI(built.colliders, {
-    enabled: options.aiEnabled ?? true,
-    ghostMode: options.ghostMode ?? false,
+  const aiCfg = config.ai;
+  const enemyMesh =
+    composed.createEnemyMesh?.(scene, config) ??
+    buildEnemyMesh(scene, {
+      fovHalfAngleRad: aiCfg.fovHalfAngleRad,
+      sightRange: aiCfg.sightRangeStand,
+    });
+  enemyMesh.setFovVisible(aiCfg.showFovCone);
+
+  const aiOptions: SimpleEnemyAIOptions = {
+    enabled: options.aiEnabled ?? aiCfg.enabled,
+    ghostMode: options.ghostMode ?? aiCfg.ghostMode,
+    waypoints: aiCfg.waypoints,
+    patrolSpeed: aiCfg.patrolSpeed,
+    searchSpeed: aiCfg.searchSpeed,
+    chaseSpeed: aiCfg.chaseSpeed,
+    turnRatePatrol: aiCfg.turnRatePatrol,
+    turnRateSearch: aiCfg.turnRateSearch,
+    turnRateChase: aiCfg.turnRateChase,
+    sightRangeStand: aiCfg.sightRangeStand,
+    sightRangeCrouch: aiCfg.sightRangeCrouch,
+    senseRangeStand: aiCfg.senseRangeStand,
+    senseRangeCrouch: aiCfg.senseRangeCrouch,
+    hearingMultiplier: aiCfg.hearingMultiplier,
+    fovHalfAngleRad: aiCfg.fovHalfAngleRad,
+    maxEyeYawRad: aiCfg.maxEyeYawRad,
+    eyeHeight: aiCfg.eyeHeight,
+    chaseStopDistance: aiCfg.chaseStopDistance,
+    canAttackDistance: aiCfg.canAttackDistance,
+    searchDuration: aiCfg.searchDuration,
+    searchSweepRadius: aiCfg.searchSweepRadius,
+    searchSubSpots: aiCfg.searchSubSpots,
+    loseSightGrace: aiCfg.loseSightGrace,
+    unreachableGiveUpTime: aiCfg.unreachableGiveUpTime,
+    unreachableIgnoreCooldown: aiCfg.unreachableIgnoreCooldown,
+    radius: aiCfg.radius,
+    height: aiCfg.height,
+    stepClearance: aiCfg.stepClearance,
+    arenaMin: aiCfg.arenaMin,
+    arenaMax: aiCfg.arenaMax,
+    navCellSize: aiCfg.navCellSize,
+    navAgentMargin: aiCfg.navAgentMargin,
+    navRepathChase: aiCfg.navRepathChase,
+    navRepathSearch: aiCfg.navRepathSearch,
+    navRepathPatrol: aiCfg.navRepathPatrol,
+    doorOpenRange: aiCfg.doorOpenRange,
+    autoOpenDoors: aiCfg.autoOpenDoors,
     doors: built.doors,
     mesh: enemyMesh,
-  });
+  };
+  const enemyAI = composed.createEnemyAI
+    ? composed.createEnemyAI(built.colliders, aiOptions, {
+        doors: built.doors,
+        mesh: enemyMesh,
+        config,
+      })
+    : new SimpleEnemyAI(built.colliders, aiOptions);
+
   let prevAiEnabled = enemyAI.isEnabled();
   let prevAiState: EnemyAIState = enemyAI.getState();
   let prevAiCanAttack = false;
   let prevGhostMode = enemyAI.isGhostMode();
   let prevHardLanding = false;
+  let lastAiSnapshot: EnemyAISnapshot | null = null;
   const impactBuffer: DropImpactEvent[] = [];
   const frameProjScreenMat = new THREE.Matrix4();
   const frameFrustum = new THREE.Frustum();
   const fovCullSphere = new THREE.Sphere();
-  const FOV_HALF_ANGLE = 1.08;
-  const FOV_SIGHT_RANGE = 12.2;
-  const FOV_SPHERE_OFFSET = FOV_SIGHT_RANGE * Math.cos(FOV_HALF_ANGLE);
-  const FOV_SPHERE_RADIUS = FOV_SIGHT_RANGE * Math.sin(FOV_HALF_ANGLE) + 1.5;
+  const engineHooks = composed.engineHooks;
+
+  const modContext = controller.getModContext();
+  const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean => {
+    const heard = enemyAI.alertToNoise(x, z, noiseOpts);
+    engineHooks?.onNoise?.(x, z, noiseOpts, heard, modContext);
+    if (events.hasListeners('ai:noise')) {
+      events.emit('ai:noise', { x, z, options: noiseOpts, heard });
+    }
+    return heard;
+  };
+  modContext.renderer = renderer;
+  modContext.enemyAI = enemyAI;
+  modContext.enemyMesh = enemyMesh;
+  modContext.events = events;
+  modContext.services = services;
+  modContext.emitNoise = emitNoise;
+  modContext.getAiSnapshot = () => lastAiSnapshot;
+
   let lastAiX = enemyAI.getPosition().x;
   let lastAiY = enemyAI.getPosition().y;
   let lastAiZ = enemyAI.getPosition().z;
@@ -206,6 +283,7 @@ export function createWorldEngine(
     state: EnemyAIState,
     canAttack: boolean,
     ghostMode: boolean,
+    snapshot?: EnemyAISnapshot,
   ) => {
     if (
       enabled === prevAiEnabled &&
@@ -215,6 +293,8 @@ export function createWorldEngine(
     ) {
       return;
     }
+    const oldState = prevAiState;
+    const oldCanAttack = prevAiCanAttack;
     prevAiEnabled = enabled;
     prevAiState = state;
     prevAiCanAttack = canAttack;
@@ -225,6 +305,12 @@ export function createWorldEngine(
       canAttack,
       ghostMode,
     });
+    if (snapshot && state !== oldState && events.hasListeners('ai:stateChange')) {
+      events.emit('ai:stateChange', { prev: oldState, next: state, snapshot });
+    }
+    if (snapshot && canAttack !== oldCanAttack && events.hasListeners('ai:attackRange')) {
+      events.emit('ai:attackRange', { inRange: canAttack, distance: snapshot.distanceToPlayer });
+    }
   };
   options.onAiChange?.({
     enabled: prevAiEnabled,
@@ -233,8 +319,10 @@ export function createWorldEngine(
     ghostMode: prevGhostMode,
   });
 
-  const modContext = controller.getModContext();
   const cleanupMods = composed.initAll(modContext);
+  if (events.hasListeners('mod:ready')) {
+    events.emit('mod:ready', undefined);
+  }
 
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
@@ -291,8 +379,12 @@ export function createWorldEngine(
     if (controller.drainItemImpactEvents(impactBuffer) > 0) {
       for (let i = 0; i < impactBuffer.length; i++) {
         const ev = impactBuffer[i];
+        engineHooks?.onItemImpact?.(ev, modContext);
+        if (events.hasListeners('item:impact')) {
+          events.emit('item:impact', ev);
+        }
         const noise = computeItemImpactNoise(ev.speed, ev.kind);
-        enemyAI.alertToNoise(ev.x, ev.z, {
+        emitNoise(ev.x, ev.z, {
           y: ev.y,
           radius: noise.radius,
           loudness: noise.loudness,
@@ -304,7 +396,14 @@ export function createWorldEngine(
 
     // Hard landings attract the AI from across the house (pure AI system trigger, no audio)
     if (state.isHardLanding && !prevHardLanding) {
-      enemyAI.alertToNoise(playerPose.posX, playerPose.posZ, {
+      if (events.hasListeners('player:hardLanding')) {
+        events.emit('player:hardLanding', {
+          x: playerPose.posX,
+          y: playerPose.feetY,
+          z: playerPose.posZ,
+        });
+      }
+      emitNoise(playerPose.posX, playerPose.posZ, {
         y: playerPose.feetY,
         radius: 22.0,
         loudness: 0.95,
@@ -318,20 +417,26 @@ export function createWorldEngine(
     frameProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frameFrustum.setFromProjectionMatrix(frameProjScreenMat);
 
-    // Conservative sphere enclosing the entire 12.2m FOV cone (+1.5m motion/turn padding)
+    // Conservative sphere enclosing the active FOV cone (+1.5m motion/turn padding)
+    const liveAiCfg = enemyAI.getConfig();
+    const fovRange = liveAiCfg.sightRangeStand;
+    const fovOffset = fovRange * Math.cos(liveAiCfg.fovHalfAngleRad);
+    const fovRadius = fovRange * Math.sin(liveAiCfg.fovHalfAngleRad) + 1.5;
     fovCullSphere.center.set(
-      lastAiX + Math.sin(lastAiGazeYaw) * FOV_SPHERE_OFFSET,
+      lastAiX + Math.sin(lastAiGazeYaw) * fovOffset,
       lastAiY + 0.025,
-      lastAiZ + Math.cos(lastAiGazeYaw) * FOV_SPHERE_OFFSET,
+      lastAiZ + Math.cos(lastAiGazeYaw) * fovOffset,
     );
-    fovCullSphere.radius = FOV_SPHERE_RADIUS;
+    fovCullSphere.radius = fovRadius;
     enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
 
     const aiSnapshot = enemyAI.update(dt, playerPose);
+    lastAiSnapshot = aiSnapshot;
     lastAiX = aiSnapshot.x;
     lastAiY = aiSnapshot.y;
     lastAiZ = aiSnapshot.z;
     lastAiGazeYaw = aiSnapshot.gazeYaw;
+    engineHooks?.onAiUpdate?.(aiSnapshot, dt, modContext);
     controller.setChased(
       aiSnapshot.enabled && !aiSnapshot.ghostMode && aiSnapshot.state === 'chase',
     );
@@ -347,6 +452,7 @@ export function createWorldEngine(
       aiSnapshot.state,
       aiSnapshot.canAttack,
       aiSnapshot.ghostMode,
+      aiSnapshot,
     );
 
     const recoveryCount = controller.getItemRecoveryCount();
@@ -362,13 +468,14 @@ export function createWorldEngine(
       state.hasHeldItem !== prevState.hasHeldItem ||
       controller.isItemDropping() ||
       recoveryCount !== prevRecoveryCount;
-    if (!isSoftwareGl && sceneDynamic) {
+    if (!isSoftwareGl && rendererCfg.shadowsEnabled && sceneDynamic) {
       renderer.shadowMap.needsUpdate = true;
     }
     prevRecoveryCount = recoveryCount;
 
+    engineHooks?.onBeforeRender?.(dt, modContext);
     renderer.clear();
-    if (built.pickups.length > 0) {
+    if (rendererCfg.pickupGlowEnabled && built.pickups.length > 0) {
       glowPass.hideProxySprites(built.pickups);
       renderer.render(scene, camera);
       glowPass.restoreProxySprites();
@@ -382,10 +489,14 @@ export function createWorldEngine(
       renderer.clearDepth();
       renderer.render(viewModelScene, viewModelCamera);
     }
+    engineHooks?.onAfterRender?.(dt, modContext);
 
     if (hasStateChanged(state, prevState)) {
       Object.assign(prevState, state);
       composed.hooks?.onStateChange?.(state, modContext);
+      if (events.hasListeners('player:stateChange')) {
+        events.emit('player:stateChange', state);
+      }
       onStateChange({ ...state });
     }
 
@@ -401,8 +512,13 @@ export function createWorldEngine(
 
   return {
     controller,
+    enemyAI,
+    enemyMesh,
+    events,
+    services,
     config,
     getContext: () => modContext,
+    emitNoise,
     setAiEnabled: (enabled: boolean) => {
       enemyAI.setEnabled(enabled);
       if (!enabled) controller.setChased(false);
@@ -436,6 +552,7 @@ export function createWorldEngine(
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
       cleanupMods();
+      events.clear();
       controller.dispose();
       enemyMesh.dispose();
       built.dispose();

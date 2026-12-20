@@ -1,16 +1,21 @@
 import type * as THREE from 'three';
+import type { SimpleEnemyAI } from '../ai/SimpleEnemyAI';
+import type { EnemyAISnapshot, EnemyNoiseOptions, SimpleEnemyAIOptions } from '../ai/types';
 import type { ControllerSceneRefs, ControllerSystems } from '../controller/actionRouter';
 import type { InteractTrigger } from '../controller/input';
+import type { DropImpactEvent } from '../controller/pickupDrop';
 import type { PlayerMotionState } from '../controller/state';
+import type { EnemyMeshHandle } from '../scene/enemyMesh';
 import type { ResourceTracker, SharedSceneMaterials } from '../scene/meshHelpers';
 import type { ScenePropDescriptor } from '../scene/propRegistry';
-import type { ControllerState } from '../types';
+import type { ColliderBox, ControllerState, SceneDoor } from '../types';
 import {
   cloneDefaultWorldConfig,
   mergeModConfig,
   ModConfigOverrides,
   ResolvedWorldConfig,
 } from './config';
+import type { ModEventBus } from './events';
 
 export interface ModSceneContext extends ControllerSceneRefs {
   scene: THREE.Scene;
@@ -19,6 +24,9 @@ export interface ModSceneContext extends ControllerSceneRefs {
   track: ResourceTracker;
   materials: SharedSceneMaterials;
   spawnProp: (descriptor: ScenePropDescriptor) => void;
+  config?: ResolvedWorldConfig;
+  events?: ModEventBus;
+  services?: Map<string, unknown>;
 }
 
 export interface ModRuntimeContext {
@@ -29,21 +37,53 @@ export interface ModRuntimeContext {
   systems: ControllerSystems;
   refs: ControllerSceneRefs;
   config: ResolvedWorldConfig;
+  renderer?: THREE.WebGLRenderer;
+  enemyAI?: SimpleEnemyAI;
+  enemyMesh?: EnemyMeshHandle;
+  events?: ModEventBus;
+  services?: Map<string, unknown>;
+  emitNoise?: (x: number, z: number, options?: EnemyNoiseOptions) => boolean;
+  getAiSnapshot?: () => EnemyAISnapshot | null;
 }
 
 export interface GameMod {
   id: string;
   name?: string;
   version?: string;
+  description?: string;
+  author?: string;
+  /** Lower values load and run first (defaults to 0). */
+  priority?: number;
+  /** Set to false to disable without unregistering (defaults to true). */
+  enabled?: boolean;
   config?: ModConfigOverrides;
+  includeArena?: boolean;
+  sceneLayout?: readonly ScenePropDescriptor[];
   extendScene?: (ctx: ModSceneContext) => void;
   createSystems?: (defaults: ControllerSystems) => Partial<ControllerSystems>;
+  createEnemyMesh?: (scene: THREE.Scene, config: ResolvedWorldConfig) => EnemyMeshHandle;
+  createEnemyAI?: (
+    colliders: ColliderBox[],
+    defaults: SimpleEnemyAIOptions,
+    ctx: { doors: SceneDoor[]; mesh: EnemyMeshHandle; config: ResolvedWorldConfig },
+  ) => SimpleEnemyAI;
   onInit?: (ctx: ModRuntimeContext) => void | (() => void);
   onBeforeUpdate?: (dt: number, ctx: ModRuntimeContext) => void;
   onAfterUpdate?: (dt: number, state: ControllerState, ctx: ModRuntimeContext) => void;
   /** Return true to intercept and skip default interaction routing for this trigger. */
   onInteract?: (trigger: InteractTrigger, ctx: ModRuntimeContext) => boolean | void;
   onStateChange?: (state: ControllerState, ctx: ModRuntimeContext) => void;
+  onAiUpdate?: (snapshot: EnemyAISnapshot, dt: number, ctx: ModRuntimeContext) => void;
+  onNoise?: (
+    x: number,
+    z: number,
+    options: EnemyNoiseOptions | undefined,
+    heard: boolean,
+    ctx: ModRuntimeContext,
+  ) => void;
+  onItemImpact?: (event: DropImpactEvent, ctx: ModRuntimeContext) => void;
+  onBeforeRender?: (dt: number, ctx: ModRuntimeContext) => void;
+  onAfterRender?: (dt: number, ctx: ModRuntimeContext) => void;
   onDispose?: (ctx: ModRuntimeContext) => void;
 }
 
@@ -55,14 +95,33 @@ export interface ControllerModHooks {
   onDispose?: (ctx: ModRuntimeContext) => void;
 }
 
+export interface EngineModHooks {
+  onAiUpdate?: (snapshot: EnemyAISnapshot, dt: number, ctx: ModRuntimeContext) => void;
+  onNoise?: (
+    x: number,
+    z: number,
+    options: EnemyNoiseOptions | undefined,
+    heard: boolean,
+    ctx: ModRuntimeContext,
+  ) => void;
+  onItemImpact?: (event: DropImpactEvent, ctx: ModRuntimeContext) => void;
+  onBeforeRender?: (dt: number, ctx: ModRuntimeContext) => void;
+  onAfterRender?: (dt: number, ctx: ModRuntimeContext) => void;
+}
+
 export interface ComposedMods {
   mods: readonly GameMod[];
   config: ResolvedWorldConfig;
   hasMods: boolean;
+  includeArena?: boolean;
+  sceneLayout?: readonly ScenePropDescriptor[];
+  createEnemyMesh?: GameMod['createEnemyMesh'];
+  createEnemyAI?: GameMod['createEnemyAI'];
   extendScene?: (ctx: ModSceneContext) => void;
   applySystemOverrides: (defaults: ControllerSystems) => ControllerSystems;
   initAll: (ctx: ModRuntimeContext) => () => void;
   hooks?: ControllerModHooks;
+  engineHooks?: EngineModHooks;
 }
 
 const registeredMods = new Map<string, GameMod>();
@@ -99,11 +158,29 @@ export function composeMods(
     const mod = explicitMods[i];
     byId.set(mod.id, mod);
   }
-  const mods = Array.from(byId.values());
+  const mods = Array.from(byId.values())
+    .filter((mod) => mod.enabled !== false)
+    .map((mod, index) => ({ mod, index }))
+    .sort((a, b) => {
+      const pa = a.mod.priority ?? 0;
+      const pb = b.mod.priority ?? 0;
+      return pa !== pb ? pa - pb : a.index - b.index;
+    })
+    .map((entry) => entry.mod);
 
   let config = cloneDefaultWorldConfig();
+  let includeArena: boolean | undefined;
+  let sceneLayout: readonly ScenePropDescriptor[] | undefined;
+  let createEnemyMesh: GameMod['createEnemyMesh'];
+  let createEnemyAI: GameMod['createEnemyAI'];
+
   for (let i = 0; i < mods.length; i++) {
-    config = mergeModConfig(config, mods[i].config);
+    const mod = mods[i];
+    config = mergeModConfig(config, mod.config);
+    if (mod.includeArena !== undefined) includeArena = mod.includeArena;
+    if (mod.sceneLayout !== undefined) sceneLayout = mod.sceneLayout;
+    if (mod.createEnemyMesh) createEnemyMesh = mod.createEnemyMesh;
+    if (mod.createEnemyAI) createEnemyAI = mod.createEnemyAI;
   }
   if (configOverrides) {
     config = mergeModConfig(config, configOverrides);
@@ -127,6 +204,27 @@ export function composeMods(
   const disposeHooks = mods.map((m) => m.onDispose).filter(Boolean) as Array<
     (ctx: ModRuntimeContext) => void
   >;
+  const aiUpdateHooks = mods.map((m) => m.onAiUpdate).filter(Boolean) as Array<
+    (snapshot: EnemyAISnapshot, dt: number, ctx: ModRuntimeContext) => void
+  >;
+  const noiseHooks = mods.map((m) => m.onNoise).filter(Boolean) as Array<
+    (
+      x: number,
+      z: number,
+      options: EnemyNoiseOptions | undefined,
+      heard: boolean,
+      ctx: ModRuntimeContext,
+    ) => void
+  >;
+  const itemImpactHooks = mods.map((m) => m.onItemImpact).filter(Boolean) as Array<
+    (event: DropImpactEvent, ctx: ModRuntimeContext) => void
+  >;
+  const beforeRenderHooks = mods.map((m) => m.onBeforeRender).filter(Boolean) as Array<
+    (dt: number, ctx: ModRuntimeContext) => void
+  >;
+  const afterRenderHooks = mods.map((m) => m.onAfterRender).filter(Boolean) as Array<
+    (dt: number, ctx: ModRuntimeContext) => void
+  >;
 
   const hasAnyHook =
     beforeHooks.length > 0 ||
@@ -135,10 +233,21 @@ export function composeMods(
     stateHooks.length > 0 ||
     disposeHooks.length > 0;
 
+  const hasAnyEngineHook =
+    aiUpdateHooks.length > 0 ||
+    noiseHooks.length > 0 ||
+    itemImpactHooks.length > 0 ||
+    beforeRenderHooks.length > 0 ||
+    afterRenderHooks.length > 0;
+
   return {
     mods,
     config,
     hasMods: mods.length > 0,
+    includeArena,
+    sceneLayout,
+    createEnemyMesh,
+    createEnemyAI,
     extendScene:
       sceneExtenders.length > 0
         ? (ctx) => {
@@ -209,6 +318,50 @@ export function composeMods(
               ? (ctx) => {
                   for (let i = 0; i < disposeHooks.length; i++) {
                     disposeHooks[i](ctx);
+                  }
+                }
+              : undefined,
+        }
+      : undefined,
+    engineHooks: hasAnyEngineHook
+      ? {
+          onAiUpdate:
+            aiUpdateHooks.length > 0
+              ? (snapshot, dt, ctx) => {
+                  for (let i = 0; i < aiUpdateHooks.length; i++) {
+                    aiUpdateHooks[i](snapshot, dt, ctx);
+                  }
+                }
+              : undefined,
+          onNoise:
+            noiseHooks.length > 0
+              ? (x, z, options, heard, ctx) => {
+                  for (let i = 0; i < noiseHooks.length; i++) {
+                    noiseHooks[i](x, z, options, heard, ctx);
+                  }
+                }
+              : undefined,
+          onItemImpact:
+            itemImpactHooks.length > 0
+              ? (event, ctx) => {
+                  for (let i = 0; i < itemImpactHooks.length; i++) {
+                    itemImpactHooks[i](event, ctx);
+                  }
+                }
+              : undefined,
+          onBeforeRender:
+            beforeRenderHooks.length > 0
+              ? (dt, ctx) => {
+                  for (let i = 0; i < beforeRenderHooks.length; i++) {
+                    beforeRenderHooks[i](dt, ctx);
+                  }
+                }
+              : undefined,
+          onAfterRender:
+            afterRenderHooks.length > 0
+              ? (dt, ctx) => {
+                  for (let i = 0; i < afterRenderHooks.length; i++) {
+                    afterRenderHooks[i](dt, ctx);
                   }
                 }
               : undefined,

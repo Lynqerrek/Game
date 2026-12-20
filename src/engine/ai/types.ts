@@ -138,7 +138,15 @@ export interface SimpleEnemyAIOptions {
   unreachableIgnoreCooldown?: number;
   radius?: number;
   height?: number;
+  stepClearance?: number;
+  arenaMin?: number;
+  arenaMax?: number;
   navCellSize?: number;
+  navAgentMargin?: number;
+  navRepathChase?: number;
+  navRepathSearch?: number;
+  navRepathPatrol?: number;
+  doorOpenRange?: number;
   autoOpenDoors?: boolean;
   ghostMode?: boolean;
   mesh?: EnemyMeshHandle;

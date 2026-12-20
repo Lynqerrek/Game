@@ -340,6 +340,7 @@ export class StealthController {
     attackerZ: number,
     playerX: number,
     playerZ: number,
+    includeAnimating = false,
   ): {
     kind: 'locker' | 'cabinet' | 'chest' | 'bed';
     standX: number;
@@ -351,7 +352,10 @@ export class StealthController {
     floorY: number;
   } | null {
     const sys = this.systems;
-    if (sys.locker.phase === 'hidden' && sys.locker.activeLocker) {
+    const matchPhase = (p: string) =>
+      p === 'hidden' || (includeAnimating && (p === 'entering' || p === 'exiting'));
+
+    if (matchPhase(sys.locker.phase) && sys.locker.activeLocker) {
       const l = sys.locker.activeLocker;
       const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
       const standDist = Math.max(0.76, l.frontAnchorDist - 0.22);
@@ -366,7 +370,7 @@ export class StealthController {
         floorY: floorBaseY,
       };
     }
-    if (sys.cabinet.phase === 'hidden' && sys.cabinet.activeCabinet) {
+    if (matchPhase(sys.cabinet.phase) && sys.cabinet.activeCabinet) {
       const c = sys.cabinet.activeCabinet;
       const floorBaseY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
       const standDist = Math.max(0.76, c.frontAnchorDist - 0.22);
@@ -381,9 +385,9 @@ export class StealthController {
         floorY: floorBaseY,
       };
     }
-    if (sys.chest.phase === 'hidden' && sys.chest.activeChest) {
+    if (matchPhase(sys.chest.phase) && sys.chest.activeChest) {
       const c = sys.chest.activeChest;
-      const standDist = Math.max(0.70, c.frontAnchorDist + 0.04);
+      const standDist = Math.max(0.72, c.frontAnchorDist + 0.04);
       return {
         kind: 'chest',
         standX: c.centerX + c.outX * standDist,
@@ -395,7 +399,7 @@ export class StealthController {
         floorY: c.floorY,
       };
     }
-    if (sys.bed.phase === 'hidden' && sys.bed.activeBed) {
+    if (matchPhase(sys.bed.phase) && sys.bed.activeBed) {
       const b = sys.bed.activeBed;
       const toAttackerSide = (attackerX - b.centerX) * b.sideX + (attackerZ - b.centerZ) * b.sideZ;
       const sideSign = toAttackerSide >= 0 ? 1 : -1;
@@ -416,6 +420,237 @@ export class StealthController {
         floorY: b.floorY,
       };
     }
+    return null;
+  }
+
+  /**
+   * Releases an active hiding spot (hidden, entering, OR exiting) so WorldRenderer can
+   * smoothly animate the lid/door opening and physically pull the player out BEFORE
+   * transitioning into the attack swing.
+   */
+  public beginPullOutFromHiding(
+    attackerX: number,
+    attackerZ: number,
+  ): {
+    kind: 'locker' | 'cabinet' | 'chest' | 'bed';
+    centerX: number;
+    centerZ: number;
+    outX: number;
+    outZ: number;
+    floorY: number;
+    startCamX: number;
+    startCamY: number;
+    startCamZ: number;
+    endX: number;
+    endY: number;
+    endZ: number;
+    peakY: number;
+    attackerTargetX: number;
+    attackerTargetZ: number;
+    startDoorAngle: number;
+    targetDoorAngle: number;
+    startDoorRightDeg: number;
+    locker: HidingLocker | null;
+    cabinet: HidingCabinet | null;
+    chest: HidingChest | null;
+    bed: HidingBed | null;
+  } | null {
+    const sys = this.systems;
+    const s = this.state;
+    const startCamX = this.camera.position.x;
+    const startCamY = this.camera.position.y;
+    const startCamZ = this.camera.position.z;
+
+    if (sys.locker.phase !== 'none' && sys.locker.activeLocker) {
+      const l = sys.locker.activeLocker;
+      const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
+      const startDoorAngle = l.doorPivot.rotation.y;
+      l.doorCollider.disabled = true;
+      sys.locker.phase = 'none';
+      sys.locker.activeLocker = null;
+      const endX = l.centerX + l.outX * (l.frontAnchorDist - 0.06);
+      const endZ = l.centerZ + l.outZ * (l.frontAnchorDist - 0.06);
+      const endY = floorBaseY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      s.posX = endX;
+      s.posZ = endZ;
+      s.feetY = floorBaseY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      s.yaw = l.outYaw;
+      s.pitch = 0;
+      return {
+        kind: 'locker',
+        centerX: l.centerX,
+        centerZ: l.centerZ,
+        outX: l.outX,
+        outZ: l.outZ,
+        floorY: floorBaseY,
+        startCamX,
+        startCamY,
+        startCamZ,
+        endX,
+        endY,
+        endZ,
+        peakY: Math.max(startCamY, endY) + 0.04,
+        attackerTargetX: endX + l.outX * 0.96,
+        attackerTargetZ: endZ + l.outZ * 0.96,
+        startDoorAngle,
+        targetDoorAngle: -1.82,
+        startDoorRightDeg: 0,
+        locker: l,
+        cabinet: null,
+        chest: null,
+        bed: null,
+      };
+    }
+
+    if (sys.cabinet.phase !== 'none' && sys.cabinet.activeCabinet) {
+      const c = sys.cabinet.activeCabinet;
+      const floorBaseY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
+      const startLeftDeg = Math.abs(THREE.MathUtils.radToDeg(c.leftDoorPivot.rotation.y));
+      const startRightDeg = c.rightDoorPivot ? Math.abs(THREE.MathUtils.radToDeg(c.rightDoorPivot.rotation.y)) : 0;
+      c.doorCollider.disabled = true;
+      sys.cabinet.phase = 'none';
+      sys.cabinet.activeCabinet = null;
+      const endX = c.centerX + c.outX * (c.frontAnchorDist - 0.02);
+      const endZ = c.centerZ + c.outZ * (c.frontAnchorDist - 0.02);
+      const endY = floorBaseY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      s.posX = endX;
+      s.posZ = endZ;
+      s.feetY = floorBaseY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      s.yaw = c.outYaw;
+      s.pitch = 0.08;
+      return {
+        kind: 'cabinet',
+        centerX: c.centerX,
+        centerZ: c.centerZ,
+        outX: c.outX,
+        outZ: c.outZ,
+        floorY: floorBaseY,
+        startCamX,
+        startCamY,
+        startCamZ,
+        endX,
+        endY,
+        endZ,
+        peakY: Math.max(startCamY, endY) + 0.06,
+        attackerTargetX: endX + c.outX * 0.96,
+        attackerTargetZ: endZ + c.outZ * 0.96,
+        startDoorAngle: Math.abs(startLeftDeg),
+        targetDoorAngle: 104,
+        startDoorRightDeg: startRightDeg,
+        locker: null,
+        cabinet: c,
+        chest: null,
+        bed: null,
+      };
+    }
+
+    if (sys.chest.phase !== 'none' && sys.chest.activeChest) {
+      const c = sys.chest.activeChest;
+      const startLidAngle = c.lidPivot.rotation.x;
+      c.lidCollider.disabled = true;
+      sys.chest.phase = 'none';
+      sys.chest.activeChest = null;
+      const endX = c.centerX + c.outX * c.frontAnchorDist;
+      const endZ = c.centerZ + c.outZ * c.frontAnchorDist;
+      const endY = c.floorY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      const rimPeakY = Math.max(startCamY, endY, c.floorY + c.boxTopY + 0.68);
+      s.posX = endX;
+      s.posZ = endZ;
+      s.feetY = c.floorY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      s.yaw = c.outYaw;
+      s.pitch = 0.06;
+      return {
+        kind: 'chest',
+        centerX: c.centerX,
+        centerZ: c.centerZ,
+        outX: c.outX,
+        outZ: c.outZ,
+        floorY: c.floorY,
+        startCamX,
+        startCamY,
+        startCamZ,
+        endX,
+        endY,
+        endZ,
+        peakY: rimPeakY,
+        attackerTargetX: endX + c.outX * 0.98,
+        attackerTargetZ: endZ + c.outZ * 0.98,
+        startDoorAngle: startLidAngle,
+        targetDoorAngle: -1.86,
+        startDoorRightDeg: 0,
+        locker: null,
+        cabinet: null,
+        chest: c,
+        bed: null,
+      };
+    }
+
+    if (sys.bed.phase !== 'none' && sys.bed.activeBed) {
+      const b = sys.bed.activeBed;
+      const toAttackerSide = (attackerX - b.centerX) * b.sideX + (attackerZ - b.centerZ) * b.sideZ;
+      const pullSide = toAttackerSide >= 0 ? 1 : -1;
+      const outX = b.sideX * pullSide;
+      const outZ = b.sideZ * pullSide;
+      const endX = b.centerX + outX * b.frontOffset;
+      const endZ = b.centerZ + outZ * b.frontOffset;
+      const endY = b.floorY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      sys.bed.phase = 'none';
+      sys.bed.activeBed = null;
+      s.posX = endX;
+      s.posZ = endZ;
+      s.feetY = b.floorY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      s.yaw = Math.atan2(-(attackerX - s.posX), -(attackerZ - s.posZ));
+      s.pitch = 0.08;
+      return {
+        kind: 'bed',
+        centerX: b.centerX,
+        centerZ: b.centerZ,
+        outX,
+        outZ,
+        floorY: b.floorY,
+        startCamX,
+        startCamY,
+        startCamZ,
+        endX,
+        endY,
+        endZ,
+        peakY: Math.max(startCamY, endY),
+        attackerTargetX: endX + outX * 0.98,
+        attackerTargetZ: endZ + outZ * 0.98,
+        startDoorAngle: 0,
+        targetDoorAngle: 0,
+        startDoorRightDeg: 0,
+        locker: null,
+        cabinet: null,
+        chest: null,
+        bed: b,
+      };
+    }
+
     return null;
   }
 

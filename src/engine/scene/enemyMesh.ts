@@ -37,6 +37,7 @@ export interface EnemyMeshHandle {
     side?: number,
     variant?: 'sideswing' | 'overhead' | 'uppercut' | 'rush',
   ) => void;
+  setPullReach?: (progress: number) => void;
   setPronePeek?: (progress: number) => void;
   setFovRays: (dists: ArrayLike<number>) => void;
   setVisible: (visible: boolean) => void;
@@ -285,6 +286,9 @@ export function buildEnemyMesh(
   weaponPivot.add(stainMesh);
 
   let isSwinging = false;
+  let lastSwingVariant: string | null = null;
+  let swingStartPos = { x: -0.34, y: 0.96, z: 0.14 };
+  let swingStartRot = { x: 0.22, y: -0.06, z: -0.26 };
 
   // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
   // in the center (white normally, red when hunting) and no haze bleeding onto the black.
@@ -824,6 +828,100 @@ export function buildEnemyMesh(
     }
   };
 
+  // Smooth C1 weapon keyframe interpolation helper (no velocity kinks or pops)
+  interface WeaponKf {
+    t: number;
+    px: number;
+    py: number;
+    pz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+  }
+
+  const evalWeaponTrack = (kfs: readonly WeaponKf[], t: number): void => {
+    const n = kfs.length;
+    if (n === 0) return;
+    if (t <= kfs[0].t) {
+      const k = kfs[0];
+      weaponPivot.position.set(k.px, k.py, k.pz);
+      weaponPivot.rotation.set(k.rx, k.ry, k.rz);
+      return;
+    }
+    if (t >= kfs[n - 1].t) {
+      const k = kfs[n - 1];
+      weaponPivot.position.set(k.px, k.py, k.pz);
+      weaponPivot.rotation.set(k.rx, k.ry, k.rz);
+      return;
+    }
+    let idx = 0;
+    while (idx < n - 2 && t > kfs[idx + 1].t) idx++;
+    const k0 = kfs[Math.max(0, idx - 1)];
+    const k1 = kfs[idx];
+    const k2 = kfs[idx + 1];
+    const k3 = kfs[Math.min(n - 1, idx + 2)];
+    const dt = Math.max(1e-4, k2.t - k1.t);
+    const u = THREE.MathUtils.clamp((t - k1.t) / dt, 0, 1);
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1;
+    const h10 = u3 - 2 * u2 + u;
+    const h01 = -2 * u3 + 3 * u2;
+    const h11 = u3 - u2;
+    const catmull = (a: number, b: number, c: number, d: number, tPrev: number, tNext: number) => {
+      const m1 = 0.5 * ((c - b) / dt + (b - a) / Math.max(dt * 0.6, tPrev));
+      const m2 = 0.5 * ((d - c) / Math.max(dt * 0.6, tNext) + (c - b) / dt);
+      return h00 * b + h10 * (m1 * dt) + h01 * c + h11 * (m2 * dt);
+    };
+    const tPrev = k1.t - k0.t;
+    const tNext = k3.t - k2.t;
+    weaponPivot.position.set(
+      catmull(k0.px, k1.px, k2.px, k3.px, tPrev, tNext),
+      catmull(k0.py, k1.py, k2.py, k3.py, tPrev, tNext),
+      catmull(k0.pz, k1.pz, k2.pz, k3.pz, tPrev, tNext),
+    );
+    weaponPivot.rotation.set(
+      catmull(k0.rx, k1.rx, k2.rx, k3.rx, tPrev, tNext),
+      catmull(k0.ry, k1.ry, k2.ry, k3.ry, tPrev, tNext),
+      catmull(k0.rz, k1.rz, k2.rz, k3.rz, tPrev, tNext),
+    );
+  };
+
+  let cachedTrackKey = '';
+  let cachedTrack: WeaponKf[] = [];
+
+  const setPullReach: NonNullable<EnemyMeshHandle['setPullReach']> = (progress) => {
+    const p = THREE.MathUtils.clamp(Number.isFinite(progress) ? progress : 0, 0, 1);
+    if (p <= 0.001) {
+      if (!lastSwingVariant && isSwinging) {
+        isSwinging = false;
+      }
+      return;
+    }
+    if (!isSwinging || lastSwingVariant !== 'pull') {
+      swingStartPos.x = weaponPivot.position.x;
+      swingStartPos.y = weaponPivot.position.y;
+      swingStartPos.z = weaponPivot.position.z;
+      swingStartRot.x = weaponPivot.rotation.x;
+      swingStartRot.y = weaponPivot.rotation.y;
+      swingStartRot.z = weaponPivot.rotation.z;
+      isSwinging = true;
+      lastSwingVariant = 'pull';
+    }
+    const e = p * p * (3 - 2 * p);
+    const tug = Math.sin(e * Math.PI) * 0.06;
+    weaponPivot.position.set(
+      THREE.MathUtils.lerp(swingStartPos.x, -0.39, e),
+      THREE.MathUtils.lerp(swingStartPos.y, 0.86, e) + tug * 0.5,
+      THREE.MathUtils.lerp(swingStartPos.z, -0.02, e) - tug,
+    );
+    weaponPivot.rotation.set(
+      THREE.MathUtils.lerp(swingStartRot.x, 0.52, e) + tug * 0.8,
+      THREE.MathUtils.lerp(swingStartRot.y, -0.18, e),
+      THREE.MathUtils.lerp(swingStartRot.z, -0.36, e),
+    );
+  };
+
   const setAttackSwing: NonNullable<EnemyMeshHandle['setAttackSwing']> = (
     elapsedSec,
     side = 1,
@@ -831,110 +929,85 @@ export function buildEnemyMesh(
   ) => {
     if (elapsedSec < 0) {
       isSwinging = false;
+      lastSwingVariant = null;
+      cachedTrackKey = '';
       return;
     }
-    isSwinging = true;
     const s = side >= 0 ? 1 : -1;
     const t = elapsedSec;
 
-    if (variant === 'overhead') {
-      if (t < 0.36) {
-        // High two-handed overhead dread windup held briefly so the player sees it coming
-        const u = Math.min(1, t / 0.28);
-        const e = u * u * (0.4 + 0.6 * u);
-        weaponPivot.position.set(-0.26 * s * (1 - e), 1.08 + 0.66 * e, 0.18 - 0.04 * e);
-        weaponPivot.rotation.set(-0.55 - 1.38 * e, -0.20 * s * (1 - e), -0.36 * s * (1 - e));
-      } else if (t < 0.46) {
-        // Brutal straight-down skull crack across the center of the lens
-        const u = (t - 0.36) / 0.10;
-        const e = Math.sin(u * Math.PI * 0.5);
-        weaponPivot.position.set(0, 1.74 - 0.88 * e, 0.14 + 0.62 * e);
-        weaponPivot.rotation.set(-1.93 + 3.38 * e, 0, 0);
-      } else {
-        // Hold slammed forward briefly, then ease back down to her side
-        const u = Math.min(1, (t - 0.46) / 0.90);
-        const e = 1 - Math.pow(1 - u, 3);
-        weaponPivot.position.set(-0.30 * s * e, 0.86 + 0.08 * e, 0.76 - 0.58 * e);
-        weaponPivot.rotation.set(1.45 - 1.12 * e, -0.10 * s * e, -0.22 * s * e);
+    // Capture the exact live weapon pose at the start of each swing so it never pops across her body
+    const key = `${variant}_${s}`;
+    if (!isSwinging || lastSwingVariant !== key || t < 0.025) {
+      if (!isSwinging || lastSwingVariant !== key) {
+        swingStartPos.x = weaponPivot.position.x;
+        swingStartPos.y = weaponPivot.position.y;
+        swingStartPos.z = weaponPivot.position.z;
+        swingStartRot.x = weaponPivot.rotation.x;
+        swingStartRot.y = weaponPivot.rotation.y;
+        swingStartRot.z = weaponPivot.rotation.z;
       }
-      return;
+      isSwinging = true;
+      lastSwingVariant = key;
+      cachedTrackKey = '';
     }
 
-    if (variant === 'uppercut') {
-      if (t < 0.32) {
-        // Drop low & hold coiled beside her knee in plain view
-        const u = Math.min(1, t / 0.25);
-        const e = u * u;
-        weaponPivot.position.set(-0.38 * s, 0.98 - 0.46 * e, 0.16 + 0.04 * e);
-        weaponPivot.rotation.set(0.45 + 1.25 * e, -0.28 * s, -0.38 * s - 0.48 * s * e);
-      } else if (t < 0.43) {
-        // Violent rising sweep across the chin right past the camera
-        const u = (t - 0.32) / 0.11;
-        const e = Math.sin(u * Math.PI * 0.5);
-        weaponPivot.position.set(-0.38 * s + 0.66 * s * e, 0.52 + 1.08 * e, 0.20 + 0.50 * e);
-        weaponPivot.rotation.set(1.70 - 2.85 * e, -0.28 * s + 0.96 * s * e, -0.86 * s + 1.52 * s * e);
+    if (cachedTrackKey !== key) {
+      cachedTrackKey = key;
+      const sx = swingStartPos.x;
+      const sy = swingStartPos.y;
+      const sz = swingStartPos.z;
+      const srx = swingStartRot.x;
+      const sry = swingStartRot.y;
+      const srz = swingStartRot.z;
+
+      if (variant === 'overhead') {
+        cachedTrack = [
+          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+          { t: 0.16, px: -0.22 * s, py: 1.42, pz: 0.16, rx: -1.18, ry: -0.14 * s, rz: -0.22 * s },
+          { t: 0.34, px: 0, py: 1.72, pz: 0.10, rx: -1.94, ry: 0, rz: 0 },
+          { t: 0.46, px: 0, py: 0.90, pz: 0.72, rx: 1.28, ry: 0, rz: 0 },
+          { t: 0.62, px: -0.06 * s, py: 0.80, pz: 0.68, rx: 1.46, ry: -0.04 * s, rz: -0.08 * s },
+          { t: 1.05, px: -0.26 * s, py: 0.88, pz: 0.34, rx: 0.72, ry: -0.10 * s, rz: -0.18 * s },
+          { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+        ];
+      } else if (variant === 'uppercut') {
+        cachedTrack = [
+          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+          { t: 0.14, px: -0.36 * s, py: 0.72, pz: 0.16, rx: 0.92, ry: -0.20 * s, rz: -0.52 * s },
+          { t: 0.30, px: -0.40 * s, py: 0.50, pz: 0.18, rx: 1.66, ry: -0.32 * s, rz: -0.82 * s },
+          { t: 0.42, px: 0.20 * s, py: 1.52, pz: 0.64, rx: -0.96, ry: 0.58 * s, rz: 0.58 * s },
+          { t: 0.60, px: 0.30 * s, py: 1.62, pz: 0.52, rx: -1.16, ry: 0.68 * s, rz: 0.68 * s },
+          { t: 1.05, px: -0.08 * s, py: 1.18, pz: 0.28, rx: -0.12, ry: 0.14 * s, rz: 0.06 * s },
+          { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+        ];
+      } else if (variant === 'rush') {
+        cachedTrack = [
+          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+          { t: 0.18, px: -0.30 * s, py: 0.98, pz: -0.12, rx: 1.18, ry: -0.14 * s, rz: -0.16 * s },
+          { t: 0.30, px: -0.06 * s, py: 1.06, pz: 0.60, rx: 1.44, ry: 0.06 * s, rz: -0.12 * s },
+          { t: 0.46, px: -0.24 * s, py: 1.16, pz: 0.38, rx: 0.32, ry: -0.36 * s, rz: -0.52 * s },
+          { t: 0.74, px: -0.46 * s, py: 1.38, pz: 0.06, rx: -1.36, ry: -0.94 * s, rz: -1.16 * s },
+          { t: 0.88, px: 0.36 * s, py: 1.08, pz: 0.62, rx: 1.12, ry: 0.84 * s, rz: 1.04 * s },
+          { t: 1.08, px: 0.42 * s, py: 1.02, pz: 0.56, rx: 1.24, ry: 0.92 * s, rz: 1.10 * s },
+          { t: 1.50, px: -0.08 * s, py: 0.96, pz: 0.28, rx: 0.56, ry: 0.22 * s, rz: 0.20 * s },
+          { t: 1.88, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+        ];
       } else {
-        // Settle slowly down off her shoulder
-        const u = Math.min(1, (t - 0.43) / 0.92);
-        const e = 1 - Math.pow(1 - u, 3);
-        weaponPivot.position.set(0.28 * s - 0.58 * s * e, 1.60 - 0.66 * e, 0.70 - 0.54 * e);
-        weaponPivot.rotation.set(-1.15 + 1.45 * e, 0.68 * s - 0.78 * s * e, 0.66 * s - 0.88 * s * e);
+        // Default: crisp wide forehand sideswing
+        cachedTrack = [
+          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+          { t: 0.15, px: -0.42 * s, py: 1.24, pz: 0.10, rx: -1.04, ry: -0.62 * s, rz: -0.84 * s },
+          { t: 0.30, px: -0.48 * s, py: 1.38, pz: 0.04, rx: -1.42, ry: -0.96 * s, rz: -1.18 * s },
+          { t: 0.42, px: 0.36 * s, py: 1.10, pz: 0.62, rx: 1.08, ry: 0.82 * s, rz: 1.00 * s },
+          { t: 0.58, px: 0.42 * s, py: 1.04, pz: 0.56, rx: 1.22, ry: 0.92 * s, rz: 1.08 * s },
+          { t: 1.02, px: -0.06 * s, py: 0.98, pz: 0.30, rx: 0.58, ry: 0.22 * s, rz: 0.18 * s },
+          { t: 1.44, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+        ];
       }
-      return;
     }
 
-    if (variant === 'rush') {
-      if (t < 0.20) {
-        // Clear pull-back cock for chest jab
-        const u = t / 0.20;
-        const e = u * u;
-        weaponPivot.position.set(-0.30 * s, 1.04 - 0.06 * e, 0.14 - 0.26 * e);
-        weaponPivot.rotation.set(-0.15 + 1.38 * e, -0.14 * s, -0.16 * s);
-      } else if (t < 0.30) {
-        // Fast forward jab straight into the camera
-        const u = (t - 0.20) / 0.10;
-        const e = Math.sin(u * Math.PI * 0.5);
-        weaponPivot.position.set(-0.30 * s + 0.26 * s * e, 0.98 + 0.10 * e, -0.12 + 0.72 * e);
-        weaponPivot.rotation.set(1.23 + 0.24 * e, -0.14 * s + 0.20 * s * e, -0.16 * s);
-      } else if (t < 0.78) {
-        // Pull wide & high and hold briefly for the finishing beatdown swing
-        const u = Math.min(1, (t - 0.30) / 0.40);
-        const e = u * u * (0.35 + 0.65 * u);
-        weaponPivot.position.set(-0.04 * s - 0.40 * s * e, 1.08 + 0.30 * e, 0.60 - 0.52 * e);
-        weaponPivot.rotation.set(1.47 - 2.92 * e, 0.06 * s - 1.02 * s * e, -0.16 * s - 1.06 * s * e);
-      } else if (t < 0.88) {
-        // Heavy finishing horizontal crack
-        const u = (t - 0.78) / 0.10;
-        const e = Math.sin(u * Math.PI * 0.5);
-        weaponPivot.position.set(-0.44 * s + 0.84 * s * e, 1.38 - 0.32 * e, 0.08 + 0.60 * e);
-        weaponPivot.rotation.set(-1.45 + 2.68 * e, -0.96 * s + 1.88 * s * e, -1.22 * s + 2.34 * s * e);
-      } else {
-        // Lower after the finishing blow
-        const u = Math.min(1, (t - 0.88) / 0.90);
-        const e = 1 - Math.pow(1 - u, 3);
-        weaponPivot.position.set(0.40 * s - 0.68 * s * e, 1.06 - 0.14 * e, 0.68 - 0.52 * e);
-        weaponPivot.rotation.set(1.23 - 0.96 * e, 0.92 * s - 1.02 * s * e, 1.12 * s - 1.34 * s * e);
-      }
-      return;
-    }
-
-    // Default: iconic Granny wide horizontal forehand bat swing
-    if (t < 0.32) {
-      const u = Math.min(1, t / 0.25);
-      const e = u * u;
-      weaponPivot.position.set(-0.34 * s - 0.12 * s * e, 1.04 + 0.32 * e, 0.14 - 0.06 * e);
-      weaponPivot.rotation.set(-0.62 - 0.82 * e, -0.26 * s - 0.72 * s * e, -0.44 * s - 0.78 * s * e);
-    } else if (t < 0.42) {
-      const u = (t - 0.32) / 0.10;
-      const e = Math.sin(u * Math.PI * 0.5);
-      weaponPivot.position.set(-0.46 * s + 0.88 * s * e, 1.36 - 0.30 * e, 0.08 + 0.58 * e);
-      weaponPivot.rotation.set(-1.44 + 2.66 * e, -0.98 * s + 1.88 * s * e, -1.22 * s + 2.32 * s * e);
-    } else {
-      const u = Math.min(1, (t - 0.42) / 0.85);
-      const e = 1 - Math.pow(1 - u, 3);
-      weaponPivot.position.set(0.42 * s - 0.70 * s * e, 1.06 - 0.14 * e, 0.66 - 0.50 * e);
-      weaponPivot.rotation.set(1.22 - 0.96 * e, 0.90 * s - 1.00 * s * e, 1.10 * s - 1.32 * s * e);
-    }
+    evalWeaponTrack(cachedTrack, t);
   };
 
   let proneActive = false;
@@ -944,6 +1017,7 @@ export function buildEnemyMesh(
       if (proneActive) {
         proneActive = false;
         isSwinging = false;
+        lastSwingVariant = null;
         bean.position.set(0, BEAN_CENTER_Y, 0);
         bean.rotation.set(0, 0, 0);
         bean.updateMatrix();
@@ -953,26 +1027,28 @@ export function buildEnemyMesh(
     }
     proneActive = true;
     isSwinging = true;
+    lastSwingVariant = 'prone';
+    const e = p * p * (3 - 2 * p);
     // Pivot around her head/top-cap so her feet sweep backward (-Z) while her head drops straight down
     // to floor level (0.30m) staring horizontally (+Z) under the bed at the player.
     const headHalfLen = BEAN_LENGTH * 0.5;
-    const angle = p * Math.PI * 0.5;
-    const headY = THREE.MathUtils.lerp(BEAN_CENTER_Y + headHalfLen, BEAN_RADIUS, p);
-    const headZ = THREE.MathUtils.lerp(0, 0.18, p);
+    const angle = e * Math.PI * 0.5;
+    const headY = THREE.MathUtils.lerp(BEAN_CENTER_Y + headHalfLen, BEAN_RADIUS, e);
+    const headZ = THREE.MathUtils.lerp(0, 0.18, e);
     bean.position.set(0, headY - headHalfLen * Math.cos(angle), headZ - headHalfLen * Math.sin(angle));
     bean.rotation.set(angle, 0, 0);
     bean.updateMatrix();
-    eyesGroup.position.set(0, headY + 0.08 * (1 - p), headZ + 0.242);
+    eyesGroup.position.set(0, headY + 0.08 * (1 - e), headZ + 0.242);
     // Drag her bat flat on the floor beside her right shoulder
     weaponPivot.position.set(
-      THREE.MathUtils.lerp(-0.34, -0.36, p),
-      THREE.MathUtils.lerp(0.96, 0.14, p),
-      THREE.MathUtils.lerp(0.14, 0.20, p),
+      THREE.MathUtils.lerp(-0.34, -0.36, e),
+      THREE.MathUtils.lerp(0.96, 0.14, e),
+      THREE.MathUtils.lerp(0.14, 0.20, e),
     );
     weaponPivot.rotation.set(
-      THREE.MathUtils.lerp(-0.18, 1.48, p),
-      THREE.MathUtils.lerp(-0.14, -0.22, p),
-      THREE.MathUtils.lerp(-0.32, -0.08, p),
+      THREE.MathUtils.lerp(-0.18, 1.48, e),
+      THREE.MathUtils.lerp(-0.14, -0.22, e),
+      THREE.MathUtils.lerp(-0.32, -0.08, e),
     );
   };
 
@@ -980,6 +1056,7 @@ export function buildEnemyMesh(
     root,
     setPose,
     setAttackSwing,
+    setPullReach,
     setPronePeek,
     setFovRays,
     setVisible: (visible: boolean) => {

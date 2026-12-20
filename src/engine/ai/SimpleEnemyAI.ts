@@ -1694,8 +1694,26 @@ export class SimpleEnemyAI implements EnemyAIController {
       return;
     }
 
-    this.goalUnwalkable = !this.navGrid.isWorldWalkable(goalX, goalZ, goalY);
-    this.navGrid.findPath(this.x, this.z, goalX, goalZ, this.y, this.path, goalY);
+    const goalWalkableAtY = this.navGrid.isWorldWalkable(goalX, goalZ, goalY);
+    const foundPath = this.navGrid.findPath(this.x, this.z, goalX, goalZ, this.y, this.path, goalY);
+    let unreachableSurface = !goalWalkableAtY || !foundPath;
+
+    // Vault wall / table tops can bake as isolated walkable islands disconnected from the floor.
+    // Never mark them directly walkable or blindly steer into the solid wall face underneath.
+    if (foundPath && this.path.length > 0) {
+      const last = this.path[this.path.length - 1];
+      const lastY = this.navGrid.resolveGroundY(last.x, last.z, this.y);
+      if (Math.abs(goalY - lastY) > this.config.stepClearance + 0.18) {
+        unreachableSurface = true;
+      }
+    } else if (!foundPath) {
+      const approachAngle = Math.atan2(this.x - goalX, this.z - goalZ);
+      const nearFloor = this.navGrid.findWalkableNear(goalX, goalZ, 1.15, approachAngle, this.y);
+      if (nearFloor) {
+        this.navGrid.findPath(this.x, this.z, nearFloor.x, nearFloor.z, this.y, this.path, this.y);
+      }
+    }
+    this.goalUnwalkable = unreachableSurface;
     this.pathIndex = 0;
 
     // Skip leading nodes already within arrival reach (never skip hairpin corners through walls/stairs)
@@ -1762,7 +1780,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     }
 
     if (this.pathIndex >= this.path.length) {
-      if (this.goalUnwalkable) {
+      if (this.goalUnwalkable || this.path.length === 0) {
         return true;
       }
       this.moveToward(goalX, goalZ, speed, turnRate, dt);
@@ -1918,16 +1936,16 @@ export class SimpleEnemyAI implements EnemyAIController {
       }
     }
 
-    // Damp steering offset smoothly so body yaw never snaps ±30° back and forth on obstacles/stair edges
-    const steerLerp = dt > 0 ? 1 - Math.exp(-12 * dt) : 0;
+    // Damp steering offset smoothly so body yaw and movement never snap back and forth on obstacles/ledges
+    const steerLerp = dt > 0 ? 1 - Math.exp(-10 * dt) : 0;
     this.steerOffsetSmoothed += (targetSteerOffset - this.steerOffsetSmoothed) * steerLerp;
     if (Math.abs(this.steerOffsetSmoothed) < 0.01 && targetSteerOffset === 0) {
       this.steerOffsetSmoothed = 0;
     }
-    const desiredAngle = moveAngle + (targetSteerOffset !== 0 ? targetSteerOffset : this.steerOffsetSmoothed);
+    const desiredAngle = moveAngle + this.steerOffsetSmoothed;
     this.yaw = approachAngle(this.yaw, desiredAngle, turnRate * dt);
-    if (targetSteerOffset !== 0) {
-      moveAngle += targetSteerOffset;
+    if (Math.abs(this.steerOffsetSmoothed) > 0.02) {
+      moveAngle += this.steerOffsetSmoothed;
     }
 
     const step = Math.min(speed * dt, dist);
@@ -1979,7 +1997,25 @@ export class SimpleEnemyAI implements EnemyAIController {
 
     this.x = this.posScratch.x;
     this.z = this.posScratch.z;
-    this.y = nextSupportY;
+    if (
+      nextSupportY < this.y - 0.01 &&
+      isCircleBlockedForEnemy(
+        this.x,
+        this.z,
+        nextSupportY,
+        this.config.radius,
+        this.colliders,
+        this.nearbyColliders,
+        this.config,
+        this.doorColliders,
+      )
+    ) {
+      // Hold current step height until the capsule clears the adjacent stair riser wall
+      // so the next frame's collision resolution never violently pops her sideways.
+      this.y = prevY;
+    } else {
+      this.y = nextSupportY;
+    }
 
     const actualDist = Math.hypot(this.x - prevX, this.z - prevZ);
     const movedUpOrDown = Math.abs(this.y - prevY) > 0.05;

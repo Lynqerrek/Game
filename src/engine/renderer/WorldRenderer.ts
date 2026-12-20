@@ -376,7 +376,16 @@ export function createWorldEngine(
   const hideFakeCheckCooldown = new Map<EnemyAIController, number>();
   const hideLeavePose = new Map<
     EnemyAIController,
-    { x: number; z: number; yaw: number; timer: number; leanX: number; rollZ: number }
+    {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      timer: number;
+      leanX: number;
+      rollZ: number;
+      syncRootOnly: boolean;
+    }
   >();
   const hidePathNudge = new Map<EnemyAIController, number>();
   let hideDreadFovActive = false;
@@ -1174,13 +1183,19 @@ export function createWorldEngine(
     fovCullSphere.radius = fovRadius;
     enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
 
-    const aiSnapshot = enemyAI.update(dt, playerPose);
+    const holdPrimaryForHide =
+      playerPose.isHidden &&
+      hideStandPose.has(enemyAI) &&
+      lastAiSnapshot !== null &&
+      enemyAI.isEnabled() &&
+      !enemyAI.isGhostMode();
+    const aiSnapshot = holdPrimaryForHide ? lastAiSnapshot! : enemyAI.update(dt, playerPose);
     lastAiSnapshot = aiSnapshot;
     lastAiX = aiSnapshot.x;
     lastAiY = aiSnapshot.y;
     lastAiZ = aiSnapshot.z;
     lastAiGazeYaw = aiSnapshot.gazeYaw;
-    engineHooks?.onAiUpdate?.(aiSnapshot, dt, modContext);
+    engineHooks?.onAiUpdate?.(aiSnapshot, holdPrimaryForHide ? 0 : dt, modContext);
     let anyChasing =
       aiSnapshot.enabled && !aiSnapshot.ghostMode && aiSnapshot.state === 'chase';
     let anyCanAttack = aiSnapshot.canAttack;
@@ -1222,13 +1237,20 @@ export function createWorldEngine(
       } else {
         ex.ai.setFovCulled(true);
       }
-      const exSnap = ex.ai.update(dt, playerPose);
+      const prevExSnap = lastExtraSnapshots[i];
+      const holdExForHide =
+        playerPose.isHidden &&
+        hideStandPose.has(ex.ai) &&
+        prevExSnap !== null &&
+        ex.ai.isEnabled() &&
+        !ex.ai.isGhostMode();
+      const exSnap = holdExForHide ? prevExSnap! : ex.ai.update(dt, playerPose);
       lastExtraSnapshots[i] = exSnap;
       ex.lastX = exSnap.x;
       ex.lastY = exSnap.y;
       ex.lastZ = exSnap.z;
       ex.lastGazeYaw = exSnap.gazeYaw;
-      engineHooks?.onAiUpdate?.(exSnap, dt, modContext);
+      engineHooks?.onAiUpdate?.(exSnap, holdExForHide ? 0 : dt, modContext);
       if (exSnap.enabled && !exSnap.ghostMode) {
         if (exSnap.state === 'chase') {
           anyChasing = true;
@@ -1423,12 +1445,30 @@ export function createWorldEngine(
         const leaving = hideLeavePose.get(ai);
         if (leaving) {
           leaving.timer += stepDt;
+          const relax = 1 - Math.exp(-stepDt * 5.2);
+          leaving.leanX += (0 - leaving.leanX) * relax;
+          leaving.rollZ += (0 - leaving.rollZ) * relax;
+          if (leaving.syncRootOnly) {
+            if (
+              leaving.timer >= 1.0 ||
+              (Math.abs(leaving.leanX) < 0.002 && Math.abs(leaving.rollZ) < 0.002)
+            ) {
+              hideLeavePose.delete(ai);
+              mesh.root.rotation.x = 0;
+              mesh.root.rotation.z = 0;
+            } else {
+              mesh.root.rotation.order = 'YXZ';
+              mesh.root.rotation.x = leaving.leanX;
+              mesh.root.rotation.z = leaving.rollZ;
+            }
+            return null;
+          }
           const dx = snap.x - leaving.x;
           const dz = snap.z - leaving.z;
           const rem = Math.hypot(dx, dz);
           const clearLow = hasLineOfSight3D(
             leaving.x,
-            snap.y + 0.35,
+            leaving.y + 0.35,
             leaving.z,
             snap.x,
             snap.y + 0.35,
@@ -1438,7 +1478,7 @@ export function createWorldEngine(
           );
           const clearMid = hasLineOfSight3D(
             leaving.x,
-            snap.y + 1.0,
+            leaving.y + 1.0,
             leaving.z,
             snap.x,
             snap.y + 1.0,
@@ -1446,9 +1486,6 @@ export function createWorldEngine(
             built.colliders,
             attackLosScratch,
           );
-          const relax = 1 - Math.exp(-stepDt * 5.2);
-          leaving.leanX += (0 - leaving.leanX) * relax;
-          leaving.rollZ += (0 - leaving.rollZ) * relax;
           if (rem <= 0.14 || leaving.timer >= 1.25 || (!clearLow && !clearMid)) {
             hideLeavePose.delete(ai);
             mesh.root.rotation.x = 0;
@@ -1458,6 +1495,7 @@ export function createWorldEngine(
             const move = Math.min(rem, speed * stepDt);
             leaving.x += (dx / rem) * move;
             leaving.z += (dz / rem) * move;
+            leaving.y += (snap.y - leaving.y) * Math.min(1, stepDt * 6);
             const awayYaw = Math.atan2(dx, dz);
             let dyaw = awayYaw - leaving.yaw;
             while (dyaw > Math.PI) dyaw -= Math.PI * 2;
@@ -1467,7 +1505,7 @@ export function createWorldEngine(
             const walkBob = Math.abs(Math.sin(leaving.timer * 6.8)) * 0.018 * bobFade;
             mesh.setPose(
               leaving.x,
-              snap.y + walkBob,
+              leaving.y + walkBob,
               leaving.z,
               leaving.yaw,
               snap.state === 'chase' ? 'chase' : snap.state === 'search' ? 'search' : 'patrol',
@@ -1484,7 +1522,8 @@ export function createWorldEngine(
             mesh.root.rotation.order = 'YXZ';
             mesh.root.rotation.x = leaving.leanX;
             mesh.root.rotation.z = leaving.rollZ;
-            mesh.setFovVisible(true);
+            const traits = ai.getTraits();
+            mesh.setFovVisible(!(traits.blind || traits.hideFov));
           }
           return null;
         }
@@ -1679,6 +1718,8 @@ export function createWorldEngine(
         mesh.root.rotation.x = pose.leanX;
         mesh.root.rotation.z = pose.headRoll;
         mesh.setFovVisible(false);
+        // Keep the logical AI body parked at the exact standing pose so it never walks away or teleports home
+        ai.syncPose?.(pose.x, spot.floorY, pose.z, pose.yaw);
 
         // Only start the suspense countdown ONCE she has arrived squarely in front of the spot
         if (!pose.arrived) {
@@ -1696,20 +1737,27 @@ export function createWorldEngine(
           if (pose.witnessed) {
             return { snap, standX: pose.x, standZ: pose.z, spot };
           }
-          // She didn't see you hide: pause ended, smoothly turn around and leave
+          // She didn't see you hide: pause ended, smoothly turn around and leave from this exact spot
+          const syncedLeave = Boolean(ai.finishHidingCheck);
+          if (syncedLeave) {
+            ai.finishHidingCheck!(pose.x, spot.floorY, pose.z, pose.yaw);
+          }
           hideLeavePose.set(ai, {
             x: pose.x,
+            y: spot.floorY,
             z: pose.z,
             yaw: pose.yaw,
             timer: 0,
             leanX: pose.leanX,
             rollZ: pose.headRoll,
+            syncRootOnly: syncedLeave,
           });
           hideStandPose.delete(ai);
           hideWaitTimer.delete(ai);
           hideWaitTarget.delete(ai);
           hideFakeCheckCooldown.set(ai, 12.0);
-          mesh.setFovVisible(true);
+          const traits = ai.getTraits();
+          mesh.setFovVisible(!(traits.blind || traits.hideFov));
         }
         return null;
       };

@@ -520,6 +520,56 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.syncMesh();
   }
 
+  /** Syncs internal pose to match an external scripted animation (e.g. hiding-spot check) without altering home post. */
+  public syncPose(x: number, y: number, z: number, yaw: number): void {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z) ||
+      !Number.isFinite(yaw)
+    ) {
+      return;
+    }
+    this.x = clamp(x, this.config.arenaMin, this.config.arenaMax);
+    this.z = clamp(z, this.config.arenaMin, this.config.arenaMax);
+    this.y = y;
+    this.visualY = y;
+    this.yaw = yaw;
+    this.snapshot.x = this.x;
+    this.snapshot.y = this.y;
+    this.snapshot.z = this.z;
+    this.snapshot.yaw = this.yaw;
+  }
+
+  /** Ends a non-witnessed hiding-spot check cleanly from the current position so the AI turns and leaves without teleporting. */
+  public finishHidingCheck(x: number, y: number, z: number, yaw: number): void {
+    this.syncPose(x, y, z, yaw);
+    this.sawPlayerHide = false;
+    this.searchTimer = 0;
+    this.searchArrived = false;
+    this.searchSubGoal = null;
+    this.searchSubSpotsDone = 0;
+    this.searchSubPauseTimer = 0;
+    this.pauseTimer = 0;
+    this.stuckTimer = 0;
+    this.repathTimer = 0;
+    this.lastLockedVisible = false;
+    this.lastCanAttack = false;
+    this.lastFovStateHash = -1;
+    this.clearPath();
+    if (this.enabled) {
+      if (!this.tryPivotToPendingNoise()) {
+        this.state = 'patrol';
+        this.prevState = 'patrol';
+        if (!(this.hasActiveTraits && this.traits.ambusher)) {
+          this.waypointIndex = this.pickNextPatrolWaypoint();
+        }
+      }
+    }
+    this.fillSnapshot(false, Infinity);
+    this.syncMesh();
+  }
+
   public forceState(next: EnemyAIState): void {
     if (next === 'disabled') {
       this.setEnabled(false);

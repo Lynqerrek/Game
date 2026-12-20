@@ -190,4 +190,6 @@ export interface EnemyAIController {
   setTraits?(traits: EnemyTraits): void;
   setSpawnPosition?(x: number, z: number, yaw?: number): void;
   resetToSpawn?(keepEnabledState?: boolean): void;
+  syncPose?(x: number, y: number, z: number, yaw: number): void;
+  finishHidingCheck?(x: number, y: number, z: number, yaw: number): void;
 }

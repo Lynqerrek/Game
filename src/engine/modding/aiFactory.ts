@@ -36,32 +36,47 @@ export function defineEnemyAI(spec: CustomEnemyBlueprint): CustomEnemyBlueprint 
   return spec;
 }
 
-/** Resolves a blueprint's preset + traits + overrides into final SimpleEnemyAIOptions. */
-export function resolveEnemyBlueprintOptions(
+/**
+ * Merges a blueprint's preset, trait flags, and option overrides WITHOUT applying
+ * trait multipliers yet (used when passing options to SimpleEnemyAI, which applies
+ * traits once internally).
+ */
+export function mergeEnemyBlueprintOptions(
   spec: CustomEnemyBlueprint,
   base: SimpleEnemyAIOptions = {},
 ): { options: SimpleEnemyAIOptions; traits: EnemyTraits; showFovCone: boolean } {
   const preset = spec.preset ? AI_PRESETS[spec.preset] : undefined;
   const mergedTraits: EnemyTraits = {
+    ...(base.traits ?? {}),
     ...(preset?.traits ?? {}),
     ...(spec.traits ?? {}),
   };
-  const mergedBase: SimpleEnemyAIOptions = {
+  const options: SimpleEnemyAIOptions = {
     ...base,
     ...(preset?.options ?? {}),
     ...(spec.options ?? {}),
     id: spec.id,
     label: spec.name ?? preset?.name ?? spec.id,
+    traits: mergedTraits,
     ...(spec.waypoints && spec.waypoints.length > 0
       ? { waypoints: spec.waypoints }
       : {}),
   };
-  const options = applyTraitsToAIOptions(mergedBase, mergedTraits);
   const showFovCone =
     !mergedTraits.blind &&
     !mergedTraits.hideFov &&
     (spec.showFovCone ?? true);
   return { options, traits: mergedTraits, showFovCone };
+}
+
+/** Resolves a blueprint's preset + traits + overrides into final SimpleEnemyAIOptions. */
+export function resolveEnemyBlueprintOptions(
+  spec: CustomEnemyBlueprint,
+  base: SimpleEnemyAIOptions = {},
+): { options: SimpleEnemyAIOptions; traits: EnemyTraits; showFovCone: boolean } {
+  const merged = mergeEnemyBlueprintOptions(spec, base);
+  const options = applyTraitsToAIOptions(merged.options, merged.traits);
+  return { options, traits: merged.traits, showFovCone: merged.showFovCone };
 }
 
 /** Builds a matching Three.js enemy mesh configured with the blueprint's trait visuals. */
@@ -98,7 +113,7 @@ export function createEnemyAIFromBlueprint(
   spec: CustomEnemyBlueprint,
   base: SimpleEnemyAIOptions = {},
 ): SimpleEnemyAI {
-  const { options, showFovCone } = resolveEnemyBlueprintOptions(spec, base);
+  const { options, showFovCone } = mergeEnemyBlueprintOptions(spec, base);
   const ai = new SimpleEnemyAI(colliders, {
     ...options,
     doors,

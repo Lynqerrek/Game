@@ -15,6 +15,7 @@ import {
   CONTROLLER_CONSTANTS,
   createAiTunerMod,
   createConstantsMod,
+  createEnemyAIFromBlueprint,
   createEnemyAIMod,
   createModEventBus,
   DEFAULT_AI_CONFIG,
@@ -23,6 +24,7 @@ import {
   DEFAULT_SCENE_LAYOUT,
   defineEnemyAI,
   defineMod,
+  validateModPack,
   type EnemyAIController,
   registerMod,
   registerSceneProp,
@@ -462,5 +464,112 @@ describe('Modding & Modularity', () => {
     });
     assert.equal(created.getId(), 'custom-brain');
     assert.equal(created.isIntangible(), true);
+  });
+
+  it('applies blueprint traits once, prevents compounding on runtime trait updates, and validates JSON mod packs', () => {
+    const fakeMesh = {
+      root: new THREE.Group(),
+      setPose: () => {},
+      setFovRays: () => {},
+      setVisible: () => {},
+      setFovVisible: () => {},
+      dispose: () => {},
+    };
+
+    // 1. Factory applies traits strictly once (not twice)
+    const watcher = createEnemyAIFromBlueprint(
+      [],
+      [],
+      fakeMesh,
+      { id: 'w-1', preset: 'weepingWatcher' },
+    );
+    assert.ok(
+      Math.abs(watcher.getConfig().patrolSpeed - 1.05 * 1.45) < 1e-6,
+      `Expected single 1.45x speed, got ${watcher.getConfig().patrolSpeed}`,
+    );
+
+    const sentinel = createEnemyAIFromBlueprint(
+      [],
+      [],
+      fakeMesh,
+      { id: 's-1', preset: 'deafSentinel' },
+    );
+    assert.ok(
+      Math.abs(sentinel.getConfig().sightRangeStand - 12.2 * 1.38) < 1e-6,
+      `Expected single 1.38x sight, got ${sentinel.getConfig().sightRangeStand}`,
+    );
+    assert.ok(
+      Math.abs(sentinel.getConfig().fovHalfAngleRad - 1.08 * 1.22) < 1e-6,
+      `Expected single 1.22x fov, got ${sentinel.getConfig().fovHalfAngleRad}`,
+    );
+
+    // 2. Runtime setTraits / applyConfig never compound and clear cleanly
+    const ai = new SimpleEnemyAI([]);
+    ai.setTraits({ speedMultiplier: 2, blind: true, deaf: true });
+    assert.ok(Math.abs(ai.getConfig().patrolSpeed - 1.05 * 2) < 1e-6);
+    assert.equal(ai.getConfig().sightRangeStand, 0);
+    assert.equal(ai.getConfig().hearingMultiplier, 0);
+
+    // Calling setTraits again must NOT multiply speed to 4x
+    ai.setTraits({ speedMultiplier: 2, blind: true, deaf: true });
+    assert.ok(Math.abs(ai.getConfig().patrolSpeed - 1.05 * 2) < 1e-6);
+
+    // Updating a single base field must NOT re-compound traits on other fields
+    ai.applyConfig({ chaseSpeed: 3.0 });
+    assert.ok(Math.abs(ai.getConfig().chaseSpeed - 3.0 * 2) < 1e-6);
+    assert.ok(Math.abs(ai.getConfig().patrolSpeed - 1.05 * 2) < 1e-6);
+
+    // Clearing traits restores clean base values (no sticky 0 sight/hearing)
+    ai.setTraits({});
+    assert.ok(Math.abs(ai.getConfig().patrolSpeed - 1.05) < 1e-6);
+    assert.ok(Math.abs(ai.getConfig().chaseSpeed - 3.0) < 1e-6);
+    assert.ok(Math.abs(ai.getConfig().sightRangeStand - 12.2) < 1e-6);
+    assert.ok(Math.abs(ai.getConfig().hearingMultiplier - 1.0) < 1e-6);
+
+    // 3. validateModPack accepts valid packs and rejects malformed data
+    const valid = validateModPack({
+      id: 'good-mod',
+      name: 'Good Mod',
+      description: 'Valid pack',
+      category: 'Extra AI',
+      config: { ai: { patrolSpeed: 1.5 }, constants: { WALK_SPEED: 2.5 } },
+      extraAIs: [
+        {
+          id: 'hound-1',
+          preset: 'bloodhound',
+          traits: { enraged: true, scale: 1.1, bodyColor: 0x9e4b43 },
+          spawn: { x: 2, z: 3 },
+          waypoints: [{ x: 0, z: 0, pause: 1 }],
+        },
+      ],
+    });
+    assert.equal(valid.ok, true);
+
+    assert.equal(validateModPack({ id: '   ', name: 'Bad' }).ok, false);
+    assert.equal(validateModPack({ id: 'x', name: 'Bad', extraAIs: 'nope' }).ok, false);
+    assert.equal(
+      validateModPack({ id: 'x', name: 'Bad', replaceAI: { id: 'a', preset: 'doesNotExist' } }).ok,
+      false,
+    );
+    assert.equal(
+      validateModPack({ id: 'x', name: 'Bad', replaceAI: { id: 'a', traits: { blind: 'yes' } } }).ok,
+      false,
+    );
+    assert.equal(
+      validateModPack({ id: 'x', name: 'Bad', replaceAI: { id: 'a', traits: { scale: 0 } } }).ok,
+      false,
+    );
+    assert.equal(
+      validateModPack({ id: 'x', name: 'Bad', replaceAI: { id: 'a', spawn: { x: 1, z: NaN } } }).ok,
+      false,
+    );
+    assert.equal(
+      validateModPack({ id: 'x', name: 'Bad', config: { unknownSection: {} } }).ok,
+      false,
+    );
+    assert.equal(
+      validateModPack(JSON.parse('{"id":"x","name":"Bad","__proto__":{"polluted":true}}')).ok,
+      false,
+    );
   });
 });

@@ -82,6 +82,7 @@ export {
   createEnemyAIFromBlueprint,
   createEnemyAIMod,
   defineEnemyAI,
+  mergeEnemyBlueprintOptions,
   resolveEnemyBlueprintOptions,
 } from './aiFactory';
 export type { CustomEnemyBlueprint } from './aiFactory';
@@ -95,8 +96,9 @@ export {
   loadSavedCustomMods,
   saveCustomMods,
   saveEnabledModIds,
+  validateModPack,
 } from './presets';
-export type { ModPackDescriptor } from './presets';
+export type { ModPackDescriptor, ModPackValidationResult } from './presets';
 
 export {
   clearRegisteredMods,

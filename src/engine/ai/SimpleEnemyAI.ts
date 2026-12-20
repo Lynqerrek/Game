@@ -73,6 +73,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   private waypoints: readonly EnemyWaypoint[];
   private waypointLastVisited: number[];
   private readonly mesh?: EnemyMeshHandle;
+  private readonly baseConfig: EnemyAIConfig;
   private readonly config: EnemyAIConfig;
   private navGrid: EnemyNavGrid;
   private readonly gaze = new EnemyGazeController();
@@ -258,9 +259,10 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.traits = options.traits ? { ...options.traits } : {};
     this.hasActiveTraits = hasAnyTrait(this.traits);
     this.activeTraitFlags = getActiveTraitFlags(this.traits);
+    this.baseConfig = resolveEnemyAIConfig(options);
     const resolvedOptions = this.hasActiveTraits
-      ? applyTraitsToAIOptions(options, this.traits)
-      : options;
+      ? applyTraitsToAIOptions(this.baseConfig, this.traits)
+      : this.baseConfig;
     this.config = resolveEnemyAIConfig(resolvedOptions);
     this.navGrid = new EnemyNavGrid(
       this.colliders,
@@ -384,20 +386,30 @@ export class SimpleEnemyAI implements EnemyAIController {
     const prevHeight = this.config.height;
     const prevStepClearance = this.config.stepClearance;
 
-    if (overrides.traits !== undefined) {
-      this.traits = { ...overrides.traits };
+    const {
+      traits: nextTraits,
+      id: _id,
+      label: _label,
+      waypoints: _waypoints,
+      enabled: _enabled,
+      ghostMode: _ghostMode,
+      ...configOverrides
+    } = overrides;
+    if (nextTraits !== undefined) {
+      this.traits = { ...nextTraits };
       this.hasActiveTraits = hasAnyTrait(this.traits);
       this.activeTraitFlags = getActiveTraitFlags(this.traits);
     }
 
-    const baseMerged: SimpleEnemyAIOptions = {
-      ...this.config,
-      ...overrides,
-      traits: this.traits,
-    };
+    const updatedBase = resolveEnemyAIConfig({
+      ...this.baseConfig,
+      ...configOverrides,
+    });
+    Object.assign(this.baseConfig, updatedBase);
+
     const traitAdjusted = this.hasActiveTraits
-      ? applyTraitsToAIOptions(baseMerged, this.traits)
-      : baseMerged;
+      ? applyTraitsToAIOptions(this.baseConfig, this.traits)
+      : this.baseConfig;
     Object.assign(this.config, resolveEnemyAIConfig(traitAdjusted));
 
     if (overrides.waypoints && overrides.waypoints.length > 0) {
@@ -484,17 +496,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   }
 
   public setTraits(traits: EnemyTraits): void {
-    this.traits = { ...traits };
-    this.hasActiveTraits = hasAnyTrait(this.traits);
-    this.activeTraitFlags = getActiveTraitFlags(this.traits);
-    const resolved = applyTraitsToAIOptions(
-      { ...this.config, traits: this.traits },
-      this.traits,
-    );
-    Object.assign(this.config, resolveEnemyAIConfig(resolved));
-    this.mesh?.setFovVisible(!(this.traits.blind || this.traits.hideFov));
-    this.lastFovStateHash = -1;
-    this.syncMesh();
+    this.applyConfig({ traits });
   }
 
   public setSpawnPosition(x: number, z: number, yaw?: number): void {

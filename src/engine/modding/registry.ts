@@ -45,10 +45,14 @@ export interface ModRuntimeContext {
   renderer?: THREE.WebGLRenderer;
   enemyAI?: EnemyAIController;
   enemyMesh?: EnemyMeshHandle;
+  extraAIs?: readonly EnemyAIController[];
+  extraEnemyMeshes?: readonly EnemyMeshHandle[];
+  allAIs?: readonly EnemyAIController[];
   events?: ModEventBus;
   services?: Map<string, unknown>;
   emitNoise?: (x: number, z: number, options?: EnemyNoiseOptions) => boolean;
   getAiSnapshot?: () => EnemyAISnapshot | null;
+  getAllAiSnapshots?: () => readonly EnemyAISnapshot[];
 }
 
 export interface GameMod {

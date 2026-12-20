@@ -6,6 +6,7 @@ import {
   type EnemyTraitFlagKey,
   type EnemyTraits,
   type ModPackDescriptor,
+  validateModPack,
 } from '../../engine/modding';
 
 interface ModLoaderPanelProps {
@@ -64,6 +65,33 @@ const CATEGORIES: ReadonlyArray<'Senses' | 'Eyes' | 'Behavior' | 'Doors & Body'>
   'Doors & Body',
 ];
 
+function extractPresetFlags(presetId: EnemyAIPresetId): Partial<Record<EnemyTraitFlagKey, boolean>> {
+  const p = AI_PRESETS[presetId];
+  const flags: Partial<Record<EnemyTraitFlagKey, boolean>> = {};
+  for (let i = 0; i < AI_TRAIT_META.length; i++) {
+    const k = AI_TRAIT_META[i].key;
+    if (p.traits[k]) flags[k] = true;
+  }
+  return flags;
+}
+
+function extractPresetExtras(presetId: EnemyAIPresetId): EnemyTraits {
+  const t = AI_PRESETS[presetId].traits;
+  const extras: EnemyTraits = {};
+  if (t.sightMultiplier !== undefined) extras.sightMultiplier = t.sightMultiplier;
+  if (t.hearingMultiplier !== undefined) extras.hearingMultiplier = t.hearingMultiplier;
+  if (t.enrageMaxBonus !== undefined) extras.enrageMaxBonus = t.enrageMaxBonus;
+  if (t.watchConeRad !== undefined) extras.watchConeRad = t.watchConeRad;
+  if (t.watchMaxDist !== undefined) extras.watchMaxDist = t.watchMaxDist;
+  if (t.searchBodyColor !== undefined) extras.searchBodyColor = t.searchBodyColor;
+  if (t.chaseBodyColor !== undefined) extras.chaseBodyColor = t.chaseBodyColor;
+  if (t.eyeColor !== undefined) extras.eyeColor = t.eyeColor;
+  if (t.fovColor !== undefined) extras.fovColor = t.fovColor;
+  return extras;
+}
+
+const INITIAL_PRESET: EnemyAIPresetId = 'blindListener';
+
 export function ModLoaderPanel({
   open,
   onClose,
@@ -76,22 +104,25 @@ export function ModLoaderPanel({
   onResetAll,
   onApply,
 }: ModLoaderPanelProps) {
+  const initialTraits = AI_PRESETS[INITIAL_PRESET].traits;
   const [tab, setTab] = useState<'mods' | 'create' | 'json'>('mods');
   const [name, setName] = useState('Custom Stalker');
-  const [preset, setPreset] = useState<EnemyAIPresetId>('blindListener');
+  const [preset, setPreset] = useState<EnemyAIPresetId>(INITIAL_PRESET);
   const [mode, setMode] = useState<'replace' | 'extra'>('extra');
-  const [selectedTraits, setSelectedTraits] = useState<Partial<Record<EnemyTraitFlagKey, boolean>>>({
-    blind: true,
-    keenHearing: true,
-  });
-  const [speedMult, setSpeedMult] = useState(1.0);
-  const [senseRadius, setSenseRadius] = useState(2.2);
-  const [scale, setScale] = useState(1.0);
-  const [opacity, setOpacity] = useState(1.0);
-  const [bodyColor, setBodyColor] = useState<number>(0xc2b9ac);
+  const [selectedTraits, setSelectedTraits] = useState<Partial<Record<EnemyTraitFlagKey, boolean>>>(
+    () => extractPresetFlags(INITIAL_PRESET),
+  );
+  const [presetExtras, setPresetExtras] = useState<EnemyTraits>(() =>
+    extractPresetExtras(INITIAL_PRESET),
+  );
+  const [speedMult, setSpeedMult] = useState(initialTraits.speedMultiplier ?? 1.0);
+  const [senseRadius, setSenseRadius] = useState(initialTraits.senseRadius ?? 2.2);
+  const [scale, setScale] = useState(initialTraits.scale ?? 1.0);
+  const [opacity, setOpacity] = useState(initialTraits.opacity ?? 1.0);
+  const [bodyColor, setBodyColor] = useState<number>(initialTraits.bodyColor ?? 0xc2b9ac);
   const [spawnX, setSpawnX] = useState(4.8);
   const [spawnZ, setSpawnZ] = useState(-1.4);
-  const [showFov, setShowFov] = useState(true);
+  const [showFov, setShowFov] = useState(!initialTraits.blind && !initialTraits.hideFov);
   const [jsonText, setJsonText] = useState(EXAMPLE_JSON);
   const [jsonStatus, setJsonStatus] = useState<string | null>(null);
 
@@ -102,12 +133,8 @@ export function ModLoaderPanel({
   const applyPresetSelection = (nextPreset: EnemyAIPresetId) => {
     setPreset(nextPreset);
     const p = AI_PRESETS[nextPreset];
-    const nextFlags: Partial<Record<EnemyTraitFlagKey, boolean>> = {};
-    for (let i = 0; i < AI_TRAIT_META.length; i++) {
-      const k = AI_TRAIT_META[i].key;
-      if (p.traits[k]) nextFlags[k] = true;
-    }
-    setSelectedTraits(nextFlags);
+    setSelectedTraits(extractPresetFlags(nextPreset));
+    setPresetExtras(extractPresetExtras(nextPreset));
     setSpeedMult(p.traits.speedMultiplier ?? 1.0);
     setSenseRadius(p.traits.senseRadius ?? 2.2);
     setScale(p.traits.scale ?? 1.0);
@@ -123,17 +150,33 @@ export function ModLoaderPanel({
   const handleCreateAI = () => {
     const cleanName = name.trim() || 'Custom AI';
     const slug = `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}-${Date.now().toString(36)}`;
+    const basePresetTraits = AI_PRESETS[preset].traits;
+    const flagOverrides: Partial<Record<EnemyTraitFlagKey, boolean>> = {};
+    for (let i = 0; i < AI_TRAIT_META.length; i++) {
+      const k = AI_TRAIT_META[i].key;
+      if (selectedTraits[k]) {
+        flagOverrides[k] = true;
+      } else if (basePresetTraits[k]) {
+        flagOverrides[k] = false;
+      }
+    }
     const traits: EnemyTraits = {
-      ...selectedTraits,
+      ...presetExtras,
+      ...flagOverrides,
       speedMultiplier: speedMult,
-      senseRadius: selectedTraits.bloodhound ? senseRadius : undefined,
-      scale: scale !== 1 ? scale : undefined,
-      opacity: opacity < 0.99 ? opacity : undefined,
+      ...(selectedTraits.bloodhound
+        ? { senseRadius }
+        : basePresetTraits.senseRadius !== undefined
+          ? { senseRadius: 0 }
+          : {}),
+      ...(scale !== 1 || basePresetTraits.scale !== undefined ? { scale } : {}),
+      ...(opacity < 0.99 || basePresetTraits.opacity !== undefined ? { opacity } : {}),
       bodyColor,
     };
     const blueprint = {
       id: slug,
       name: cleanName,
+      preset,
       traits,
       showFovCone: showFov && !selectedTraits.blind && !selectedTraits.hideFov,
       replaceDefault: mode === 'replace',
@@ -154,14 +197,25 @@ export function ModLoaderPanel({
   const handleImportJson = () => {
     try {
       const parsed = JSON.parse(jsonText);
-      const list: ModPackDescriptor[] = Array.isArray(parsed) ? parsed : [parsed];
-      let imported = 0;
-      for (const item of list) {
-        if (!item || typeof item.id !== 'string' || typeof item.name !== 'string') continue;
-        onAddCustomPack({ ...item, category: 'Custom' }, true);
-        imported++;
+      const list: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+      if (list.length === 0) {
+        setJsonStatus('JSON array is empty.');
+        return;
       }
-      setJsonStatus(imported > 0 ? `Loaded ${imported} mod(s).` : 'Invalid mod format (needs id + name).');
+      const validated: ModPackDescriptor[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const res = validateModPack(list[i]);
+        if (!res.ok) {
+          const prefix = list.length > 1 ? `Item ${i}: ` : '';
+          setJsonStatus(`Invalid mod JSON — ${prefix}${res.error}`);
+          return;
+        }
+        validated.push({ ...res.pack, category: 'Custom' });
+      }
+      for (let i = 0; i < validated.length; i++) {
+        onAddCustomPack(validated[i], true);
+      }
+      setJsonStatus(`Loaded ${validated.length} mod(s).`);
     } catch {
       setJsonStatus('Invalid JSON syntax.');
     }

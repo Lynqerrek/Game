@@ -296,6 +296,10 @@ export function createWorldEngine(
   let prevGhostMode = enemyAI.isGhostMode();
   let prevHardLanding = false;
   let lastAiSnapshot: EnemyAISnapshot | null = null;
+  const lastExtraSnapshots: Array<EnemyAISnapshot | null> = extraEntries.map(() => null);
+  const extraAIList: readonly EnemyAIController[] = extraEntries.map((e) => e.ai);
+  const extraMeshList: readonly EnemyMeshHandle[] = extraEntries.map((e) => e.mesh);
+  const allAIList: readonly EnemyAIController[] = [enemyAI, ...extraAIList];
   const impactBuffer: DropImpactEvent[] = [];
   const frameProjScreenMat = new THREE.Matrix4();
   const frameFrustum = new THREE.Frustum();
@@ -317,10 +321,22 @@ export function createWorldEngine(
   modContext.renderer = renderer;
   modContext.enemyAI = enemyAI;
   modContext.enemyMesh = enemyMesh;
+  modContext.extraAIs = extraAIList;
+  modContext.extraEnemyMeshes = extraMeshList;
+  modContext.allAIs = allAIList;
   modContext.events = events;
   modContext.services = services;
   modContext.emitNoise = emitNoise;
   modContext.getAiSnapshot = () => lastAiSnapshot;
+  modContext.getAllAiSnapshots = () => {
+    const out: EnemyAISnapshot[] = [];
+    if (lastAiSnapshot) out.push(lastAiSnapshot);
+    for (let i = 0; i < lastExtraSnapshots.length; i++) {
+      const s = lastExtraSnapshots[i];
+      if (s) out.push(s);
+    }
+    return out;
+  };
 
   let lastAiX = enemyAI.getPosition().x;
   let lastAiY = enemyAI.getPosition().y;
@@ -542,6 +558,7 @@ export function createWorldEngine(
         ex.ai.setFovCulled(true);
       }
       const exSnap = ex.ai.update(dt, playerPose);
+      lastExtraSnapshots[i] = exSnap;
       ex.lastX = exSnap.x;
       ex.lastY = exSnap.y;
       ex.lastZ = exSnap.z;
@@ -635,7 +652,7 @@ export function createWorldEngine(
     controller,
     enemyAI,
     enemyMesh,
-    extraAIs: extraEntries.map((e) => e.ai),
+    extraAIs: extraAIList,
     events,
     services,
     config,

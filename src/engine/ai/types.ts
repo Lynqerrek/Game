@@ -51,6 +51,7 @@ export interface EnemyAISnapshot {
   eyeFocus: number;
   eyeAwareness?: number;
   isSpotStaring?: boolean;
+  sawPlayerHide?: boolean;
   canAttack: boolean;
   ghostMode: boolean;
   distanceToPlayer: number;

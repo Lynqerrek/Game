@@ -2009,6 +2009,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.snapshot.eyeFocus = this.gazeResult.eyeFocus;
     this.snapshot.eyeAwareness = this.awareness;
     this.snapshot.isSpotStaring = this.spotStareTimer > 0;
+    this.snapshot.sawPlayerHide = this.sawPlayerHide;
     this.snapshot.canAttack = canAttack;
     this.snapshot.ghostMode = this.ghostMode;
     this.snapshot.distanceToPlayer = distanceToPlayer;

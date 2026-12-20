@@ -25,6 +25,7 @@ import {
 } from './actionRouter';
 import { BedHandler } from './bed';
 import { CabinetHandler } from './cabinet';
+import { setCabinetDoorAngles } from './cabinetFrames';
 import { ChestHandler } from './chest';
 import { collectNearbyColliders, resolveHorizontalCollisions } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
@@ -304,6 +305,215 @@ export class StealthController {
       isHidden: fullyHidden,
       lookYaw,
     };
+  }
+
+  /**
+   * Returns active bed geometry when the player is fully hidden under a bed.
+   */
+  public getActiveBedInfo(): {
+    centerX: number;
+    centerZ: number;
+    sideX: number;
+    sideZ: number;
+    frontOffset: number;
+    floorY: number;
+  } | null {
+    const sys = this.systems;
+    if (sys.bed.phase !== 'hidden' || !sys.bed.activeBed) return null;
+    const b = sys.bed.activeBed;
+    return {
+      centerX: b.centerX,
+      centerZ: b.centerZ,
+      sideX: b.sideX,
+      sideZ: b.sideZ,
+      frontOffset: b.frontOffset,
+      floorY: b.floorY,
+    };
+  }
+
+  /**
+   * Returns the exact standing position right in front of the player's active hiding spot
+   * (locker/cabinet/chest door or bed edge) so the AI can visibly stop and stand there.
+   */
+  public getActiveHideSpotInfo(
+    attackerX: number,
+    attackerZ: number,
+    playerX: number,
+    playerZ: number,
+  ): {
+    kind: 'locker' | 'cabinet' | 'chest' | 'bed';
+    standX: number;
+    standZ: number;
+    faceX: number;
+    faceZ: number;
+    outX: number;
+    outZ: number;
+    floorY: number;
+  } | null {
+    const sys = this.systems;
+    if (sys.locker.phase === 'hidden' && sys.locker.activeLocker) {
+      const l = sys.locker.activeLocker;
+      const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
+      const standDist = Math.max(0.76, l.frontAnchorDist - 0.22);
+      return {
+        kind: 'locker',
+        standX: l.centerX + l.outX * standDist,
+        standZ: l.centerZ + l.outZ * standDist,
+        faceX: l.centerX,
+        faceZ: l.centerZ,
+        outX: l.outX,
+        outZ: l.outZ,
+        floorY: floorBaseY,
+      };
+    }
+    if (sys.cabinet.phase === 'hidden' && sys.cabinet.activeCabinet) {
+      const c = sys.cabinet.activeCabinet;
+      const floorBaseY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
+      const standDist = Math.max(0.76, c.frontAnchorDist - 0.22);
+      return {
+        kind: 'cabinet',
+        standX: c.centerX + c.outX * standDist,
+        standZ: c.centerZ + c.outZ * standDist,
+        faceX: c.centerX,
+        faceZ: c.centerZ,
+        outX: c.outX,
+        outZ: c.outZ,
+        floorY: floorBaseY,
+      };
+    }
+    if (sys.chest.phase === 'hidden' && sys.chest.activeChest) {
+      const c = sys.chest.activeChest;
+      const standDist = Math.max(0.70, c.frontAnchorDist + 0.04);
+      return {
+        kind: 'chest',
+        standX: c.centerX + c.outX * standDist,
+        standZ: c.centerZ + c.outZ * standDist,
+        faceX: c.centerX,
+        faceZ: c.centerZ,
+        outX: c.outX,
+        outZ: c.outZ,
+        floorY: c.floorY,
+      };
+    }
+    if (sys.bed.phase === 'hidden' && sys.bed.activeBed) {
+      const b = sys.bed.activeBed;
+      const toAttackerSide = (attackerX - b.centerX) * b.sideX + (attackerZ - b.centerZ) * b.sideZ;
+      const sideSign = toAttackerSide >= 0 ? 1 : -1;
+      const bedFwdX = -b.sideZ;
+      const bedFwdZ = b.sideX;
+      const alongPlayer = (playerX - b.centerX) * bedFwdX + (playerZ - b.centerZ) * bedFwdZ;
+      const edgeDist = Math.max(b.frontOffset - 0.04, 0.96);
+      const outX = b.sideX * sideSign;
+      const outZ = b.sideZ * sideSign;
+      return {
+        kind: 'bed',
+        standX: b.centerX + outX * edgeDist + bedFwdX * alongPlayer,
+        standZ: b.centerZ + outZ * edgeDist + bedFwdZ * alongPlayer,
+        faceX: playerX,
+        faceZ: playerZ,
+        outX,
+        outZ,
+        floorY: b.floorY,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Forces the player out of an active hiding spot when the AI saw them hide,
+   * swinging the door/lid open and placing the player right in front of the spot.
+   */
+  public forcePullOutOfHiding(attackerX: number, attackerZ: number): boolean {
+    const sys = this.systems;
+    const s = this.state;
+
+    if (sys.locker.phase === 'hidden' && sys.locker.activeLocker) {
+      const l = sys.locker.activeLocker;
+      const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
+      l.doorPivot.rotation.y = -1.78;
+      l.doorCollider.disabled = true;
+      sys.locker.phase = 'none';
+      sys.locker.activeLocker = null;
+      s.posX = l.centerX + l.outX * l.frontAnchorDist;
+      s.posZ = l.centerZ + l.outZ * l.frontAnchorDist;
+      s.feetY = floorBaseY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+      s.yaw = l.outYaw;
+      s.pitch = 0;
+      routeCameraSync(this.camera, s, sys);
+      return true;
+    }
+
+    if (sys.cabinet.phase === 'hidden' && sys.cabinet.activeCabinet) {
+      const c = sys.cabinet.activeCabinet;
+      const floorBaseY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
+      setCabinetDoorAngles(c, 102, 102);
+      c.doorCollider.disabled = true;
+      sys.cabinet.phase = 'none';
+      sys.cabinet.activeCabinet = null;
+      s.posX = c.centerX + c.outX * c.frontAnchorDist;
+      s.posZ = c.centerZ + c.outZ * c.frontAnchorDist;
+      s.feetY = floorBaseY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.CABINET_EYE_HEIGHT + 0.16;
+      s.yaw = c.outYaw;
+      s.pitch = 0.25;
+      routeCameraSync(this.camera, s, sys);
+      return true;
+    }
+
+    if (sys.chest.phase === 'hidden' && sys.chest.activeChest) {
+      const c = sys.chest.activeChest;
+      c.lidPivot.rotation.x = -1.82;
+      c.lidCollider.disabled = true;
+      sys.chest.phase = 'none';
+      sys.chest.activeChest = null;
+      s.posX = c.centerX + c.outX * c.frontAnchorDist;
+      s.posZ = c.centerZ + c.outZ * c.frontAnchorDist;
+      s.feetY = c.floorY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT - 0.18;
+      s.yaw = c.outYaw;
+      s.pitch = 0.15;
+      routeCameraSync(this.camera, s, sys);
+      return true;
+    }
+
+    if (sys.bed.phase === 'hidden' && sys.bed.activeBed) {
+      const b = sys.bed.activeBed;
+      const toAttackerSide = (attackerX - b.centerX) * b.sideX + (attackerZ - b.centerZ) * b.sideZ;
+      const pullSide = toAttackerSide >= 0 ? 1 : -1;
+      sys.bed.phase = 'none';
+      sys.bed.activeBed = null;
+      s.posX = b.centerX + b.sideX * (pullSide * b.frontOffset);
+      s.posZ = b.centerZ + b.sideZ * (pullSide * b.frontOffset);
+      s.feetY = b.floorY;
+      s.velX = 0;
+      s.velY = 0;
+      s.velZ = 0;
+      s.wantCrouch = false;
+      s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+      s.currentEyeHeight = CONTROLLER_CONSTANTS.BED_EYE_HEIGHT + 0.18;
+      s.yaw = Math.atan2(-(attackerX - s.posX), -(attackerZ - s.posZ));
+      s.pitch = 0.45;
+      routeCameraSync(this.camera, s, sys);
+      return true;
+    }
+
+    return false;
   }
 
   /**

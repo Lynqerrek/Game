@@ -114,7 +114,7 @@ export function isPickupReachable(
     Math.abs(x) > ARENA_ITEM_BOUND ||
     Math.abs(z) > ARENA_ITEM_BOUND ||
     y < 0.01 ||
-    y > 4.5
+    y > 7.0
   ) {
     return false;
   }
@@ -289,7 +289,7 @@ export function verifyPickupItemAtRest(
     Math.abs(item.centerX) > ARENA_ITEM_BOUND ||
     Math.abs(item.centerZ) > ARENA_ITEM_BOUND ||
     item.centerY < 0.01 ||
-    item.centerY > 4.5
+    item.centerY > 7.0
   ) {
     return false;
   }

@@ -194,7 +194,7 @@ export function stepWorldDrops(
       Math.abs(d.x) > ARENA_ITEM_BOUND ||
       Math.abs(d.z) > ARENA_ITEM_BOUND ||
       d.y < -0.05 ||
-      d.y > 4.6 ||
+      d.y > 7.5 ||
       d.age > MAX_DROP_STALL_TIME
     ) {
       activeDrops.splice(i, 1);

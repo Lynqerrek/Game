@@ -29,6 +29,9 @@ export default function App() {
     state: 'patrol',
     canAttack: false,
     ghostMode: false,
+    caught: false,
+    caughtPhase: 'none',
+    caughtVariant: 'sideswing',
   });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
@@ -173,6 +176,28 @@ export default function App() {
     setEngineEpoch((e) => e + 1);
   }, []);
 
+  const handleRetry = useCallback(() => {
+    setAiState((prev) => ({
+      ...prev,
+      caught: false,
+      caughtPhase: 'none',
+      caughtVariant: 'sideswing',
+      canAttack: false,
+    }));
+    setEngineEpoch((e) => e + 1);
+  }, []);
+
+  useEffect(() => {
+    if (aiState.caughtPhase !== 'down') return;
+    const onRetryKey = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'KeyR') {
+        handleRetry();
+      }
+    };
+    window.addEventListener('keydown', onRetryKey);
+    return () => window.removeEventListener('keydown', onRetryKey);
+  }, [aiState.caughtPhase, handleRetry]);
+
   const aiLabel = !aiState.enabled
     ? 'AI: Off [K]'
     : aiState.state === 'chase'
@@ -192,19 +217,23 @@ export default function App() {
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
       <div ref={mountRef} className="h-full w-full" />
-      <ReticleOverlay state={state} prompts={hudPrompts} />
-      <PostureHud
-        isCrouched={state.isCrouched}
-        isFalling={state.isFalling}
-        isHardLanding={state.isHardLanding}
-        isHidden={
-          state.isBedHiding ||
-          state.isBedAnimating ||
-          state.isChestHiding ||
-          state.isChestAnimating ||
-          state.isVaulting
-        }
-      />
+      {!aiState.caught && (
+        <>
+          <ReticleOverlay state={state} prompts={hudPrompts} />
+          <PostureHud
+            isCrouched={state.isCrouched}
+            isFalling={state.isFalling}
+            isHardLanding={state.isHardLanding}
+            isHidden={
+              state.isBedHiding ||
+              state.isBedAnimating ||
+              state.isChestHiding ||
+              state.isChestAnimating ||
+              state.isVaulting
+            }
+          />
+        </>
+      )}
 
       <ModLoaderPanel
         open={modLoaderOpen}
@@ -255,15 +284,72 @@ export default function App() {
           {enabledModIds.length > 0 ? `Mods (${enabledModIds.length}) [M]` : 'Mods [M]'}
         </button>
 
-        {aiState.enabled && !aiState.ghostMode && aiState.canAttack && (
+        {aiState.enabled && !aiState.ghostMode && aiState.canAttack && !aiState.caught && (
           <div
             role="status"
             className="font-fell-sc pointer-events-none border border-white/35 bg-[#0d1017]/85 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider text-slate-100"
           >
-            In Range (0.7m)
+            In Range (1.0m)
           </div>
         )}
       </div>
+
+      {aiState.caught && (
+        <>
+          <div
+            aria-hidden="true"
+            className={`${
+              aiState.caughtPhase === 'hit'
+                ? 'opacity-0'
+                : aiState.caughtVariant === 'rush'
+                  ? 'caught-flash-double'
+                  : aiState.caughtVariant === 'overhead' || aiState.caughtVariant === 'underbed'
+                    ? 'caught-flash-heavy'
+                    : 'caught-flash'
+            } pointer-events-none fixed inset-0 z-40`}
+          />
+          <div
+            aria-hidden="true"
+            className={`caught-vignette pointer-events-none fixed inset-0 z-40 ${
+              aiState.caughtPhase === 'fall'
+                ? 'opacity-95'
+                : aiState.caughtPhase === 'down'
+                  ? 'opacity-100'
+                  : 'opacity-45'
+            }`}
+          />
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none fixed inset-0 z-40 bg-[#050102] transition-opacity ${
+              aiState.caughtPhase === 'down'
+                ? 'opacity-90 duration-700'
+                : aiState.caughtPhase === 'fall'
+                  ? 'opacity-35 duration-1000'
+                  : 'opacity-0 duration-300'
+            }`}
+          />
+        </>
+      )}
+
+      {aiState.caughtPhase === 'down' && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Caught"
+          className="caught-dialog fixed inset-0 z-50 flex flex-col items-center justify-center gap-6"
+        >
+          <div className="font-fell-sc readable-center-text text-[clamp(40px,8vw,104px)] tracking-[0.2em] text-red-100">
+            Caught
+          </div>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="font-fell-sc cursor-pointer border border-red-200/50 bg-[#180608]/90 px-9 py-3 text-[clamp(14px,2.2vw,24px)] tracking-widest text-red-50 transition-colors duration-150 hover:border-red-100 hover:bg-[#2c0b10] focus:outline-none"
+          >
+            Restart [R]
+          </button>
+        </div>
+      )}
     </main>
   );
 }

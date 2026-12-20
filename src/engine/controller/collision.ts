@@ -164,16 +164,28 @@ export function collectNearbyColliders(
   }
 }
 
+const scratchNearby: ColliderBox[] = [];
+const scratchFitNearby: ColliderBox[] = [];
+
 export function checkOverheadBlocked(
   state: PlayerMotionState,
   colliders: ColliderBox[],
 ): boolean {
-  const len = colliders.length;
+  if (colliders.length === 0) return false;
+  collectNearbyColliders(
+    state.posX - RADIUS - 0.05,
+    state.posX + RADIUS + 0.05,
+    state.posZ - RADIUS - 0.05,
+    state.posZ + RADIUS + 0.05,
+    colliders,
+    scratchNearby,
+  );
+  const len = scratchNearby.length;
   if (len === 0) return false;
   const minY = state.feetY + CONTROLLER_CONSTANTS.CROUCH_HEIGHT + 0.04;
   const maxY = state.feetY + CONTROLLER_CONSTANTS.STAND_HEIGHT;
   for (let i = 0; i < len; i++) {
-    const b = colliders[i];
+    const b = scratchNearby[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
     if (circleIntersectsAABBSq(state.posX, state.posZ, OVERHEAD_R_SQ, b)) return true;
   }
@@ -187,12 +199,21 @@ export function canFitAtHeight(
   height: number,
   colliders: ColliderBox[],
 ): boolean {
-  const len = colliders.length;
+  if (colliders.length === 0) return true;
+  collectNearbyColliders(
+    x - RADIUS - 0.05,
+    x + RADIUS + 0.05,
+    z - RADIUS - 0.05,
+    z + RADIUS + 0.05,
+    colliders,
+    scratchFitNearby,
+  );
+  const len = scratchFitNearby.length;
   if (len === 0) return true;
   const minY = y + 0.04;
   const maxY = y + height;
   for (let i = 0; i < len; i++) {
-    const b = colliders[i];
+    const b = scratchFitNearby[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
     if (circleIntersectsAABBSq(x, z, FIT_R_SQ, b)) return false;
   }
@@ -200,13 +221,22 @@ export function canFitAtHeight(
 }
 
 export function tryStepUp(state: PlayerMotionState, colliders: ColliderBox[]): void {
-  const len = colliders.length;
-  if (len === 0 || (!state.isGrounded && state.velY < -0.25)) return;
+  if (colliders.length === 0 || (!state.isGrounded && state.velY < -0.25)) return;
+  collectNearbyColliders(
+    state.posX - RADIUS - 0.05,
+    state.posX + RADIUS + 0.05,
+    state.posZ - RADIUS - 0.05,
+    state.posZ + RADIUS + 0.05,
+    colliders,
+    scratchNearby,
+  );
+  const len = scratchNearby.length;
+  if (len === 0) return;
   let highestStepY = state.feetY;
   const minStepY = state.feetY + 0.01;
   const maxStepY = state.feetY + CONTROLLER_CONSTANTS.STEP_OFFSET;
   for (let i = 0; i < len; i++) {
-    const b = colliders[i];
+    const b = scratchNearby[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY <= minStepY || b.maxY > maxStepY) continue;
     if (b.maxY > highestStepY && circleIntersectsAABBSq(state.posX, state.posZ, STEP_R_SQ, b)) {
       highestStepY = b.maxY;
@@ -227,7 +257,17 @@ export function resolveHorizontalCollisions(
   state: PlayerMotionState,
   colliders: ColliderBox[],
 ): void {
-  const len = colliders.length;
+  if (colliders.length === 0) return;
+  const pad = RADIUS + 0.5;
+  collectNearbyColliders(
+    state.posX - pad,
+    state.posX + pad,
+    state.posZ - pad,
+    state.posZ + pad,
+    colliders,
+    scratchNearby,
+  );
+  const len = scratchNearby.length;
   if (len === 0) return;
   const stepClearance =
     !state.isGrounded && state.velY < -0.25 ? 0.08 : CONTROLLER_CONSTANTS.STEP_OFFSET;
@@ -237,7 +277,7 @@ export function resolveHorizontalCollisions(
     let resolvedAny = false;
 
     for (let i = 0; i < len; i++) {
-      const b = colliders[i];
+      const b = scratchNearby[i];
       if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
 
       const closestX = state.posX < b.minX ? b.minX : state.posX > b.maxX ? b.maxX : state.posX;
@@ -276,12 +316,21 @@ export function probeGroundYAt(
   z: number,
   colliders: ColliderBox[],
 ): number {
-  const len = colliders.length;
+  if (colliders.length === 0) return 0;
+  collectNearbyColliders(
+    x - RADIUS - 0.05,
+    x + RADIUS + 0.05,
+    z - RADIUS - 0.05,
+    z + RADIUS + 0.05,
+    colliders,
+    scratchNearby,
+  );
+  const len = scratchNearby.length;
   if (len === 0) return 0;
   let groundY = 0;
   const maxProbeY = feetY + 0.08;
   for (let i = 0; i < len; i++) {
-    const b = colliders[i];
+    const b = scratchNearby[i];
     if (b.disabled || b.collisionMask === 'item') continue;
     if (b.maxY <= maxProbeY && b.maxY > groundY) {
       if (circleIntersectsAABBSq(x, z, FIT_R_SQ, b)) {

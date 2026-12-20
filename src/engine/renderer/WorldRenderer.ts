@@ -100,9 +100,9 @@ export function createWorldEngine(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = config.lighting.toneMappingExposure;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   renderer.autoClear = false;
@@ -190,6 +190,17 @@ export function createWorldEngine(
   let prevGhostMode = enemyAI.isGhostMode();
   let prevHardLanding = false;
   const impactBuffer: DropImpactEvent[] = [];
+  const frameProjScreenMat = new THREE.Matrix4();
+  const frameFrustum = new THREE.Frustum();
+  const fovCullSphere = new THREE.Sphere();
+  const FOV_HALF_ANGLE = 1.08;
+  const FOV_SIGHT_RANGE = 12.2;
+  const FOV_SPHERE_OFFSET = FOV_SIGHT_RANGE * Math.cos(FOV_HALF_ANGLE);
+  const FOV_SPHERE_RADIUS = FOV_SIGHT_RANGE * Math.sin(FOV_HALF_ANGLE) + 1.5;
+  let lastAiX = enemyAI.getPosition().x;
+  let lastAiY = enemyAI.getPosition().y;
+  let lastAiZ = enemyAI.getPosition().z;
+  let lastAiGazeYaw = enemyAI.getPosition().yaw;
   const emitAiChange = (
     enabled: boolean,
     state: EnemyAIState,
@@ -302,7 +313,25 @@ export function createWorldEngine(
     }
     prevHardLanding = state.isHardLanding;
 
+    // Compute player camera frustum ONCE per frame for both enemy FOV culling and pickup glow culling
+    camera.updateMatrixWorld();
+    frameProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frameFrustum.setFromProjectionMatrix(frameProjScreenMat);
+
+    // Conservative sphere enclosing the entire 12.2m FOV cone (+1.5m motion/turn padding)
+    fovCullSphere.center.set(
+      lastAiX + Math.sin(lastAiGazeYaw) * FOV_SPHERE_OFFSET,
+      lastAiY + 0.025,
+      lastAiZ + Math.cos(lastAiGazeYaw) * FOV_SPHERE_OFFSET,
+    );
+    fovCullSphere.radius = FOV_SPHERE_RADIUS;
+    enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
+
     const aiSnapshot = enemyAI.update(dt, playerPose);
+    lastAiX = aiSnapshot.x;
+    lastAiY = aiSnapshot.y;
+    lastAiZ = aiSnapshot.z;
+    lastAiGazeYaw = aiSnapshot.gazeYaw;
     controller.setChased(
       aiSnapshot.enabled && !aiSnapshot.ghostMode && aiSnapshot.state === 'chase',
     );
@@ -339,10 +368,14 @@ export function createWorldEngine(
     prevRecoveryCount = recoveryCount;
 
     renderer.clear();
-    glowPass.hideProxySprites(built.pickups);
-    renderer.render(scene, camera);
-    glowPass.restoreProxySprites();
-    glowPass.render(renderer, scene, camera, built.pickups, sceneDynamic);
+    if (built.pickups.length > 0) {
+      glowPass.hideProxySprites(built.pickups);
+      renderer.render(scene, camera);
+      glowPass.restoreProxySprites();
+      glowPass.render(renderer, scene, camera, built.pickups, sceneDynamic, frameFrustum);
+    } else {
+      renderer.render(scene, camera);
+    }
     if (controller.isViewModelVisible()) {
       viewModelCamera.quaternion.copy(camera.quaternion);
       viewModelCamera.updateMatrixWorld();

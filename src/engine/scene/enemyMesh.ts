@@ -76,24 +76,38 @@ void main() {
   float ang = abs(vPolar.x);
   float r = vPolar.y;
 
-  float distFade = pow(clamp(1.0 - r, 0.0, 1.0), 1.35);
+  float invR = max(0.0, 1.0 - r);
+  float sqrtInvR = sqrt(invR);
+  float distFade = invR * sqrtInvR;
   float originFade = smoothstep(0.02, 0.075, r);
   float sideFeather = 1.0 - smoothstep(0.90, 1.0, ang);
   float fill = distFade * originFade * sideFeather * uFillAlpha;
 
-  float sideLine = smoothstep(0.96, 0.992, ang) * (1.0 - smoothstep(0.992, 1.0, ang));
-  sideLine *= originFade * pow(clamp(1.0 - r, 0.0, 1.0), 0.7);
+  float edgeFade = 1.0 - smoothstep(0.94, 1.0, ang);
+  float sideLine = 0.0;
+  if (ang > 0.958) {
+    sideLine = smoothstep(0.96, 0.992, ang) * (1.0 - smoothstep(0.992, 1.0, ang));
+    sideLine *= originFade * sqrtInvR;
+  }
 
   // Draw the outer leading arc cleanly in open air, suppress it where clipped flush against a wall
-  float openMask = 1.0 - smoothstep(0.25, 0.75, vHit);
-  float arcLine = smoothstep(0.972, 0.990, r) * (1.0 - smoothstep(0.990, 1.0, r));
-  arcLine *= (1.0 - smoothstep(0.94, 1.0, ang)) * 0.65 * openMask;
-
-  // Faint mid-range crouch-sight reference arc (~6.8m / 12.2m = 0.557)
-  float crouchBand = exp(-pow((r - 0.557) / 0.011, 2.0)) * (1.0 - smoothstep(0.92, 1.0, ang)) * 0.28 * openMask;
+  float arcLine = 0.0;
+  float crouchBand = 0.0;
+  if (vHit < 0.75) {
+    float openMask = 1.0 - smoothstep(0.25, 0.75, vHit);
+    if (r > 0.97) {
+      arcLine = smoothstep(0.972, 0.990, r) * (1.0 - smoothstep(0.990, 1.0, r));
+      arcLine *= edgeFade * 0.65 * openMask;
+    }
+    // Faint mid-range crouch-sight reference arc (~6.8m / 12.2m = 0.557)
+    float cb = (r - 0.557) * 90.90909;
+    if (cb > -3.0 && cb < 3.0) {
+      crouchBand = exp(-cb * cb) * (1.0 - smoothstep(0.92, 1.0, ang)) * 0.28 * openMask;
+    }
+  }
 
   // Soft wall-contact edge fade when clipped against solid walls/closed doors
-  float wallEdge = smoothstep(0.93, 1.0, r) * vHit * 0.35;
+  float wallEdge = r > 0.928 && vHit > 0.0 ? smoothstep(0.93, 1.0, r) * vHit * 0.35 : 0.0;
   float alpha = fill + (sideLine + arcLine + crouchBand) * uEdgeAlpha - wallEdge * fill;
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 0.45));
@@ -120,24 +134,31 @@ function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments =
     }
   }
 
+  // Emit a single symmetric 128-triangle fan from ring 0 to outer ring 8 (8x fewer triangles than 8 rings)
+  // while preserving all 9x129 vertex/attribute slots. Left half anchors on vertex `a` (exact left edge UV),
+  // right half anchors on vertex `b` (exact right edge UV).
   const stride = segments + 1;
-  for (let ri = 0; ri < rings; ri++) {
-    for (let si = 0; si < segments; si++) {
-      const a = ri * stride + si;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
-    }
+  const outerOff = rings * stride;
+  const mid = segments >> 1;
+  for (let si = 0; si < segments; si++) {
+    const c = outerOff + si;
+    const d = c + 1;
+    const originIdx = si < mid ? si : si + 1;
+    indices.push(originIdx, c, d);
   }
 
   const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const posAttr = new THREE.Float32BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const hitAttr = new THREE.Float32BufferAttribute(hits, 1);
+  hitAttr.setUsage(THREE.DynamicDrawUsage);
+  geom.setAttribute('position', posAttr);
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geom.setAttribute('aHit', new THREE.Float32BufferAttribute(hits, 1));
+  geom.setAttribute('aHit', hitAttr);
   geom.setIndex(indices);
   geom.computeVertexNormals();
+  // Lock bounding sphere to full unclipped sector so Three.js frustum culling stays conservative without recomputes
+  geom.computeBoundingSphere();
   return geom;
 }
 
@@ -165,29 +186,31 @@ export function buildEnemyMesh(
   bean.position.y = BEAN_CENTER_Y;
   bean.castShadow = false;
   bean.receiveShadow = false;
+  bean.matrixAutoUpdate = false;
+  bean.updateMatrix();
   root.add(bean);
 
   // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
   // in the center (white normally, red when hunting) and no haze bleeding onto the black.
-  const socketOuterGeom = new THREE.SphereGeometry(0.056, 20, 16);
+  const socketOuterGeom = new THREE.SphereGeometry(0.056, 14, 10);
   const socketOuterMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-  const socketRimGeom = new THREE.SphereGeometry(0.059, 20, 16);
+  const socketRimGeom = new THREE.SphereGeometry(0.059, 14, 10);
   const socketRimMat = new THREE.MeshBasicMaterial({ color: 0x020203 });
 
   // Small crisp center circle (~30% of eye width, matching real iris-to-sclera ratio)
-  const pupilHaloGeom = new THREE.SphereGeometry(0.0185, 16, 12);
+  const pupilHaloGeom = new THREE.SphereGeometry(0.0185, 10, 8);
   const pupilHaloMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0.12,
   });
-  const pupilOrbGeom = new THREE.SphereGeometry(0.017, 18, 14);
+  const pupilOrbGeom = new THREE.SphereGeometry(0.017, 12, 8);
   const pupilOrbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const pupilCoreGeom = new THREE.SphereGeometry(0.010, 12, 10);
+  const pupilCoreGeom = new THREE.SphereGeometry(0.010, 10, 6);
   const pupilCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const pupilGlintGeom = new THREE.SphereGeometry(0.0030, 8, 8);
+  const pupilGlintGeom = new THREE.SphereGeometry(0.0030, 6, 4);
   const pupilGlintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const scleraGlintGeom = new THREE.SphereGeometry(0.0044, 8, 8);
+  const scleraGlintGeom = new THREE.SphereGeometry(0.0044, 6, 4);
   const scleraGlintMat = new THREE.MeshBasicMaterial({
     color: 0xdbeafe,
     transparent: true,
@@ -209,8 +232,8 @@ export function buildEnemyMesh(
   const lidSeamMat = new THREE.MeshBasicMaterial({ color: 0x050507 });
   const upperLidGeom = new THREE.SphereGeometry(
     0.060,
-    18,
-    10,
+    12,
+    6,
     0.04,
     Math.PI - 0.08,
     0,
@@ -218,14 +241,14 @@ export function buildEnemyMesh(
   );
   const lowerLidGeom = new THREE.SphereGeometry(
     0.060,
-    18,
-    10,
+    12,
+    6,
     0.04,
     Math.PI - 0.08,
     Math.PI * 0.5,
     Math.PI * 0.5,
   );
-  const lidSeamGeom = new THREE.TorusGeometry(0.0603, 0.0015, 6, 18, Math.PI * 0.88);
+  const lidSeamGeom = new THREE.TorusGeometry(0.0603, 0.0015, 4, 12, Math.PI * 0.88);
 
   const eyeballPivots: THREE.Group[] = [];
   const pupilScales: THREE.Group[] = [];
@@ -247,6 +270,9 @@ export function buildEnemyMesh(
     socketRim.scale.set(1.08, 0.88, 0.62);
     socketRim.castShadow = false;
     socketRim.receiveShadow = false;
+    socketRim.matrixAutoUpdate = false;
+    socketRim.updateMatrix();
+    socketRim.userData.noGlowOcclude = true;
     eyeMount.add(socketRim);
 
     const socketVoid = new THREE.Mesh(socketOuterGeom, socketOuterMat);
@@ -254,12 +280,18 @@ export function buildEnemyMesh(
     socketVoid.scale.set(1.06, 0.84, 0.68);
     socketVoid.castShadow = false;
     socketVoid.receiveShadow = false;
+    socketVoid.matrixAutoUpdate = false;
+    socketVoid.updateMatrix();
+    socketVoid.userData.noGlowOcclude = true;
     // Wet glossy specular catchlight on the black sclera itself (independent of pupil gaze)
     const scleraGlint = new THREE.Mesh(scleraGlintGeom, scleraGlintMat);
     scleraGlint.position.set(0.022, 0.024, 0.049);
     scleraGlint.scale.set(1.2, 0.85, 0.25);
     scleraGlint.castShadow = false;
     scleraGlint.receiveShadow = false;
+    scleraGlint.matrixAutoUpdate = false;
+    scleraGlint.updateMatrix();
+    scleraGlint.userData.noGlowOcclude = true;
     socketVoid.add(scleraGlint);
     eyeMount.add(socketVoid);
 
@@ -276,6 +308,9 @@ export function buildEnemyMesh(
     halo.scale.set(1.0, 1.0, 0.16);
     halo.castShadow = false;
     halo.receiveShadow = false;
+    halo.matrixAutoUpdate = false;
+    halo.updateMatrix();
+    halo.userData.noGlowOcclude = true;
     pupilScaleGroup.add(halo);
 
     // Crisp solid center circle (white normally, red when hunting)
@@ -284,6 +319,9 @@ export function buildEnemyMesh(
     orb.scale.set(1.0, 1.0, 0.18);
     orb.castShadow = false;
     orb.receiveShadow = false;
+    orb.matrixAutoUpdate = false;
+    orb.updateMatrix();
+    orb.userData.noGlowOcclude = true;
     pupilScaleGroup.add(orb);
 
     // Matching crisp inner disc
@@ -292,6 +330,9 @@ export function buildEnemyMesh(
     core.scale.set(1.0, 1.0, 0.16);
     core.castShadow = false;
     core.receiveShadow = false;
+    core.matrixAutoUpdate = false;
+    core.updateMatrix();
+    core.userData.noGlowOcclude = true;
     pupilScaleGroup.add(core);
 
     // Tiny subtle wet catchlight
@@ -300,6 +341,9 @@ export function buildEnemyMesh(
     glint.scale.set(1.0, 1.0, 0.45);
     glint.castShadow = false;
     glint.receiveShadow = false;
+    glint.matrixAutoUpdate = false;
+    glint.updateMatrix();
+    glint.userData.noGlowOcclude = true;
     pupilScaleGroup.add(glint);
 
     pivot.add(pupilScaleGroup);
@@ -312,12 +356,17 @@ export function buildEnemyMesh(
     eyelidFrame.name = `EnemyEyelids_${i}`;
     eyelidFrame.position.set(0, 0, 0.0055);
     eyelidFrame.scale.set(1.09, 0.89, 0.74);
+    eyelidFrame.matrixAutoUpdate = false;
+    eyelidFrame.updateMatrix();
 
     const upperLidPivot = new THREE.Group();
     upperLidPivot.name = `EnemyUpperLid_${i}`;
     const upperLid = new THREE.Mesh(upperLidGeom, eyelidMat);
     upperLid.castShadow = false;
     upperLid.receiveShadow = false;
+    upperLid.matrixAutoUpdate = false;
+    upperLid.updateMatrix();
+    upperLid.userData.noGlowOcclude = true;
     upperLidPivot.add(upperLid);
 
     // Crisp dark eyelid crease along the upper lid rim so shut eyes read cleanly from afar
@@ -326,6 +375,9 @@ export function buildEnemyMesh(
     lidSeam.rotation.z = Math.PI * 0.06;
     lidSeam.castShadow = false;
     lidSeam.receiveShadow = false;
+    lidSeam.matrixAutoUpdate = false;
+    lidSeam.updateMatrix();
+    lidSeam.userData.noGlowOcclude = true;
     upperLidPivot.add(lidSeam);
 
     const lowerLidPivot = new THREE.Group();
@@ -333,16 +385,23 @@ export function buildEnemyMesh(
     const lowerLid = new THREE.Mesh(lowerLidGeom, eyelidMat);
     lowerLid.castShadow = false;
     lowerLid.receiveShadow = false;
+    lowerLid.matrixAutoUpdate = false;
+    lowerLid.updateMatrix();
+    lowerLid.userData.noGlowOcclude = true;
     lowerLidPivot.add(lowerLid);
 
     eyelidFrame.add(upperLidPivot);
     eyelidFrame.add(lowerLidPivot);
     eyeMount.add(eyelidFrame);
+    eyeMount.matrixAutoUpdate = false;
+    eyeMount.updateMatrix();
     upperLids.push(upperLidPivot);
     lowerLids.push(lowerLidPivot);
 
     eyesGroup.add(eyeMount);
   }
+  eyesGroup.matrixAutoUpdate = false;
+  eyesGroup.updateMatrix();
   root.add(eyesGroup);
 
   // Smooth gradient FOV cone aligned with +Z forward (rotates with eyeYawOffset!)
@@ -373,7 +432,7 @@ export function buildEnemyMesh(
     fragmentShader: FOV_FRAG,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -402,15 +461,15 @@ export function buildEnemyMesh(
   const targetCore = IRIS_WHITE.clone();
   const targetGlint = IRIS_WHITE.clone();
 
+  let explicitFovVisible = true;
   const lastRayDists = new Float32Array(FOV_SEGMENTS + 1).fill(-1);
   let lastInvScaleZ = -1;
-  const ringFracs = new Float32Array(FOV_RINGS + 1);
-  for (let ri = 0; ri <= FOV_RINGS; ri++) {
-    ringFracs[ri] = ri / FOV_RINGS;
-  }
+  const outerRingOffset = FOV_RINGS * (FOV_SEGMENTS + 1);
+  const outerPosFloatOffset = outerRingOffset * 3;
+  const ringStride = FOV_SEGMENTS + 1;
+  const ringPosFloatCount = ringStride * 3;
 
   const setFovRays: EnemyMeshHandle['setFovRays'] = (dists) => {
-    const stride = FOV_SEGMENTS + 1;
     const invScaleZ = lastScaleZ > 0.1 ? 1 / lastScaleZ : 1;
     const scaleChanged = Math.abs(invScaleZ - lastInvScaleZ) > 1e-5;
     const hitThreshold = sightRange * 0.985;
@@ -426,30 +485,32 @@ export function buildEnemyMesh(
       lastRayDists[si] = clamped;
       const prevHit = fovHitArr[si];
       const hitChanged = prevHit !== isHit;
-      const sx = fovSin[si];
-      const cz = fovCos[si];
       const zScale = isHit > 0.5 ? invScaleZ : 1.0;
+      const outerIdx = outerRingOffset + si;
       if (hitChanged) {
         fovHitArr[si] = isHit;
+        fovHitArr[outerIdx] = isHit;
         hitDirty = true;
       }
-      // Ring 0 is always at the local origin (0, 0, 0)
-      for (let ri = 1; ri <= FOV_RINGS; ri++) {
-        const rad = ringFracs[ri] * clamped;
-        const vIdx = ri * stride + si;
-        const pIdx = vIdx * 3;
-        fovPosArr[pIdx] = sx * rad;
-        // Compensate vertical pitch scale.z so wall-clipped contacts stay glued to exact world walls
-        fovPosArr[pIdx + 2] = cz * rad * zScale;
-        if (hitChanged) {
-          fovHitArr[vIdx] = isHit;
-        }
-      }
+      // Index buffer draws only ring 0 (static origin) -> ring 8 (outer rim): 9x smaller upload
+      const pIdx = outerIdx * 3;
+      fovPosArr[pIdx] = fovSin[si] * clamped;
+      // Compensate vertical pitch scale.z so wall-clipped contacts stay glued to exact world walls
+      fovPosArr[pIdx + 2] = fovCos[si] * clamped * zScale;
       posDirty = true;
     }
     lastInvScaleZ = invScaleZ;
-    if (posDirty) fovPosAttr.needsUpdate = true;
-    if (hitDirty) fovHitAttr.needsUpdate = true;
+    if (posDirty) {
+      fovPosAttr.clearUpdateRanges();
+      fovPosAttr.addUpdateRange(outerPosFloatOffset, ringPosFloatCount);
+      fovPosAttr.needsUpdate = true;
+    }
+    if (hitDirty) {
+      fovHitAttr.clearUpdateRanges();
+      fovHitAttr.addUpdateRange(0, ringStride);
+      fovHitAttr.addUpdateRange(outerRingOffset, ringStride);
+      fovHitAttr.needsUpdate = true;
+    }
   };
 
   const setPose: EnemyMeshHandle['setPose'] = (
@@ -638,9 +699,12 @@ export function buildEnemyMesh(
     currentFillAlpha += (desiredFill - currentFillAlpha) * 0.22;
     currentEdgeAlpha += (desiredEdge - currentEdgeAlpha) * 0.22;
     const effectiveBlink = mood === 'idle' ? 1.0 : blinkFade;
+    const fillOut = currentFillAlpha * effectiveBlink;
+    const edgeOut = currentEdgeAlpha * effectiveBlink;
     fovMaterial.uniforms.uColor.value.lerp(targetFovColor, 0.18);
-    fovMaterial.uniforms.uFillAlpha.value = currentFillAlpha * effectiveBlink;
-    fovMaterial.uniforms.uEdgeAlpha.value = currentEdgeAlpha * effectiveBlink;
+    fovMaterial.uniforms.uFillAlpha.value = fillOut;
+    fovMaterial.uniforms.uEdgeAlpha.value = edgeOut;
+    fovCone.visible = explicitFovVisible && (fillOut > 0.002 || edgeOut > 0.002);
   };
 
   return {
@@ -651,6 +715,7 @@ export function buildEnemyMesh(
       root.visible = visible;
     },
     setFovVisible: (visible: boolean) => {
+      explicitFovVisible = visible;
       fovCone.visible = visible;
     },
     dispose: () => {

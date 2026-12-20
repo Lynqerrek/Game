@@ -129,6 +129,9 @@ export class SimpleEnemyAI {
   private lastFovZ = Number.NaN;
   private lastFovYaw = Number.NaN;
   private lastFovStateHash = -1;
+  private lastFovPitch = Number.NaN;
+  private fovCulled = false;
+  private fovDirtyWhileCulled = false;
   private wpScores = new Float32Array(32);
   private wpPool = new Int32Array(32);
   private sideProbeTimer = 0;
@@ -327,6 +330,15 @@ export class SimpleEnemyAI {
 
   public getActivePath(): readonly Vec2[] {
     return this.path;
+  }
+
+  public setFovCulled(culled: boolean): void {
+    if (this.fovCulled === culled) return;
+    this.fovCulled = culled;
+    if (!culled && this.fovDirtyWhileCulled && this.enabled) {
+      this.fovDirtyWhileCulled = false;
+      this.updateFovRays();
+    }
   }
 
   public setEnabled(enabled: boolean): void {
@@ -546,6 +558,7 @@ export class SimpleEnemyAI {
     this.lastFovZ = Number.NaN;
     this.lastFovYaw = Number.NaN;
     this.lastFovStateHash = -1;
+    this.lastFovPitch = Number.NaN;
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
     }
@@ -946,10 +959,12 @@ export class SimpleEnemyAI {
     this.gaze.update(gi, this.gazeResult);
     this.prevState = this.state;
 
-    const distToPlayer =
-      Number.isFinite(player.posX) && Number.isFinite(player.posZ)
-        ? Math.hypot(player.posX - this.x, player.posZ - this.z)
-        : Infinity;
+    let distToPlayer = Infinity;
+    if (Number.isFinite(player.posX) && Number.isFinite(player.posZ)) {
+      const pdx = player.posX - this.x;
+      const pdz = player.posZ - this.z;
+      distToPlayer = Math.sqrt(pdx * pdx + pdz * pdz);
+    }
     const verticalOverlap =
       Number.isFinite(player.feetY) && Math.abs(player.feetY - this.y) <= 1.25;
     const canAttack =
@@ -1686,7 +1701,13 @@ export class SimpleEnemyAI {
 
   private updateFovRays(): void {
     if (!this.mesh) return;
+    if (this.fovCulled) {
+      this.fovDirtyWhileCulled = true;
+      return;
+    }
+    this.fovDirtyWhileCulled = false;
     const gazeYaw = this.gaze.getGazeYaw(this.yaw);
+    const gazePitch = this.gazeResult.eyePitch;
     const stateHash = this.computeFovStateHash();
     const unchanged =
       stateHash === this.lastFovStateHash &&
@@ -1695,14 +1716,18 @@ export class SimpleEnemyAI {
       Math.abs(this.z - this.lastFovZ) < 1e-4 &&
       Math.abs(gazeYaw - this.lastFovYaw) < 1e-4;
     if (unchanged) {
-      // Zero raycasts when stationary; enemyMesh skips GPU upload unless vertical pitch scale.z changed
-      this.mesh.setFovRays(this.fovRayDists);
+      // Zero raycasts AND zero setFovRays calls when stationary and eye pitch unchanged
+      if (Math.abs(gazePitch - this.lastFovPitch) > 1e-4) {
+        this.lastFovPitch = gazePitch;
+        this.mesh.setFovRays(this.fovRayDists);
+      }
       return;
     }
     this.lastFovX = this.x;
     this.lastFovY = this.y;
     this.lastFovZ = this.z;
     this.lastFovYaw = gazeYaw;
+    this.lastFovPitch = gazePitch;
     this.lastFovStateHash = stateHash;
 
     const sightRange = this.config.sightRangeStand;
@@ -1779,9 +1804,14 @@ export class SimpleEnemyAI {
     const bMaxZ = this.fovBlockerMaxZ;
     const ox = this.x;
     const oz = this.z;
+    const sightRangeSq = sightRange * sightRange;
     for (let j = 0; j < srcLen; j++) {
       const b = src[j];
       if (eyeY < b.minY || eyeY > b.maxY) continue;
+      // Reject blockers in the empty corners of the sector AABB outside the circular sight range
+      const cx = ox < b.minX ? b.minX - ox : ox > b.maxX ? ox - b.maxX : 0;
+      const cz = oz < b.minZ ? b.minZ - oz : oz > b.maxZ ? oz - b.maxZ : 0;
+      if (cx * cx + cz * cz > sightRangeSq) continue;
       bMinX[blockerCount] = b.minX - ox;
       bMaxX[blockerCount] = b.maxX - ox;
       bMinZ[blockerCount] = b.minZ - oz;

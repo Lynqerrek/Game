@@ -11,9 +11,9 @@ interface CachedPickupVisuals {
   phaseOffset: number;
 }
 
-const MAX_RT_W = 640;
-const MAX_RT_H = 360;
-const BLUR_SPREAD = 1.0;
+const MAX_RT_W = 480;
+const MAX_RT_H = 270;
+const BLUR_SPREAD = 0.85;
 const FADE_START_DIST = 1.6;
 const FADE_END_DIST = 4.6;
 
@@ -199,6 +199,7 @@ export interface PickupGlowPassHandle {
     camera: THREE.PerspectiveCamera,
     pickups: PickupItem[],
     sceneDynamic?: boolean,
+    precomputedFrustum?: THREE.Frustum,
   ) => void;
   dispose: () => void;
 }
@@ -639,17 +640,30 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     camera: THREE.PerspectiveCamera,
     pickups: PickupItem[],
     sceneDynamic = false,
+    precomputedFrustum?: THREE.Frustum,
   ) => {
     if (pickups.length === 0) return;
 
-    // Build camera frustum once for O(1) per-pickup culling before any render target work
-    projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(projScreenMat);
+    // Reuse caller frustum when available, otherwise build once for O(1) per-pickup culling
+    let activeFrustum: THREE.Frustum;
+    if (precomputedFrustum) {
+      activeFrustum = precomputedFrustum;
+    } else {
+      projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projScreenMat);
+      activeFrustum = frustum;
+    }
 
     visibleItems.length = 0;
     activeProxies.length = 0;
     curSigBuf.length = 0;
     let minFrontDist = Infinity;
+    let unionMinNdcX = Infinity;
+    let unionMaxNdcX = -Infinity;
+    let unionMinNdcY = Infinity;
+    let unionMaxNdcY = -Infinity;
+    let unionAnyInClip = false;
+    let anyCornerClipped = false;
     const maxFadeDistSq = FADE_END_DIST * FADE_END_DIST;
 
     for (let i = 0; i < pickups.length; i++) {
@@ -668,7 +682,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       // Frustum cull with generous halo padding so offscreen items skip all 6 passes completely
       sphereScratch.center.copy(worldPosScratch);
       sphereScratch.radius = visuals.localRadius + 0.35;
-      if (!frustum.intersectsSphere(sphereScratch)) continue;
+      if (!activeFrustum.intersectsSphere(sphereScratch)) continue;
 
       const distFade = computeDistanceFade(Math.sqrt(distSq));
       if (distFade <= 0.005) continue;
@@ -701,7 +715,10 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
             if (d < minFrontDist) minFrontDist = d;
 
             projCorner.copy(cornerScratch).project(camera);
-            if (projCorner.z < -1 || projCorner.z > 1) continue;
+            if (projCorner.z < -1 || projCorner.z > 1) {
+              anyCornerClipped = true;
+              continue;
+            }
             anyInClip = true;
             const nx = projCorner.x;
             const ny = projCorner.y;
@@ -740,6 +757,13 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       rec.minNdcY = minNdcY;
       rec.maxNdcY = maxNdcY;
       rec.anyInClip = anyInClip;
+      if (anyInClip) {
+        unionAnyInClip = true;
+        if (minNdcX < unionMinNdcX) unionMinNdcX = minNdcX;
+        if (maxNdcX > unionMaxNdcX) unionMaxNdcX = maxNdcX;
+        if (minNdcY < unionMinNdcY) unionMinNdcY = minNdcY;
+        if (maxNdcY > unionMaxNdcY) unionMaxNdcY = maxNdcY;
+      }
       visibleItems.push(rec);
 
       const fadedOp = op * distFade;
@@ -790,8 +814,50 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     const prevTarget = renderer.getRenderTarget();
     const prevOverride = scene.overrideMaterial;
     const prevShadowAuto = renderer.shadowMap.autoUpdate;
+    const prevScissorTest = renderer.getScissorTest();
     renderer.getClearColor(prevClearColor);
     const prevClearAlpha = renderer.getClearAlpha();
+
+    // Compute tight scissor rect around all visible pickups (generously padded for blur + star rays)
+    const viewW = Math.max(1, sizeScratch.x);
+    const viewH = Math.max(1, sizeScratch.y);
+    let useScissor = false;
+    let rtSx = 0;
+    let rtSy = 0;
+    let rtSw = rtW;
+    let rtSh = rtH;
+    let mainSx = 0;
+    let mainSy = 0;
+    let mainSw = viewW;
+    let mainSh = viewH;
+    if (
+      unionAnyInClip &&
+      !anyCornerClipped &&
+      Number.isFinite(unionMinNdcX) &&
+      Number.isFinite(unionMaxNdcX)
+    ) {
+      const rtPad = 24;
+      const x0 = Math.max(0, Math.floor((unionMinNdcX * 0.5 + 0.5) * rtW) - rtPad);
+      const x1 = Math.min(rtW, Math.ceil((unionMaxNdcX * 0.5 + 0.5) * rtW) + rtPad);
+      const y0 = Math.max(0, Math.floor((unionMinNdcY * 0.5 + 0.5) * rtH) - rtPad);
+      const y1 = Math.min(rtH, Math.ceil((unionMaxNdcY * 0.5 + 0.5) * rtH) + rtPad);
+      if (x1 > x0 && y1 > y0) {
+        useScissor = true;
+        rtSx = x0;
+        rtSy = y0;
+        rtSw = x1 - x0;
+        rtSh = y1 - y0;
+        const mPad = 48;
+        const mx0 = Math.max(0, Math.floor((unionMinNdcX * 0.5 + 0.5) * viewW) - mPad);
+        const mx1 = Math.min(viewW, Math.ceil((unionMaxNdcX * 0.5 + 0.5) * viewW) + mPad);
+        const my0 = Math.max(0, Math.floor((unionMinNdcY * 0.5 + 0.5) * viewH) - mPad);
+        const my1 = Math.min(viewH, Math.ceil((unionMaxNdcY * 0.5 + 0.5) * viewH) + mPad);
+        mainSx = mx0;
+        mainSy = my0;
+        mainSw = Math.max(1, mx1 - mx0);
+        mainSh = Math.max(1, my1 - my0);
+      }
+    }
 
     try {
       if (!canReuseMask) {
@@ -816,12 +882,19 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
           }
         }
 
-        // Pass 1: Pure occluder depth into maskRT.depthTexture (walls, doors, table, floor, furniture)
+        // Clear full maskRT with scissor off so stale border pixels never leak into blur taps
         renderer.shadowMap.autoUpdate = false;
+        renderer.setScissorTest(false);
         renderer.setRenderTarget(maskRT);
         renderer.setClearColor(0x000000, 0);
         renderer.clear(true, true, false);
 
+        if (useScissor) {
+          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+          renderer.setScissorTest(true);
+        }
+
+        // Pass 1: Pure occluder depth into maskRT.depthTexture (scissored to visible pickup halo rect)
         scene.overrideMaterial = depthOnlyMat;
         renderer.render(scene, camera);
         scene.overrideMaterial = null;
@@ -834,14 +907,24 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         blurMat.uniforms.uTex.value = maskRT.texture;
         blurMat.uniforms.uDir.value.set(BLUR_SPREAD / rtW, 0);
         renderer.setRenderTarget(blurRT);
+        renderer.setScissorTest(false);
         renderer.clear(true, false, false);
+        if (useScissor) {
+          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+          renderer.setScissorTest(true);
+        }
         renderer.render(quadScene, quadCam);
 
         // Pass 4: Vertical blur blurRT -> compositeTarget
         blurMat.uniforms.uTex.value = blurRT.texture;
         blurMat.uniforms.uDir.value.set(0, BLUR_SPREAD / rtH);
         renderer.setRenderTarget(compositeTarget);
+        renderer.setScissorTest(false);
         renderer.clear(true, false, false);
+        if (useScissor) {
+          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+          renderer.setScissorTest(true);
+        }
         renderer.render(quadScene, quadCam);
 
         lastMinFrontDist = Number.isFinite(minFrontDist) ? minFrontDist : 1000.0;
@@ -861,6 +944,12 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
       // Pass 5: Composite soft halo onto main screen strictly outside stencil=1 AND behind closer occluders
       renderer.setRenderTarget(prevTarget);
+      if (useScissor) {
+        renderer.setScissor(mainSx, mainSy, mainSw, mainSh);
+        renderer.setScissorTest(true);
+      } else {
+        renderer.setScissorTest(false);
+      }
       quadMesh.material = compositeMat;
       compositeMat.uniforms.uGlowTex.value = compositeTarget.texture;
       compositeMat.uniforms.uMaskTex.value = maskRT.texture;
@@ -876,10 +965,12 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       renderer.render(quadScene, quadCam);
 
       // Pass 6: Twinkling 4-point star glints strictly depth-gated at anchor AND per-ray pixel
+      renderer.setScissorTest(false);
       renderStarGlints(renderer, camera, visibleItems, sizeScratch.x, sizeScratch.y);
     } finally {
       scene.overrideMaterial = prevOverride;
       renderer.shadowMap.autoUpdate = prevShadowAuto;
+      renderer.setScissorTest(prevScissorTest);
       renderer.setRenderTarget(prevTarget);
       renderer.setClearColor(prevClearColor, prevClearAlpha);
       for (let i = 0; i < hiddenOccluders.length; i++) {

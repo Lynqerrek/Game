@@ -1,25 +1,50 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ModLoaderPanel } from './components/hud/ModLoaderPanel';
+import { ModOverlays } from './components/hud/ModOverlays';
 import { PostureHud } from './components/hud/PostureHud';
 import { ReticleOverlay } from './components/hud/ReticleOverlay';
 import {
   buildModFromPack,
   BUILTIN_MOD_PACKS,
+  type CheatsConfig,
+  type CustomOverlayAction,
+  type CustomOverlayElement,
+  DEFAULT_CHEATS_CONFIG,
+  DEFAULT_FLASHLIGHT_CONFIG,
   DEFAULT_HUD_PROMPTS,
+  DEFAULT_LIGHTING_CONFIG,
+  DEFAULT_PLAYER_SPAWN,
+  DEFAULT_POST_FX_CONFIG,
+  type FlashlightConfig,
   type HudPromptConfig,
+  type LightingConfig,
   loadEnabledModIds,
   loadSavedCustomMods,
+  type ModConfigOverrides,
   type ModPackDescriptor,
+  type PostFxConfig,
   saveCustomMods,
   saveEnabledModIds,
 } from './engine/modding';
-import { AiHudState, createWorldEngine, WorldEngineHandle } from './engine/renderer/WorldRenderer';
+import type { EnemyAIState } from './engine/ai/types';
+import {
+  AiHudState,
+  createWorldEngine,
+  type ModTelemetrySnapshot,
+  WorldEngineHandle,
+} from './engine/renderer/WorldRenderer';
 import { ControllerState } from './engine/types';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [hudPrompts, setHudPrompts] = useState<HudPromptConfig>(DEFAULT_HUD_PROMPTS);
+  const [activeLighting, setActiveLighting] = useState<LightingConfig>(DEFAULT_LIGHTING_CONFIG);
+  const [activePostFx, setActivePostFx] = useState<PostFxConfig>(DEFAULT_POST_FX_CONFIG);
+  const [activeCheats, setActiveCheats] = useState<CheatsConfig>(DEFAULT_CHEATS_CONFIG);
+  const [activeFlashlight, setActiveFlashlight] = useState<FlashlightConfig>(DEFAULT_FLASHLIGHT_CONFIG);
+  const [activeOverlays, setActiveOverlays] = useState<CustomOverlayElement[]>([]);
+  const [telemetry, setTelemetry] = useState<ModTelemetrySnapshot | null>(null);
   const [modLoaderOpen, setModLoaderOpen] = useState(false);
   const [customPacks, setCustomPacks] = useState<ModPackDescriptor[]>(() => loadSavedCustomMods());
   const [enabledModIds, setEnabledModIds] = useState<string[]>(() => loadEnabledModIds());
@@ -77,9 +102,16 @@ export default function App() {
     const engine = createWorldEngine(container, setState, {
       mods: activeModsRef.current,
       onAiChange: setAiState,
+      onTelemetry: setTelemetry,
     });
     engineRef.current = engine;
     setHudPrompts(engine.config.hudPrompts);
+    setActiveLighting(engine.config.lighting);
+    setActivePostFx(engine.config.postFx);
+    setActiveCheats(engine.config.cheats);
+    setActiveFlashlight(engine.config.flashlight);
+    setActiveOverlays([...engine.config.overlays]);
+    engine.setOverlayPreviewActive(engine.config.overlays.length > 0);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -176,6 +208,148 @@ export default function App() {
     setEngineEpoch((e) => e + 1);
   }, []);
 
+  const handlePreviewLighting = useCallback((overrides: ModConfigOverrides['lighting']) => {
+    engineRef.current?.applyLighting(overrides);
+  }, []);
+
+  const handlePreviewPostFx = useCallback((next: PostFxConfig) => {
+    setActivePostFx(next);
+  }, []);
+
+  const handlePreviewFov = useCallback((fov: number) => {
+    engineRef.current?.setCameraFov(fov);
+  }, []);
+
+  const handlePingNoise = useCallback(() => {
+    engineRef.current?.pingNoiseAtPlayer(1.0, 26.0);
+  }, []);
+
+  const handleForceAiState = useCallback((next: EnemyAIState) => {
+    engineRef.current?.forceAllAiState(next);
+  }, []);
+
+  const handleResetAIs = useCallback(() => {
+    engineRef.current?.resetAllAIs();
+  }, []);
+
+  const handlePreviewCheats = useCallback((patch: Partial<CheatsConfig>) => {
+    setActiveCheats((prev) => {
+      const next = { ...prev, ...patch };
+      engineRef.current?.setCheats(patch);
+      return next;
+    });
+  }, []);
+
+  const handlePreviewFlashlight = useCallback((patch: Partial<FlashlightConfig>) => {
+    setActiveFlashlight((prev) => {
+      const next = { ...prev, ...patch };
+      engineRef.current?.setFlashlight(patch);
+      return next;
+    });
+  }, []);
+
+  const handleToggleFlashlight = useCallback(() => {
+    const on = engineRef.current?.toggleFlashlight();
+    setActiveFlashlight((prev) => ({
+      ...prev,
+      enabled: true,
+      on: on ?? !prev.on,
+    }));
+  }, []);
+
+  const handlePreviewOverlays = useCallback((next: CustomOverlayElement[]) => {
+    setActiveOverlays(next);
+    engineRef.current?.setOverlayPreviewActive(next.length > 0);
+  }, []);
+
+  const handleTeleportSpawn = useCallback(() => {
+    const sp = engineRef.current?.config.spawn ?? DEFAULT_PLAYER_SPAWN;
+    engineRef.current?.teleportPlayer(sp.posX, sp.feetY, sp.posZ, sp.yaw);
+  }, []);
+
+  const handleTpToNearestAi = useCallback(() => {
+    engineRef.current?.teleportPlayerToNearestAi();
+  }, []);
+
+  const handleBringAiHere = useCallback(() => {
+    engineRef.current?.bringAllAIsToPlayer();
+  }, []);
+
+  const handleOverlayAction = useCallback(
+    (action: CustomOverlayAction) => {
+      switch (action) {
+        case 'pingNoise':
+          handlePingNoise();
+          break;
+        case 'toggleFlashlight':
+          handleToggleFlashlight();
+          break;
+        case 'toggleNoclip':
+          handlePreviewCheats({ noclip: !activeCheats.noclip });
+          break;
+        case 'toggleGodMode':
+          handlePreviewCheats({ godMode: !activeCheats.godMode });
+          break;
+        case 'toggleInvisible':
+          handlePreviewCheats({ invisible: !activeCheats.invisible });
+          break;
+        case 'toggleFullbright':
+          handlePreviewCheats({ fullbright: !activeCheats.fullbright });
+          break;
+        case 'toggleFreezeAIs':
+          handlePreviewCheats({ freezeAIs: !activeCheats.freezeAIs });
+          break;
+        case 'toggleAiEsp':
+          handlePreviewCheats({ aiEsp: !activeCheats.aiEsp });
+          break;
+        case 'toggleMinimap':
+          handlePreviewCheats({ showMinimap: !activeCheats.showMinimap });
+          break;
+        case 'teleportSpawn':
+          handleTeleportSpawn();
+          break;
+        case 'tpToNearestAi':
+          handleTpToNearestAi();
+          break;
+        case 'bringAiHere':
+          handleBringAiHere();
+          break;
+        case 'forceChase':
+          handleForceAiState('chase');
+          break;
+        case 'forceSearch':
+          handleForceAiState('search');
+          break;
+        case 'forcePatrol':
+          handleForceAiState('patrol');
+          break;
+        case 'resetAIs':
+          handleResetAIs();
+          break;
+        case 'toggleGhost':
+          engineRef.current?.toggleGhostMode();
+          break;
+        case 'toggleAi':
+          engineRef.current?.toggleAi();
+          break;
+        case 'toggleMods':
+          setModLoaderOpen((prev) => !prev);
+          break;
+      }
+    },
+    [
+      activeCheats,
+      handleBringAiHere,
+      handleForceAiState,
+      handlePingNoise,
+      handlePreviewCheats,
+      handleResetAIs,
+      handleTeleportSpawn,
+      handleToggleFlashlight,
+      handleTpToNearestAi,
+    ],
+  );
+
   const handleRetry = useCallback(() => {
     setAiState((prev) => ({
       ...prev,
@@ -214,12 +388,76 @@ export default function App() {
         ? 'text-[#f0d8b2] border-[#9c8256]/60'
         : 'text-slate-100 border-white/25';
 
+  const hasFilterFx =
+    Math.abs(activePostFx.brightness - 1) > 0.005 ||
+    Math.abs(activePostFx.contrast - 1) > 0.005 ||
+    Math.abs(activePostFx.saturation - 1) > 0.005 ||
+    activePostFx.sepia > 0.005 ||
+    activePostFx.grayscale > 0.005 ||
+    Math.abs(activePostFx.hueRotate) > 0.5;
+  const mountFilterStyle = hasFilterFx
+    ? {
+        filter: `brightness(${activePostFx.brightness}) contrast(${activePostFx.contrast}) saturate(${activePostFx.saturation}) sepia(${activePostFx.sepia}) grayscale(${activePostFx.grayscale}) hue-rotate(${activePostFx.hueRotate}deg)`,
+      }
+    : undefined;
+  const tintHex = `#${Math.max(0, Math.min(0xffffff, Math.round(activePostFx.tintColor)))
+    .toString(16)
+    .padStart(6, '0')}`;
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
-      <div ref={mountRef} className="h-full w-full" />
+      <div ref={mountRef} className="h-full w-full" style={mountFilterStyle} />
+      {activePostFx.tintOpacity > 0.005 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 mix-blend-screen"
+          style={{ backgroundColor: tintHex, opacity: activePostFx.tintOpacity }}
+        />
+      )}
+      {activePostFx.vignetteOpacity > 0.005 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10"
+          style={{
+            background: `radial-gradient(ellipse at center, transparent 42%, rgba(0,0,0,${Math.min(0.95, activePostFx.vignetteOpacity)}) 100%)`,
+          }}
+        />
+      )}
+      {activePostFx.scanlines && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 opacity-20"
+          style={{
+            backgroundImage:
+              'repeating-linear-gradient(to bottom, transparent 0px, transparent 2px, rgba(0,0,0,0.65) 2px, rgba(0,0,0,0.65) 4px)',
+          }}
+        />
+      )}
+      {activePostFx.filmGrain > 0.005 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 mix-blend-overlay"
+          style={{
+            opacity: activePostFx.filmGrain,
+            backgroundImage:
+              'radial-gradient(rgba(255,255,255,0.45) 0.7px, transparent 0.7px), radial-gradient(rgba(0,0,0,0.45) 0.7px, transparent 0.7px)',
+            backgroundSize: '4px 4px',
+            backgroundPosition: '0 0, 2px 2px',
+          }}
+        />
+      )}
       {!aiState.caught && (
         <>
           <ReticleOverlay state={state} prompts={hudPrompts} />
+          <ModOverlays
+            overlays={activeOverlays}
+            cheats={activeCheats}
+            telemetry={telemetry}
+            aiState={aiState}
+            playerState={state}
+            enabledModCount={enabledModIds.length}
+            onAction={handleOverlayAction}
+          />
           <PostureHud
             isCrouched={state.isCrouched}
             isFalling={state.isFalling}
@@ -241,6 +479,24 @@ export default function App() {
         builtInPacks={BUILTIN_MOD_PACKS}
         customPacks={customPacks}
         enabledIds={enabledModIds}
+        activeLighting={activeLighting}
+        activePostFx={activePostFx}
+        activeCheats={activeCheats}
+        activeFlashlight={activeFlashlight}
+        activeOverlays={activeOverlays}
+        onPreviewLighting={handlePreviewLighting}
+        onPreviewPostFx={handlePreviewPostFx}
+        onPreviewFov={handlePreviewFov}
+        onPreviewCheats={handlePreviewCheats}
+        onPreviewFlashlight={handlePreviewFlashlight}
+        onToggleFlashlight={handleToggleFlashlight}
+        onPreviewOverlays={handlePreviewOverlays}
+        onTeleportSpawn={handleTeleportSpawn}
+        onTpToNearestAi={handleTpToNearestAi}
+        onBringAiHere={handleBringAiHere}
+        onPingNoise={handlePingNoise}
+        onForceAiState={handleForceAiState}
+        onResetAIs={handleResetAIs}
         onToggleMod={handleToggleMod}
         onAddCustomPack={handleAddCustomPack}
         onRemoveCustomPack={handleRemoveCustomPack}

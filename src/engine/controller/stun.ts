@@ -200,6 +200,18 @@ export class StunHandler {
     dampCameraFov(camera, state, targetFov, 24, dt);
   }
 
+  public reset(): void {
+    this.isStunned = false;
+    this.timer = 0;
+    this.recovering = false;
+    this.sideOffset = 0;
+    this.eyeOffset = 0;
+    this.pitchOffset = 0;
+    this.yawOffset = 0;
+    this.rollOffset = 0;
+    this.fovOffset = 0;
+  }
+
   public syncCamera(camera: THREE.PerspectiveCamera, state: PlayerMotionState): void {
     syncCameraPose(
       camera,

@@ -78,6 +78,11 @@ export class StealthController {
   private readonly systems: ControllerSystems;
   private readonly input: ControllerInputHandler;
   private readonly modContext: ModRuntimeContext;
+  private readonly runtimeCheats: {
+    noclip: boolean;
+    speedHack: number;
+    noFallStun: boolean;
+  };
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -100,6 +105,11 @@ export class StealthController {
     this.config = options.config ?? cloneDefaultWorldConfig();
     this.hooks = options.hooks;
     this.state = createInitialMotionState(this.config.spawn);
+    this.runtimeCheats = {
+      noclip: this.config.cheats.noclip,
+      speedHack: this.config.cheats.speedHack,
+      noFallStun: this.config.cheats.noFallStun,
+    };
     this.refs = {
       colliders,
       vaultWalls,
@@ -192,6 +202,80 @@ export class StealthController {
 
   public isChased(): boolean {
     return this.state.isChased;
+  }
+
+  public setCheats(patch: {
+    noclip?: boolean;
+    speedHack?: number;
+    noFallStun?: boolean;
+  }): void {
+    if (patch.noclip !== undefined) {
+      this.runtimeCheats.noclip = Boolean(patch.noclip);
+      if (this.runtimeCheats.noclip) {
+        this.systems.stun.reset();
+      }
+    }
+    if (patch.speedHack !== undefined && Number.isFinite(patch.speedHack)) {
+      this.runtimeCheats.speedHack = Math.max(0.1, Math.min(10, patch.speedHack));
+    }
+    if (patch.noFallStun !== undefined) {
+      this.runtimeCheats.noFallStun = Boolean(patch.noFallStun);
+      if (this.runtimeCheats.noFallStun) {
+        this.systems.stun.reset();
+        this.state.fallPeakY = this.state.feetY;
+      }
+    }
+  }
+
+  public getCheats(): Readonly<{ noclip: boolean; speedHack: number; noFallStun: boolean }> {
+    return this.runtimeCheats;
+  }
+
+  public teleportTo(x: number, y: number, z: number, yaw?: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    const sys = this.systems;
+    // Release any active hiding spot safely
+    if (sys.locker.phase !== 'none') {
+      if (sys.locker.activeLocker) sys.locker.activeLocker.doorCollider.disabled = true;
+      sys.locker.phase = 'none';
+      sys.locker.activeLocker = null;
+    }
+    if (sys.cabinet.phase !== 'none') {
+      if (sys.cabinet.activeCabinet) sys.cabinet.activeCabinet.doorCollider.disabled = true;
+      sys.cabinet.phase = 'none';
+      sys.cabinet.activeCabinet = null;
+    }
+    if (sys.chest.phase !== 'none') {
+      if (sys.chest.activeChest) sys.chest.activeChest.lidCollider.disabled = true;
+      sys.chest.phase = 'none';
+      sys.chest.activeChest = null;
+    }
+    if (sys.bed.phase !== 'none') {
+      sys.bed.phase = 'none';
+      sys.bed.activeBed = null;
+    }
+    sys.stun.reset();
+    this.state.posX = x;
+    this.state.feetY = y;
+    this.state.posZ = z;
+    if (yaw !== undefined && Number.isFinite(yaw)) this.state.yaw = yaw;
+    this.state.velX = 0;
+    this.state.velY = 0;
+    this.state.velZ = 0;
+    this.state.fallPeakY = y;
+    this.state.limpTimer = 0;
+    this.state.limpYaw = 0;
+    routeCameraSync(this.camera, this.state, sys);
+  }
+
+  public clearStun(): void {
+    this.systems.stun.reset();
+    this.state.limpTimer = 0;
+    this.state.limpYaw = 0;
+  }
+
+  public getHorizontalSpeed(): number {
+    return Math.hypot(this.state.velX, this.state.velZ);
   }
 
   private resetPublicState(): ControllerState {
@@ -878,6 +962,7 @@ export class StealthController {
       sys.door,
       sys.stun,
       this.config.keybindings,
+      this.runtimeCheats,
     );
 
     sys.pickup.recordSafeAnchor(s, this.colliders);

@@ -39,10 +39,15 @@ export interface DirectionalLightConfig {
   position: readonly [number, number, number];
 }
 
+export type FogMode = 'exp2' | 'linear' | 'none';
+
 export interface LightingConfig {
   backgroundColor: number;
+  fogMode: FogMode;
   fogColor: number;
   fogDensity: number;
+  fogNear: number;
+  fogFar: number;
   toneMappingExposure: number;
   hemiSkyColor: number;
   hemiGroundColor: number;
@@ -59,8 +64,11 @@ export interface LightingConfig {
 
 export const DEFAULT_LIGHTING_CONFIG: Readonly<LightingConfig> = Object.freeze({
   backgroundColor: 0x181d26,
+  fogMode: 'exp2',
   fogColor: 0x181d26,
   fogDensity: 0.025,
+  fogNear: 4,
+  fogFar: 28,
   toneMappingExposure: 1.05,
   hemiSkyColor: 0xa3b8d9,
   hemiGroundColor: 0x262930,
@@ -221,6 +229,168 @@ export const DEFAULT_RENDERER_CONFIG: Readonly<RendererModConfig> = Object.freez
   antialias: true,
 });
 
+export interface PostFxConfig {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  sepia: number;
+  grayscale: number;
+  hueRotate: number;
+  vignetteOpacity: number;
+  filmGrain: number;
+  scanlines: boolean;
+  tintColor: number;
+  tintOpacity: number;
+}
+
+export const DEFAULT_POST_FX_CONFIG: Readonly<PostFxConfig> = Object.freeze({
+  brightness: 1.0,
+  contrast: 1.0,
+  saturation: 1.0,
+  sepia: 0,
+  grayscale: 0,
+  hueRotate: 0,
+  vignetteOpacity: 0,
+  filmGrain: 0,
+  scanlines: false,
+  tintColor: 0x000000,
+  tintOpacity: 0,
+});
+
+export interface FlashlightConfig {
+  enabled: boolean;
+  on: boolean;
+  keyCode: string;
+  color: number;
+  intensity: number;
+  distance: number;
+  angle: number;
+  penumbra: number;
+  flicker: boolean;
+  batteryDrain: number;
+}
+
+export const DEFAULT_FLASHLIGHT_CONFIG: Readonly<FlashlightConfig> = Object.freeze({
+  enabled: false,
+  on: true,
+  keyCode: 'KeyL',
+  color: 0xfff3d1,
+  intensity: 4.5,
+  distance: 22,
+  angle: 0.52,
+  penumbra: 0.45,
+  flicker: false,
+  batteryDrain: 0,
+});
+
+export interface CheatsConfig {
+  godMode: boolean;
+  invisible: boolean;
+  silent: boolean;
+  noFallStun: boolean;
+  noclip: boolean;
+  speedHack: number;
+  fullbright: boolean;
+  freezeAIs: boolean;
+  aiEsp: boolean;
+  showCoords: boolean;
+  showMinimap: boolean;
+}
+
+export const DEFAULT_CHEATS_CONFIG: Readonly<CheatsConfig> = Object.freeze({
+  godMode: false,
+  invisible: false,
+  silent: false,
+  noFallStun: false,
+  noclip: false,
+  speedHack: 1.0,
+  fullbright: false,
+  freezeAIs: false,
+  aiEsp: false,
+  showCoords: false,
+  showMinimap: false,
+});
+
+export type CustomOverlayType =
+  | 'text'
+  | 'badge'
+  | 'bar'
+  | 'box'
+  | 'crosshair'
+  | 'radar'
+  | 'image'
+  | 'button';
+
+export type CustomOverlayAnchor =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'center'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right'
+  | 'custom';
+
+export type CustomOverlayBind =
+  | 'aiState'
+  | 'aiDistance'
+  | 'aiCount'
+  | 'playerPos'
+  | 'playerSpeed'
+  | 'fps'
+  | 'battery'
+  | 'posture'
+  | 'modsCount'
+  | 'flashlight';
+
+export type CustomOverlayAction =
+  | 'pingNoise'
+  | 'toggleFlashlight'
+  | 'toggleNoclip'
+  | 'toggleGodMode'
+  | 'toggleInvisible'
+  | 'toggleFullbright'
+  | 'toggleFreezeAIs'
+  | 'toggleAiEsp'
+  | 'toggleMinimap'
+  | 'teleportSpawn'
+  | 'tpToNearestAi'
+  | 'bringAiHere'
+  | 'forceChase'
+  | 'forceSearch'
+  | 'forcePatrol'
+  | 'resetAIs'
+  | 'toggleGhost'
+  | 'toggleAi'
+  | 'toggleMods';
+
+export interface CustomOverlayElement {
+  id: string;
+  type: CustomOverlayType;
+  text?: string;
+  bind?: CustomOverlayBind;
+  anchor?: CustomOverlayAnchor;
+  x?: number;
+  y?: number;
+  offsetX?: number;
+  offsetY?: number;
+  color?: string;
+  background?: string;
+  borderColor?: string;
+  opacity?: number;
+  fontSize?: number;
+  width?: number;
+  height?: number;
+  padding?: number;
+  borderRadius?: number;
+  barValue?: number;
+  barMax?: number;
+  imageUrl?: string;
+  crosshairShape?: 'dot' | 'plus' | 'circle' | 'diamond' | 'brackets';
+  action?: CustomOverlayAction;
+  visibleWhen?: 'always' | 'chase' | 'search' | 'patrol' | 'hidden' | 'crouched';
+}
+
 export interface ModConfigOverrides {
   constants?: Partial<ControllerConstants>;
   keybindings?: Partial<KeybindingsConfig>;
@@ -232,6 +402,10 @@ export interface ModConfigOverrides {
   hudPrompts?: Partial<HudPromptConfig>;
   ai?: Partial<AiModConfig>;
   renderer?: Partial<RendererModConfig>;
+  postFx?: Partial<PostFxConfig>;
+  flashlight?: Partial<FlashlightConfig>;
+  cheats?: Partial<CheatsConfig>;
+  overlays?: readonly CustomOverlayElement[];
 }
 
 export interface ResolvedWorldConfig {
@@ -242,6 +416,10 @@ export interface ResolvedWorldConfig {
   hudPrompts: HudPromptConfig;
   ai: AiModConfig;
   renderer: RendererModConfig;
+  postFx: PostFxConfig;
+  flashlight: FlashlightConfig;
+  cheats: CheatsConfig;
+  overlays: readonly CustomOverlayElement[];
 }
 
 export const DEFAULT_WORLD_CONFIG: Readonly<ResolvedWorldConfig> = Object.freeze({
@@ -252,6 +430,10 @@ export const DEFAULT_WORLD_CONFIG: Readonly<ResolvedWorldConfig> = Object.freeze
   hudPrompts: DEFAULT_HUD_PROMPTS as HudPromptConfig,
   ai: DEFAULT_AI_CONFIG as AiModConfig,
   renderer: DEFAULT_RENDERER_CONFIG as RendererModConfig,
+  postFx: DEFAULT_POST_FX_CONFIG as PostFxConfig,
+  flashlight: DEFAULT_FLASHLIGHT_CONFIG as FlashlightConfig,
+  cheats: DEFAULT_CHEATS_CONFIG as CheatsConfig,
+  overlays: Object.freeze([] as CustomOverlayElement[]),
 });
 
 export function cloneDefaultWorldConfig(): ResolvedWorldConfig {
@@ -289,6 +471,10 @@ export function cloneDefaultWorldConfig(): ResolvedWorldConfig {
       waypoints: DEFAULT_AI_CONFIG.waypoints.map((w) => ({ ...w })),
     },
     renderer: { ...DEFAULT_RENDERER_CONFIG },
+    postFx: { ...DEFAULT_POST_FX_CONFIG },
+    flashlight: { ...DEFAULT_FLASHLIGHT_CONFIG },
+    cheats: { ...DEFAULT_CHEATS_CONFIG },
+    overlays: [],
   };
 }
 
@@ -297,6 +483,18 @@ export function mergeModConfig(
   overrides?: ModConfigOverrides,
 ): ResolvedWorldConfig {
   if (!overrides) return base;
+  let nextOverlays = base.overlays;
+  if (overrides.overlays && overrides.overlays.length > 0) {
+    const byId = new Map<string, CustomOverlayElement>();
+    for (let i = 0; i < base.overlays.length; i++) {
+      byId.set(base.overlays[i].id, base.overlays[i]);
+    }
+    for (let i = 0; i < overrides.overlays.length; i++) {
+      const ov = overrides.overlays[i];
+      byId.set(ov.id, { ...ov });
+    }
+    nextOverlays = Array.from(byId.values());
+  }
   return {
     constants: overrides.constants
       ? { ...base.constants, ...overrides.constants }
@@ -332,6 +530,16 @@ export function mergeModConfig(
     renderer: overrides.renderer
       ? { ...base.renderer, ...overrides.renderer }
       : base.renderer,
+    postFx: overrides.postFx
+      ? { ...base.postFx, ...overrides.postFx }
+      : base.postFx,
+    flashlight: overrides.flashlight
+      ? { ...base.flashlight, ...overrides.flashlight }
+      : base.flashlight,
+    cheats: overrides.cheats
+      ? { ...base.cheats, ...overrides.cheats }
+      : base.cheats,
+    overlays: nextOverlays,
   };
 }
 

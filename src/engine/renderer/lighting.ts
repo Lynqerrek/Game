@@ -4,14 +4,35 @@ import { DEFAULT_LIGHTING_CONFIG, LightingConfig } from '../modding/config';
 
 export interface SceneLightingHandle {
   envTex: THREE.Texture;
+  applyLighting: (config: LightingConfig) => void;
   dispose: () => void;
+}
+
+export function applySceneFog(scene: THREE.Scene, config: LightingConfig): void {
+  scene.background = new THREE.Color(config.backgroundColor);
+  if (config.fogMode === 'none') {
+    scene.fog = null;
+  } else if (config.fogMode === 'linear') {
+    const near = Math.max(0, Number.isFinite(config.fogNear) ? config.fogNear : 4);
+    const far = Math.max(near + 0.5, Number.isFinite(config.fogFar) ? config.fogFar : 28);
+    scene.fog = new THREE.Fog(config.fogColor, near, far);
+  } else {
+    const density = Math.max(0, Number.isFinite(config.fogDensity) ? config.fogDensity : 0.025);
+    scene.fog = new THREE.FogExp2(config.fogColor, density);
+  }
+}
+
+interface RigRefs {
+  hemi: THREE.HemisphereLight;
+  keyLight: THREE.DirectionalLight;
+  rimLight: THREE.DirectionalLight;
 }
 
 function addDirectionalRig(
   targetScene: THREE.Scene,
   withShadows: boolean,
   config: LightingConfig,
-): THREE.DirectionalLight {
+): RigRefs {
   const hemi = new THREE.HemisphereLight(
     config.hemiSkyColor,
     config.hemiGroundColor,
@@ -53,7 +74,29 @@ function addDirectionalRig(
   rimLight.updateMatrix();
   targetScene.add(rimLight);
 
-  return keyLight;
+  return { hemi, keyLight, rimLight };
+}
+
+function syncRig(rig: RigRefs, config: LightingConfig): void {
+  rig.hemi.color.setHex(config.hemiSkyColor);
+  rig.hemi.groundColor.setHex(config.hemiGroundColor);
+  rig.hemi.intensity = config.hemiIntensity;
+  rig.keyLight.color.setHex(config.keyLight.color);
+  rig.keyLight.intensity = config.keyLight.intensity;
+  rig.keyLight.position.set(
+    config.keyLight.position[0],
+    config.keyLight.position[1],
+    config.keyLight.position[2],
+  );
+  rig.keyLight.updateMatrix();
+  rig.rimLight.color.setHex(config.rimLight.color);
+  rig.rimLight.intensity = config.rimLight.intensity;
+  rig.rimLight.position.set(
+    config.rimLight.position[0],
+    config.rimLight.position[1],
+    config.rimLight.position[2],
+  );
+  rig.rimLight.updateMatrix();
 }
 
 export function setupSceneLighting(
@@ -68,10 +111,16 @@ export function setupSceneLighting(
   scene.environment = envTex;
   pmremGenerator.dispose();
 
-  addDirectionalRig(scene, !isSoftwareGl, config);
+  const rig = addDirectionalRig(scene, !isSoftwareGl, config);
 
   return {
     envTex,
+    applyLighting: (nextConfig: LightingConfig) => {
+      applySceneFog(scene, nextConfig);
+      renderer.toneMappingExposure = nextConfig.toneMappingExposure;
+      syncRig(rig, nextConfig);
+      renderer.shadowMap.needsUpdate = true;
+    },
     dispose: () => {
       envTex.dispose();
     },

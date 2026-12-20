@@ -80,14 +80,60 @@ export function stepFreeLocomotion(
   door: DoorHandler,
   stun: StunHandler,
   bindings: KeybindingsConfig = DEFAULT_KEYBINDINGS,
+  cheats?: { noclip?: boolean; speedHack?: number; noFallStun?: boolean },
 ): boolean {
+  const speedMult =
+    cheats?.speedHack !== undefined && Number.isFinite(cheats.speedHack)
+      ? Math.max(0.1, Math.min(10, cheats.speedHack))
+      : 1;
+  if (cheats?.noclip) {
+    let inZ =
+      (hasAnyKey(keys, bindings.moveForward) ? 1 : 0) -
+      (hasAnyKey(keys, bindings.moveBackward) ? 1 : 0);
+    let inX =
+      (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
+      (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
+    const inY =
+      (hasAnyKey(keys, bindings.interactPrimary) ? 1 : 0) -
+      (hasAnyKey(keys, bindings.crouch) ? 1 : 0);
+    const len = Math.hypot(inX, inZ);
+    if (len > 1) {
+      inX /= len;
+      inZ /= len;
+    }
+    const flySpeed = CONTROLLER_CONSTANTS.WALK_SPEED * 2.4 * speedMult;
+    const sinYaw = Math.sin(s.yaw);
+    const cosYaw = Math.cos(s.yaw);
+    s.velX = (-sinYaw * inZ + cosYaw * inX) * flySpeed;
+    s.velZ = (-cosYaw * inZ - sinYaw * inX) * flySpeed;
+    s.velY = inY * flySpeed;
+    s.posX += s.velX * dt;
+    s.posZ += s.velZ * dt;
+    s.feetY += s.velY * dt;
+    s.fallPeakY = s.feetY;
+    s.isGrounded = false;
+    s.isCrouchBlocked = false;
+    s.currentHeight = CONTROLLER_CONSTANTS.STAND_HEIGHT;
+    s.currentEyeHeight = CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;
+    s.bobOffset = 0;
+    s.bobOffsetX = 0;
+    s.bobPitch = 0;
+    s.bobRoll = 0;
+    s.landingDip = 0;
+    s.landingPitch = 0;
+    s.landingRoll = 0;
+    s.airPitch = 0;
+    s.limpYaw = 0;
+    stun.reset();
+    return false;
+  }
   const d15 = 1 - Math.exp(-15 * dt);
   const d16 = 1 - Math.exp(-16 * dt);
   const d18 = 1 - Math.exp(-18 * dt);
   const d24 = 1 - Math.exp(-24 * dt);
   const d36 = 1 - Math.exp(-36 * dt);
 
-  const maxFrameTravel = CONTROLLER_CONSTANTS.WALK_SPEED * dt + CONTROLLER_CONSTANTS.RADIUS + 0.3;
+  const maxFrameTravel = CONTROLLER_CONSTANTS.WALK_SPEED * speedMult * dt + CONTROLLER_CONSTANTS.RADIUS + 0.3;
   collectNearbyColliders(
     s.posX - maxFrameTravel,
     s.posX + maxFrameTravel,
@@ -153,7 +199,8 @@ export function stepFreeLocomotion(
   const baseMaxSpeed =
     (effectiveCrouch ? CONTROLLER_CONSTANTS.CROUCH_SPEED : CONTROLLER_CONSTANTS.WALK_SPEED) *
     dirSpeedScale *
-    squintSpeedScale;
+    squintSpeedScale *
+    speedMult;
   const maxSpeed = baseMaxSpeed * (1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15));
 
   if (lenSq > 0) {
@@ -161,9 +208,9 @@ export function stepFreeLocomotion(
     const cosYaw = Math.cos(s.yaw);
     const wishVx = (-sinYaw * inZ + cosYaw * inX) * maxSpeed;
     const wishVz = (-cosYaw * inZ - sinYaw * inX) * maxSpeed;
-    const rate = s.isGrounded
-      ? CONTROLLER_CONSTANTS.ACCEL_RATE
-      : CONTROLLER_CONSTANTS.AIR_ACCEL_RATE;
+    const rate =
+      (s.isGrounded ? CONTROLLER_CONSTANTS.ACCEL_RATE : CONTROLLER_CONSTANTS.AIR_ACCEL_RATE) *
+      Math.max(1, speedMult);
     steerHorizontal(s, wishVx, wishVz, rate * dt);
   } else if (s.isGrounded) {
     s.velX = 0;
@@ -220,7 +267,15 @@ export function stepFreeLocomotion(
   const actualSpeedSq = dt > 1e-4 ? (actualDx * actualDx + actualDz * actualDz) / (dt * dt) : 0;
   const horizSpeed = velSq === 0 || actualSpeedSq === 0 ? 0 : Math.sqrt(Math.min(velSq, actualSpeedSq));
 
+  if (cheats?.noFallStun) {
+    s.fallPeakY = s.feetY;
+  }
   stepVerticalMotion(dt, s, nearbyColliders, stun);
+  if (cheats?.noFallStun) {
+    stun.reset();
+    s.limpTimer = 0;
+    s.limpYaw = 0;
+  }
 
   stepLocomotionGaitAndFov(
     dt,

@@ -22,10 +22,13 @@ export type {
 export {
   cloneDefaultWorldConfig,
   DEFAULT_AI_CONFIG,
+  DEFAULT_CHEATS_CONFIG,
+  DEFAULT_FLASHLIGHT_CONFIG,
   DEFAULT_HUD_PROMPTS,
   DEFAULT_KEYBINDINGS,
   DEFAULT_LIGHTING_CONFIG,
   DEFAULT_PLAYER_SPAWN,
+  DEFAULT_POST_FX_CONFIG,
   DEFAULT_RENDERER_CONFIG,
   DEFAULT_WORLD_CONFIG,
   hasAnyKey,
@@ -33,12 +36,21 @@ export {
 } from './config';
 export type {
   AiModConfig,
+  CheatsConfig,
+  CustomOverlayAction,
+  CustomOverlayAnchor,
+  CustomOverlayBind,
+  CustomOverlayElement,
+  CustomOverlayType,
   DirectionalLightConfig,
+  FlashlightConfig,
+  FogMode,
   HudPromptConfig,
   KeybindingsConfig,
   LightingConfig,
   ModConfigOverrides,
   PlayerSpawnConfig,
+  PostFxConfig,
   RendererModConfig,
   ResolvedWorldConfig,
 } from './config';
@@ -94,11 +106,18 @@ export {
   ENABLED_MODS_STORAGE_KEY,
   loadEnabledModIds,
   loadSavedCustomMods,
+  POST_FX_PRESETS,
   saveCustomMods,
   saveEnabledModIds,
   validateModPack,
+  VISUAL_PRESETS,
 } from './presets';
-export type { ModPackDescriptor, ModPackValidationResult } from './presets';
+export type {
+  ModPackDescriptor,
+  ModPackValidationResult,
+  PostFxPreset,
+  VisualPreset,
+} from './presets';
 
 export {
   clearRegisteredMods,

@@ -7,7 +7,13 @@ import {
 import type { DropImpactEvent } from '../controller/pickupDrop';
 import { StealthController } from '../controller/StealthController';
 import { createDefaultControllerState } from '../controller/state';
-import { ModConfigOverrides, ResolvedWorldConfig } from '../modding/config';
+import {
+  CheatsConfig,
+  FlashlightConfig,
+  LightingConfig,
+  ModConfigOverrides,
+  ResolvedWorldConfig,
+} from '../modding/config';
 import { createModEventBus, ModEventBus } from '../modding/events';
 import {
   buildEnemyMeshForBlueprint,
@@ -28,7 +34,7 @@ import { ScenePropDescriptor } from '../scene/propRegistry';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ColliderBox, ControllerState } from '../types';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
-import { setupSceneLighting, setupViewModelLighting } from './lighting';
+import { applySceneFog, setupSceneLighting, setupViewModelLighting } from './lighting';
 import { createPickupGlowPass } from './pickupGlowPass';
 
 const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
@@ -88,6 +94,39 @@ export interface AiHudState {
   caughtVariant: CaughtVariant;
 }
 
+export interface ModTelemetryAi {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  state: EnemyAIState;
+  dist: number;
+  screenX: number;
+  screenY: number;
+  onScreen: boolean;
+}
+
+export interface ModTelemetrySnapshot {
+  player: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    speed: number;
+    isCrouched: boolean;
+    isHidden: boolean;
+    fps: number;
+  };
+  flashlight: {
+    enabled: boolean;
+    on: boolean;
+    battery: number;
+  };
+  ais: ModTelemetryAi[];
+}
+
 export interface WorldEngineOptions {
   mods?: readonly GameMod[];
   config?: ModConfigOverrides;
@@ -98,6 +137,7 @@ export interface WorldEngineOptions {
   aiEnabled?: boolean;
   ghostMode?: boolean;
   onAiChange?: (ai: AiHudState) => void;
+  onTelemetry?: (snap: ModTelemetrySnapshot) => void;
 }
 
 export interface WorldEngineHandle {
@@ -116,6 +156,19 @@ export interface WorldEngineHandle {
   setGhostMode: (ghost: boolean) => void;
   isGhostMode: () => boolean;
   toggleGhostMode: () => boolean;
+  applyLighting: (overrides: ModConfigOverrides['lighting']) => void;
+  forceAllAiState: (state: EnemyAIState) => void;
+  resetAllAIs: () => void;
+  pingNoiseAtPlayer: (loudness?: number, radius?: number) => boolean;
+  setCameraFov: (fov: number) => void;
+  setCheats: (patch: Partial<CheatsConfig>) => void;
+  getCheats: () => Readonly<CheatsConfig>;
+  setFlashlight: (patch: Partial<FlashlightConfig>) => void;
+  toggleFlashlight: () => boolean;
+  teleportPlayer: (x: number, y: number, z: number, yaw?: number) => void;
+  teleportPlayerToNearestAi: () => boolean;
+  bringAllAIsToPlayer: () => void;
+  setOverlayPreviewActive: (active: boolean) => void;
   dispose: () => void;
 }
 
@@ -166,8 +219,7 @@ export function createWorldEngine(
   container.appendChild(canvas);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(config.lighting.backgroundColor);
-  scene.fog = new THREE.FogExp2(config.lighting.fogColor, config.lighting.fogDensity);
+  applySceneFog(scene, config.lighting);
 
   const lighting = setupSceneLighting(scene, renderer, isSoftwareGl, config.lighting);
   const glowPass = createPickupGlowPass();
@@ -179,6 +231,91 @@ export function createWorldEngine(
     rendererCfg.cameraFar,
   );
   scene.add(camera);
+
+  // Camera-mounted 3D flashlight (SpotLight + target + soft fill PointLight)
+  const runtimeFlashlight: FlashlightConfig = { ...config.flashlight };
+  const runtimeCheats: CheatsConfig = { ...config.cheats };
+  let savedLightingConfig: LightingConfig = {
+    ...config.lighting,
+    keyLight: { ...config.lighting.keyLight, position: [...config.lighting.keyLight.position] as [number, number, number] },
+    rimLight: { ...config.lighting.rimLight, position: [...config.lighting.rimLight.position] as [number, number, number] },
+  };
+  let fullbrightActive = false;
+  let flashlightBattery = 100;
+  let flashlightFlickerClock = 0;
+  let flashlightFlickerFactor = 1;
+
+  const flSpot = new THREE.SpotLight(
+    runtimeFlashlight.color,
+    runtimeFlashlight.intensity,
+    runtimeFlashlight.distance,
+    runtimeFlashlight.angle,
+    runtimeFlashlight.penumbra,
+    1.35,
+  );
+  flSpot.position.set(0.14, -0.08, -0.1);
+  flSpot.castShadow = false;
+  const flTarget = new THREE.Object3D();
+  flTarget.position.set(0.02, -0.06, -10);
+  camera.add(flSpot);
+  camera.add(flTarget);
+  flSpot.target = flTarget;
+
+  const flFill = new THREE.PointLight(
+    runtimeFlashlight.color,
+    runtimeFlashlight.intensity * 0.16,
+    Math.max(4, runtimeFlashlight.distance * 0.3),
+    2,
+  );
+  flFill.position.set(0, 0, -0.2);
+  camera.add(flFill);
+
+  const syncFlashlightVisuals = () => {
+    const active = runtimeFlashlight.enabled && runtimeFlashlight.on && flashlightBattery > 0.25;
+    flSpot.visible = active;
+    flFill.visible = active;
+    flSpot.color.setHex(runtimeFlashlight.color);
+    flFill.color.setHex(runtimeFlashlight.color);
+    flSpot.distance = Math.max(2, runtimeFlashlight.distance);
+    flSpot.angle = Math.max(0.1, Math.min(1.4, runtimeFlashlight.angle));
+    flSpot.penumbra = Math.max(0, Math.min(1, runtimeFlashlight.penumbra));
+    flFill.distance = Math.max(3, runtimeFlashlight.distance * 0.3);
+    const lowBatScale = flashlightBattery < 18 ? Math.max(0.25, flashlightBattery / 18) : 1;
+    const inten = active ? runtimeFlashlight.intensity * flashlightFlickerFactor * lowBatScale : 0;
+    flSpot.intensity = inten;
+    flFill.intensity = inten * 0.16;
+  };
+  syncFlashlightVisuals();
+
+  const applyFullbrightState = (enabled: boolean) => {
+    if (enabled === fullbrightActive) return;
+    fullbrightActive = enabled;
+    if (enabled) {
+      lighting.applyLighting({
+        ...savedLightingConfig,
+        fogMode: 'none',
+        fogDensity: 0,
+        hemiIntensity: Math.max(2.2, savedLightingConfig.hemiIntensity),
+        toneMappingExposure: Math.max(1.5, savedLightingConfig.toneMappingExposure),
+      });
+    } else {
+      lighting.applyLighting(savedLightingConfig);
+    }
+  };
+  if (runtimeCheats.fullbright) {
+    applyFullbrightState(true);
+  }
+
+  const onFlashlightKey = (e: KeyboardEvent) => {
+    if (e.repeat || !runtimeFlashlight.enabled) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    if (e.code === runtimeFlashlight.keyCode) {
+      runtimeFlashlight.on = !runtimeFlashlight.on;
+      syncFlashlightVisuals();
+    }
+  };
+  window.addEventListener('keydown', onFlashlightKey);
 
   // Dedicated viewmodel scene & fixed-FOV camera so held items never clip into walls or warp with world FOV
   const viewModelScene = new THREE.Scene();
@@ -404,7 +541,13 @@ export function createWorldEngine(
   const engineHooks = composed.engineHooks;
 
   const modContext = controller.getModContext();
-  const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean => {
+  const emitNoiseInternal = (
+    x: number,
+    z: number,
+    noiseOpts?: EnemyNoiseOptions,
+    bypassSilent = false,
+  ): boolean => {
+    if (runtimeCheats.silent && !bypassSilent) return false;
     let heard = enemyAI.alertToNoise(x, z, noiseOpts);
     for (let i = 0; i < extraEntries.length; i++) {
       if (extraEntries[i].ai.alertToNoise(x, z, noiseOpts)) heard = true;
@@ -415,6 +558,8 @@ export function createWorldEngine(
     }
     return heard;
   };
+  const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean =>
+    emitNoiseInternal(x, z, noiseOpts, false);
   modContext.renderer = renderer;
   modContext.enemyAI = enemyAI;
   modContext.enemyMesh = enemyMesh;
@@ -545,6 +690,12 @@ export function createWorldEngine(
   window.addEventListener('resize', handleResize);
 
   let lastTime = performance.now();
+  let lastTelemetryTime = 0;
+  let runtimeTelemetryForced = false;
+  let fpsSmooth = 60;
+  const espProjVec = new THREE.Vector3();
+  const espCamFwd = new THREE.Vector3();
+  const espToAi = new THREE.Vector3();
   let frameId = 0;
   let cancelScheduledDraw: (() => void) | null = null;
   let prevRecoveryCount = controller.getItemRecoveryCount();
@@ -1127,6 +1278,44 @@ export function createWorldEngine(
 
     const state = controller.update(dt);
     const playerPose = controller.getPlayerPose();
+    const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
+    if (dt > 0.0005) {
+      const instFps = 1 / dt;
+      fpsSmooth = fpsSmooth * 0.9 + instFps * 0.1;
+    }
+
+    // Update 3D camera-mounted flashlight battery & flicker
+    if (runtimeFlashlight.enabled) {
+      if (runtimeFlashlight.on && runtimeFlashlight.batteryDrain > 0) {
+        flashlightBattery = Math.max(0, flashlightBattery - runtimeFlashlight.batteryDrain * clampedDt);
+        if (flashlightBattery <= 0) {
+          runtimeFlashlight.on = false;
+        }
+      } else if (!runtimeFlashlight.on && flashlightBattery < 100) {
+        const recharge = runtimeFlashlight.batteryDrain > 0 ? Math.max(2.5, runtimeFlashlight.batteryDrain * 1.6) : 10;
+        flashlightBattery = Math.min(100, flashlightBattery + recharge * clampedDt);
+      }
+      if (runtimeFlashlight.flicker && runtimeFlashlight.on) {
+        flashlightFlickerClock += clampedDt;
+        const n =
+          Math.sin(flashlightFlickerClock * 23.7) *
+          Math.sin(flashlightFlickerClock * 41.3);
+        if (n > 0.78) {
+          flashlightFlickerFactor = 0.25 + (n - 0.78) * 1.2;
+        } else if (n < -0.84) {
+          flashlightFlickerFactor = 0.08;
+        } else {
+          flashlightFlickerFactor = 0.92 + Math.sin(flashlightFlickerClock * 9.5) * 0.08;
+        }
+      } else {
+        flashlightFlickerFactor = 1;
+      }
+      syncFlashlightVisuals();
+    }
+
+    const aiTargetPose = runtimeCheats.invisible
+      ? { ...playerPose, isHidden: true }
+      : playerPose;
 
     // Standard doors are silent (they only block sight). Dropped items & hard landings draw the AI.
     if (controller.drainItemImpactEvents(impactBuffer) > 0) {
@@ -1184,12 +1373,13 @@ export function createWorldEngine(
     enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
 
     const holdPrimaryForHide =
-      playerPose.isHidden &&
-      hideStandPose.has(enemyAI) &&
-      lastAiSnapshot !== null &&
-      enemyAI.isEnabled() &&
-      !enemyAI.isGhostMode();
-    const aiSnapshot = holdPrimaryForHide ? lastAiSnapshot! : enemyAI.update(dt, playerPose);
+      (playerPose.isHidden &&
+        hideStandPose.has(enemyAI) &&
+        lastAiSnapshot !== null &&
+        enemyAI.isEnabled() &&
+        !enemyAI.isGhostMode()) ||
+      (runtimeCheats.freezeAIs && lastAiSnapshot !== null);
+    const aiSnapshot = holdPrimaryForHide ? lastAiSnapshot! : enemyAI.update(dt, aiTargetPose);
     lastAiSnapshot = aiSnapshot;
     lastAiX = aiSnapshot.x;
     lastAiY = aiSnapshot.y;
@@ -1239,12 +1429,13 @@ export function createWorldEngine(
       }
       const prevExSnap = lastExtraSnapshots[i];
       const holdExForHide =
-        playerPose.isHidden &&
-        hideStandPose.has(ex.ai) &&
-        prevExSnap !== null &&
-        ex.ai.isEnabled() &&
-        !ex.ai.isGhostMode();
-      const exSnap = holdExForHide ? prevExSnap! : ex.ai.update(dt, playerPose);
+        (playerPose.isHidden &&
+          hideStandPose.has(ex.ai) &&
+          prevExSnap !== null &&
+          ex.ai.isEnabled() &&
+          !ex.ai.isGhostMode()) ||
+        (runtimeCheats.freezeAIs && prevExSnap !== null);
+      const exSnap = holdExForHide ? prevExSnap! : ex.ai.update(dt, aiTargetPose);
       lastExtraSnapshots[i] = exSnap;
       ex.lastX = exSnap.x;
       ex.lastY = exSnap.y;
@@ -1290,7 +1481,7 @@ export function createWorldEngine(
       fovCos: number,
       sightRange: number,
     ) => {
-      if (!snap.enabled || snap.ghostMode) {
+      if (!snap.enabled || snap.ghostMode || runtimeCheats.invisible) {
         sawHideMemory.delete(ai);
         hideWaitTimer.delete(ai);
         hideWaitTarget.delete(ai);
@@ -1416,7 +1607,7 @@ export function createWorldEngine(
     // crooked head-tilts, breathing, and twitching bat, then either grabs you or turns and leaves.
     let activeStandAnxiety = 0;
     let activeStandTime = 0;
-    if (playerPose.isHidden && !attackerSnap) {
+    if (playerPose.isHidden && !attackerSnap && !runtimeCheats.godMode && !runtimeCheats.invisible) {
       const HIDE_ENGAGE_RANGE = 1.65;
       const stepDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
 
@@ -1864,7 +2055,7 @@ export function createWorldEngine(
       }
     }
 
-    if (!isCaught && attackerSnap && !playerPose.isHidden) {
+    if (!isCaught && attackerSnap && !playerPose.isHidden && !runtimeCheats.godMode && !runtimeCheats.invisible) {
       // If player is caught mid-entering/exiting a crate/locker/cabinet/bed, FIRST pull them out!
       const animSpot = isHideAnimating
         ? controller.getActiveHideSpotInfo(
@@ -2077,6 +2268,73 @@ export function createWorldEngine(
       onStateChange({ ...state });
     }
 
+    const needsTelemetry =
+      Boolean(options.onTelemetry) &&
+      (runtimeTelemetryForced ||
+        runtimeCheats.aiEsp ||
+        runtimeCheats.showMinimap ||
+        runtimeCheats.showCoords ||
+        config.overlays.length > 0 ||
+        runtimeFlashlight.enabled);
+    if (needsTelemetry && now - lastTelemetryTime >= 40) {
+      lastTelemetryTime = now;
+      camera.getWorldDirection(espCamFwd);
+      const ais: ModTelemetryAi[] = [];
+      const pushAi = (ai: EnemyAIController, snap: EnemyAISnapshot) => {
+        const h = ai.getHeight();
+        espProjVec.set(snap.x, snap.y + h * 0.55, snap.z);
+        espToAi.subVectors(espProjVec, camera.position);
+        const inFront = espToAi.dot(espCamFwd) > 0.1;
+        espProjVec.project(camera);
+        const sx = (espProjVec.x * 0.5 + 0.5) * lastW;
+        const sy = (-espProjVec.y * 0.5 + 0.5) * lastH;
+        const onScreen =
+          inFront &&
+          espProjVec.z >= -1 &&
+          espProjVec.z <= 1 &&
+          sx >= -60 &&
+          sx <= lastW + 60 &&
+          sy >= -60 &&
+          sy <= lastH + 60;
+        ais.push({
+          id: ai.getId(),
+          name: ai.getLabel() ?? ai.getId(),
+          x: snap.x,
+          y: snap.y,
+          z: snap.z,
+          yaw: snap.yaw,
+          state: snap.state,
+          dist: Math.hypot(snap.x - playerPose.posX, snap.z - playerPose.posZ),
+          screenX: sx,
+          screenY: sy,
+          onScreen,
+        });
+      };
+      pushAi(enemyAI, aiSnapshot);
+      for (let i = 0; i < extraEntries.length; i++) {
+        const s = lastExtraSnapshots[i];
+        if (s) pushAi(extraEntries[i].ai, s);
+      }
+      options.onTelemetry?.({
+        player: {
+          x: playerPose.posX,
+          y: playerPose.feetY,
+          z: playerPose.posZ,
+          yaw: playerPose.lookYaw,
+          speed: controller.getHorizontalSpeed(),
+          isCrouched: playerPose.isCrouched,
+          isHidden: playerPose.isHidden,
+          fps: Math.round(fpsSmooth),
+        },
+        flashlight: {
+          enabled: runtimeFlashlight.enabled,
+          on: runtimeFlashlight.on,
+          battery: Math.round(flashlightBattery),
+        },
+        ais,
+      });
+    }
+
     if (isSoftwareGl) {
       cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
     } else {
@@ -2157,6 +2415,157 @@ export function createWorldEngine(
       );
       return next;
     },
+    applyLighting: (overrides: ModConfigOverrides['lighting']) => {
+      if (!overrides) return;
+      const merged: LightingConfig = {
+        ...savedLightingConfig,
+        ...overrides,
+        keyLight: overrides.keyLight
+          ? { ...savedLightingConfig.keyLight, ...overrides.keyLight }
+          : savedLightingConfig.keyLight,
+        rimLight: overrides.rimLight
+          ? { ...savedLightingConfig.rimLight, ...overrides.rimLight }
+          : savedLightingConfig.rimLight,
+      };
+      savedLightingConfig = merged;
+      if (fullbrightActive) {
+        lighting.applyLighting({
+          ...merged,
+          fogMode: 'none',
+          fogDensity: 0,
+          hemiIntensity: Math.max(2.2, merged.hemiIntensity),
+          toneMappingExposure: Math.max(1.5, merged.toneMappingExposure),
+        });
+      } else {
+        lighting.applyLighting(merged);
+      }
+    },
+    forceAllAiState: (state: EnemyAIState) => {
+      enemyAI.forceState?.(state);
+      for (let i = 0; i < extraEntries.length; i++) {
+        extraEntries[i].ai.forceState?.(state);
+      }
+      emitAiChange(
+        enemyAI.isEnabled(),
+        enemyAI.getState(),
+        false,
+        enemyAI.isGhostMode(),
+        isCaught,
+        prevCaughtPhase,
+        buildCurrentSnapshot(),
+      );
+    },
+    resetAllAIs: () => {
+      enemyAI.resetToSpawn?.(true);
+      for (let i = 0; i < extraEntries.length; i++) {
+        extraEntries[i].ai.resetToSpawn?.(true);
+      }
+      hideStandPose.clear();
+      hideLeavePose.clear();
+      hideWaitTimer.clear();
+      hideWaitTarget.clear();
+      emitAiChange(
+        enemyAI.isEnabled(),
+        enemyAI.getState(),
+        false,
+        enemyAI.isGhostMode(),
+        isCaught,
+        prevCaughtPhase,
+        buildCurrentSnapshot(),
+      );
+    },
+    pingNoiseAtPlayer: (loudness = 1.0, radius = 24.0) => {
+      const p = controller.getPlayerPose();
+      return emitNoiseInternal(
+        p.posX,
+        p.posZ,
+        {
+          y: p.feetY,
+          loudness,
+          radius,
+          kind: 'custom',
+        },
+        true,
+      );
+    },
+    setCameraFov: (fov: number) => {
+      if (!Number.isFinite(fov)) return;
+      const clamped = Math.max(35, Math.min(120, fov));
+      CONTROLLER_CONSTANTS.FOV = clamped;
+      camera.fov = clamped;
+      camera.updateProjectionMatrix();
+    },
+    setCheats: (patch: Partial<CheatsConfig>) => {
+      Object.assign(runtimeCheats, patch);
+      controller.setCheats({
+        noclip: runtimeCheats.noclip,
+        speedHack: runtimeCheats.speedHack,
+        noFallStun: runtimeCheats.noFallStun,
+      });
+      if (patch.fullbright !== undefined) {
+        applyFullbrightState(Boolean(patch.fullbright));
+      }
+      if (runtimeCheats.invisible || runtimeCheats.godMode) {
+        controller.setChased(false);
+      }
+    },
+    getCheats: () => ({ ...runtimeCheats }),
+    setFlashlight: (patch: Partial<FlashlightConfig>) => {
+      Object.assign(runtimeFlashlight, patch);
+      if (patch.enabled === true && flashlightBattery < 1) {
+        flashlightBattery = 100;
+      }
+      syncFlashlightVisuals();
+    },
+    toggleFlashlight: () => {
+      if (!runtimeFlashlight.enabled) {
+        runtimeFlashlight.enabled = true;
+        runtimeFlashlight.on = true;
+      } else {
+        runtimeFlashlight.on = !runtimeFlashlight.on;
+      }
+      if (flashlightBattery < 1) flashlightBattery = 100;
+      syncFlashlightVisuals();
+      return runtimeFlashlight.enabled && runtimeFlashlight.on;
+    },
+    teleportPlayer: (x: number, y: number, z: number, yaw?: number) => {
+      controller.teleportTo(x, y, z, yaw);
+    },
+    teleportPlayerToNearestAi: () => {
+      const p = controller.getPlayerPose();
+      let best: { x: number; y: number; z: number; yaw: number } | null = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < allAIList.length; i++) {
+        const pos = allAIList[i].getPosition();
+        const d = Math.hypot(pos.x - p.posX, pos.z - p.posZ);
+        if (d < bestDist) {
+          bestDist = d;
+          best = pos;
+        }
+      }
+      if (!best) return false;
+      const offsetX = -Math.sin(best.yaw) * 2.2;
+      const offsetZ = -Math.cos(best.yaw) * 2.2;
+      controller.teleportTo(best.x + offsetX, best.y, best.z + offsetZ, Math.atan2(offsetX, offsetZ));
+      return true;
+    },
+    bringAllAIsToPlayer: () => {
+      const p = controller.getPlayerPose();
+      for (let i = 0; i < allAIList.length; i++) {
+        const angle = (i / Math.max(1, allAIList.length)) * Math.PI * 2;
+        const tx = p.posX + Math.sin(p.lookYaw + angle * 0.4) * (2.6 + i * 0.6);
+        const tz = p.posZ + Math.cos(p.lookYaw + angle * 0.4) * (2.6 + i * 0.6);
+        const faceYaw = Math.atan2(p.posX - tx, p.posZ - tz);
+        allAIList[i].syncPose?.(tx, p.feetY, tz, faceYaw);
+      }
+      hideStandPose.clear();
+      hideLeavePose.clear();
+      hideWaitTimer.clear();
+      hideWaitTarget.clear();
+    },
+    setOverlayPreviewActive: (active: boolean) => {
+      runtimeTelemetryForced = active;
+    },
     dispose: () => {
       disposed = true;
       cancelScheduledDraw?.();
@@ -2165,6 +2574,12 @@ export function createWorldEngine(
       clearTimeout(frameId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', onFlashlightKey);
+      camera.remove(flSpot);
+      camera.remove(flTarget);
+      camera.remove(flFill);
+      flSpot.dispose();
+      flFill.dispose();
       cleanupMods();
       events.clear();
       controller.dispose();

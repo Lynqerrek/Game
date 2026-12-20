@@ -146,6 +146,8 @@ export function detectPlayer(
   out: EnemyVisionResult,
   eyePitch = 0,
   eyeBlink = 0,
+  omniVision = false,
+  xrayVision = false,
 ): EnemyVisionResult {
   out.visible = false;
   out.distance = Infinity;
@@ -200,14 +202,25 @@ export function detectPlayer(
     const rawDot = (dx * fwdX + dz * fwdZ) / dist;
     const clampedDot = rawDot > 1 ? 1 : rawDot < -1 ? -1 : rawDot;
     angleRad = Math.acos(clampedDot);
-    if ((senseRange <= 0 || dist > senseRange) && rawDot < config.cosHalfFov) return out;
-    foveaFactor =
-      config.fovHalfAngleRad > 1e-4
+    if (!omniVision && (senseRange <= 0 || dist > senseRange) && rawDot < config.cosHalfFov) return out;
+    foveaFactor = omniVision
+      ? 1
+      : config.fovHalfAngleRad > 1e-4
         ? Math.max(0, Math.min(1, 1 - angleRad / config.fovHalfAngleRad))
         : 1;
   }
   out.angleRad = angleRad;
   out.foveaFactor = foveaFactor;
+
+  if (xrayVision) {
+    out.visible = true;
+    out.distance = dist;
+    out.pointX = player.posX;
+    out.pointY = player.feetY + (player.isCrouched ? CROUCH_EYE_Y : STAND_EYE_Y);
+    out.pointZ = player.posZ;
+    out.exposureFraction = 1;
+    return out;
+  }
 
   const eyeY = y + config.eyeHeight;
 

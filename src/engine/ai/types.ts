@@ -1,5 +1,6 @@
 import type { EnemyMeshHandle } from '../scene/enemyMesh';
 import type { SceneDoor } from '../types';
+import type { EnemyTraits } from './traits';
 
 export type EnemyAIState = 'disabled' | 'patrol' | 'search' | 'chase';
 
@@ -53,6 +54,10 @@ export interface EnemyAISnapshot {
   canAttack: boolean;
   ghostMode: boolean;
   distanceToPlayer: number;
+  id?: string;
+  frozen?: boolean;
+  enrageFactor?: number;
+  traits?: readonly string[];
 }
 
 export interface Vec2 {
@@ -150,4 +155,38 @@ export interface SimpleEnemyAIOptions {
   autoOpenDoors?: boolean;
   ghostMode?: boolean;
   mesh?: EnemyMeshHandle;
+  id?: string;
+  label?: string;
+  traits?: EnemyTraits;
+}
+
+/**
+ * Minimal interchangeable contract satisfied by SimpleEnemyAI and any custom
+ * mod-supplied AI class or object returned from `createEnemyAI`.
+ */
+export interface EnemyAIController {
+  getId(): string;
+  getLabel(): string | undefined;
+  getState(): EnemyAIState;
+  getPosition(): { x: number; y: number; z: number; yaw: number };
+  getRadius(): number;
+  getHeight(): number;
+  getConfig(): Readonly<EnemyAIConfig>;
+  getTraits(): Readonly<EnemyTraits>;
+  getWaypoints?(): readonly EnemyWaypoint[];
+  isEnabled(): boolean;
+  isGhostMode(): boolean;
+  isIntangible(): boolean;
+  setEnabled(enabled: boolean): void;
+  toggle(): boolean;
+  setGhostMode(ghost: boolean): void;
+  toggleGhostMode(): boolean;
+  setFovCulled(culled: boolean): void;
+  alertToNoise(x: number, z: number, options?: EnemyNoiseOptions): boolean;
+  update(dt: number, player: EnemyAIPlayerTarget): EnemyAISnapshot;
+  applyConfig?(overrides: Omit<Partial<SimpleEnemyAIOptions>, 'mesh' | 'doors'>): void;
+  forceState?(next: EnemyAIState): void;
+  setTraits?(traits: EnemyTraits): void;
+  setSpawnPosition?(x: number, z: number, yaw?: number): void;
+  resetToSpawn?(keepEnabledState?: boolean): void;
 }

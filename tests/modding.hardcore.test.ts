@@ -5,18 +5,25 @@ import { resolveEnemyAIConfig, DEFAULT_WAYPOINTS } from '../src/engine/ai/config
 import { SimpleEnemyAI } from '../src/engine/ai/SimpleEnemyAI';
 import { StealthController } from '../src/engine/controller/StealthController';
 import {
+  AI_PRESETS,
+  AI_TRAIT_META,
   applyControllerConstants,
+  buildModFromPack,
+  BUILTIN_MOD_PACKS,
   clearRegisteredMods,
   composeMods,
   CONTROLLER_CONSTANTS,
   createAiTunerMod,
   createConstantsMod,
+  createEnemyAIMod,
   createModEventBus,
   DEFAULT_AI_CONFIG,
   DEFAULT_CONTROLLER_CONSTANTS,
   DEFAULT_RENDERER_CONFIG,
   DEFAULT_SCENE_LAYOUT,
+  defineEnemyAI,
   defineMod,
+  type EnemyAIController,
   registerMod,
   registerSceneProp,
   registerSimpleBoxProp,
@@ -297,7 +304,163 @@ describe('Modding & Modularity', () => {
     assert.equal(built.colliders.length, 1);
     assert.equal(built.colliders[0].minX, 1.5);
     assert.equal(built.colliders[0].maxY, 2);
+    assert.equal(scene.children.length, 1);
     built.dispose();
+    assert.equal(scene.children.length, 0);
     unregister();
+  });
+
+  it('supports AI traits (blind shut eyes, deaf, freezeWhenWatched, ambusher, enraged, intangible) and custom AI mods', () => {
+    assert.ok(AI_TRAIT_META.length >= 20);
+    assert.ok(Object.keys(AI_PRESETS).length >= 8);
+
+    // Blind AI: eyes permanently closed (eyeBlink === 1), zero vision, cannot spot player right in front
+    const blindAI = new SimpleEnemyAI([], {
+      id: 'blind-test',
+      traits: { blind: true, keenHearing: true },
+    });
+    blindAI.setSpawnPosition(0, 0, 0);
+    const blindSnap = blindAI.update(1 / 60, {
+      posX: 0,
+      feetY: 0,
+      posZ: 2.0,
+      isCrouched: false,
+      isHidden: false,
+    });
+    assert.equal(blindSnap.eyeBlink, 1);
+    assert.equal(blindSnap.state, 'patrol');
+    assert.equal(blindAI.getConfig().sightRangeStand, 0);
+    assert.equal(blindAI.alertToNoise(0, 5, { radius: 10, loudness: 0.9 }), true);
+
+    // Deaf AI: ignores loud noise right beside it
+    const deafAI = new SimpleEnemyAI([], { traits: { deaf: true, noBlink: true } });
+    assert.equal(deafAI.alertToNoise(0, 0, { radius: 25, loudness: 1.0 }), false);
+    const deafSnap = deafAI.update(1 / 60, {
+      posX: 50,
+      feetY: 0,
+      posZ: 50,
+      isCrouched: false,
+      isHidden: false,
+    });
+    assert.equal(deafSnap.eyeBlink, 0);
+
+    // Weeping Watcher: freezes when player stares straight at it with LOS
+    const watcher = new SimpleEnemyAI([], {
+      traits: { freezeWhenWatched: true, intangible: true },
+    });
+    watcher.setSpawnPosition(0, 4, 0);
+    assert.equal(watcher.isIntangible(), true);
+    const startZ = watcher.getPosition().z;
+    const frozenSnap = watcher.update(1 / 60, {
+      posX: 0,
+      feetY: 0,
+      posZ: 0,
+      isCrouched: false,
+      isHidden: false,
+      lookYaw: 0, // looking toward +Z (straight at watcher at z=4)
+    });
+    assert.equal(frozenSnap.frozen, true);
+    assert.equal(watcher.getPosition().z, startZ);
+
+    // Ambusher stays at home post during patrol
+    const ambusher = new SimpleEnemyAI([], { traits: { ambusher: true } });
+    ambusher.setSpawnPosition(3, 3, 0);
+    for (let i = 0; i < 30; i++) {
+      ambusher.update(1 / 60, { posX: -12, feetY: 0, posZ: -12, isCrouched: true, isHidden: false });
+    }
+    assert.ok(Math.hypot(ambusher.getPosition().x - 3, ambusher.getPosition().z - 3) < 0.05);
+
+    // Enraged ramps enrageFactor during chase
+    const enraged = new SimpleEnemyAI([], { traits: { enraged: true } });
+    enraged.setSpawnPosition(0, 0, 0);
+    enraged.forceState('chase');
+    let snap = enraged.update(0.05, { posX: 0, feetY: 0, posZ: 6, isCrouched: false, isHidden: false });
+    for (let i = 0; i < 20; i++) {
+      snap = enraged.update(0.05, { posX: 0, feetY: 0, posZ: 6, isCrouched: false, isHidden: false });
+    }
+    assert.ok((snap.enrageFactor ?? 1) > 1.05);
+
+    // AI mod factory & extraAIs composition + built-in packs
+    const extraBp = defineEnemyAI({ id: 'extra-1', preset: 'bloodhound', spawn: { x: 2, z: 2 } });
+    const mod = createEnemyAIMod(extraBp);
+    const composed = composeMods([mod, buildModFromPack(BUILTIN_MOD_PACKS[0])], undefined, false);
+    assert.equal(composed.extraAIs.length, 1);
+    assert.equal(composed.extraAIs[0].id, 'extra-1');
+    assert.equal(typeof composed.createEnemyAI, 'function');
+    assert.equal(typeof composed.createEnemyMesh, 'function');
+
+    // applyConfig() updates id, label, enabled, ghostMode, waypoints, traits, and nav bounds
+    const liveAI = new SimpleEnemyAI([]);
+    liveAI.applyConfig({
+      id: 'hot-swapped',
+      label: 'Hot Swapped',
+      enabled: false,
+      ghostMode: true,
+      waypoints: [{ x: 1, z: 1 }, { x: 2, z: 2 }],
+      traits: { blind: true, deaf: true },
+      arenaMin: -10,
+      arenaMax: 10,
+      radius: 0.4,
+    });
+    assert.equal(liveAI.getId(), 'hot-swapped');
+    assert.equal(liveAI.getLabel(), 'Hot Swapped');
+    assert.equal(liveAI.isEnabled(), false);
+    assert.equal(liveAI.getState(), 'disabled');
+    assert.equal(liveAI.isGhostMode(), true);
+    assert.equal(liveAI.getWaypoints().length, 2);
+    assert.equal(liveAI.getTraits().blind, true);
+    assert.equal(liveAI.getConfig().sightRangeStand, 0);
+    assert.equal(liveAI.getConfig().hearingMultiplier, 0);
+    assert.equal(liveAI.getConfig().arenaMin, -10);
+    assert.equal(liveAI.getRadius(), 0.4);
+    assert.equal(liveAI.alertToNoise(1, 1, { radius: 20, loudness: 1 }), false);
+
+    // Interchangeable custom EnemyAIController (does NOT inherit SimpleEnemyAI)
+    const customMod = defineMod({
+      id: 'custom-brain',
+      createEnemyAI: (): EnemyAIController => ({
+        getId: () => 'custom-brain',
+        getLabel: () => 'Custom Brain',
+        getState: () => 'patrol',
+        getPosition: () => ({ x: 0, y: 0, z: 0, yaw: 0 }),
+        getRadius: () => 0.3,
+        getHeight: () => 1.66,
+        getConfig: () => liveAI.getConfig(),
+        getTraits: () => ({}),
+        isEnabled: () => true,
+        isGhostMode: () => false,
+        isIntangible: () => true,
+        setEnabled: () => {},
+        toggle: () => true,
+        setGhostMode: () => {},
+        toggleGhostMode: () => false,
+        setFovCulled: () => {},
+        alertToNoise: () => false,
+        update: () => ({
+          enabled: true,
+          state: 'patrol',
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          gazeYaw: 0,
+          eyeYawOffset: 0,
+          eyePitch: 0,
+          eyeBlink: 0,
+          eyeFocus: 0,
+          canAttack: false,
+          ghostMode: false,
+          distanceToPlayer: 99,
+        }),
+      }),
+    });
+    const customComposed = composeMods([customMod], undefined, false);
+    const created = customComposed.createEnemyAI!([], {}, {
+      doors: [],
+      mesh: {} as never,
+      config: customComposed.config,
+    });
+    assert.equal(created.getId(), 'custom-brain');
+    assert.equal(created.isIntangible(), true);
   });
 });

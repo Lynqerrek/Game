@@ -1,7 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ModLoaderPanel } from './components/hud/ModLoaderPanel';
 import { PostureHud } from './components/hud/PostureHud';
 import { ReticleOverlay } from './components/hud/ReticleOverlay';
-import { DEFAULT_HUD_PROMPTS, HudPromptConfig } from './engine/modding/config';
+import {
+  buildModFromPack,
+  BUILTIN_MOD_PACKS,
+  DEFAULT_HUD_PROMPTS,
+  type HudPromptConfig,
+  loadEnabledModIds,
+  loadSavedCustomMods,
+  type ModPackDescriptor,
+  saveCustomMods,
+  saveEnabledModIds,
+} from './engine/modding';
 import { AiHudState, createWorldEngine, WorldEngineHandle } from './engine/renderer/WorldRenderer';
 import { ControllerState } from './engine/types';
 
@@ -9,6 +20,10 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [hudPrompts, setHudPrompts] = useState<HudPromptConfig>(DEFAULT_HUD_PROMPTS);
+  const [modLoaderOpen, setModLoaderOpen] = useState(false);
+  const [customPacks, setCustomPacks] = useState<ModPackDescriptor[]>(() => loadSavedCustomMods());
+  const [enabledModIds, setEnabledModIds] = useState<string[]>(() => loadEnabledModIds());
+  const [engineEpoch, setEngineEpoch] = useState(0);
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -41,33 +56,46 @@ export default function App() {
     isSquinting: false,
   });
 
+  const activeMods = useMemo(() => {
+    const enabledSet = new Set(enabledModIds);
+    const allPacks = [...BUILTIN_MOD_PACKS, ...customPacks];
+    return allPacks
+      .filter((pack) => enabledSet.has(pack.id))
+      .map((pack, idx) => buildModFromPack(pack, idx));
+  }, [customPacks, enabledModIds]);
+
+  const activeModsRef = useRef(activeMods);
+  activeModsRef.current = activeMods;
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const engine = createWorldEngine(container, setState, {
+      mods: activeModsRef.current,
       onAiChange: setAiState,
     });
     engineRef.current = engine;
-    if (
-      engine.config.hudPrompts.pickup !== DEFAULT_HUD_PROMPTS.pickup ||
-      engine.config.hudPrompts.vault !== DEFAULT_HUD_PROMPTS.vault ||
-      engine.config.hudPrompts.doorOpen !== DEFAULT_HUD_PROMPTS.doorOpen ||
-      engine.config.hudPrompts.doorClose !== DEFAULT_HUD_PROMPTS.doorClose ||
-      engine.config.hudPrompts.climb !== DEFAULT_HUD_PROMPTS.climb ||
-      engine.config.hudPrompts.hide !== DEFAULT_HUD_PROMPTS.hide ||
-      engine.config.hudPrompts.exitHide !== DEFAULT_HUD_PROMPTS.exitHide ||
-      engine.config.hudPrompts.drop !== DEFAULT_HUD_PROMPTS.drop
-    ) {
-      setHudPrompts(engine.config.hudPrompts);
-    }
+    setHudPrompts(engine.config.hudPrompts);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
       if (e.code === 'KeyK') {
         engine.toggleAi();
       } else if (e.code === 'KeyG') {
         engine.toggleGhostMode();
+      } else if (e.code === 'KeyM') {
+        setModLoaderOpen((prev) => {
+          const next = !prev;
+          if (next && document.pointerLockElement) {
+            document.exitPointerLock();
+          }
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -77,7 +105,7 @@ export default function App() {
       engineRef.current = null;
       engine.dispose();
     };
-  }, []);
+  }, [engineEpoch]);
 
   const handleToggleAi = () => {
     engineRef.current?.toggleAi();
@@ -86,6 +114,64 @@ export default function App() {
   const handleToggleGhost = () => {
     engineRef.current?.toggleGhostMode();
   };
+
+  const handleToggleModLoader = () => {
+    setModLoaderOpen((prev) => {
+      const next = !prev;
+      if (next && document.pointerLockElement) {
+        document.exitPointerLock();
+      }
+      return next;
+    });
+  };
+
+  const handleToggleMod = useCallback((id: string) => {
+    setEnabledModIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      saveEnabledModIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleAddCustomPack = useCallback((pack: ModPackDescriptor, enableImmediately = true) => {
+    setCustomPacks((prev) => {
+      const filtered = prev.filter((p) => p.id !== pack.id);
+      const next = [...filtered, pack];
+      saveCustomMods(next);
+      return next;
+    });
+    if (enableImmediately) {
+      setEnabledModIds((prev) => {
+        const next = prev.includes(pack.id) ? prev : [...prev, pack.id];
+        saveEnabledModIds(next);
+        return next;
+      });
+      setEngineEpoch((e) => e + 1);
+    }
+  }, []);
+
+  const handleRemoveCustomPack = useCallback((id: string) => {
+    setCustomPacks((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      saveCustomMods(next);
+      return next;
+    });
+    setEnabledModIds((prev) => {
+      const next = prev.filter((x) => x !== id);
+      saveEnabledModIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetAll = useCallback(() => {
+    setEnabledModIds([]);
+    saveEnabledModIds([]);
+    setEngineEpoch((e) => e + 1);
+  }, []);
+
+  const handleApplyMods = useCallback(() => {
+    setEngineEpoch((e) => e + 1);
+  }, []);
 
   const aiLabel = !aiState.enabled
     ? 'AI: Off [K]'
@@ -120,6 +206,19 @@ export default function App() {
         }
       />
 
+      <ModLoaderPanel
+        open={modLoaderOpen}
+        onClose={() => setModLoaderOpen(false)}
+        builtInPacks={BUILTIN_MOD_PACKS}
+        customPacks={customPacks}
+        enabledIds={enabledModIds}
+        onToggleMod={handleToggleMod}
+        onAddCustomPack={handleAddCustomPack}
+        onRemoveCustomPack={handleRemoveCustomPack}
+        onResetAll={handleResetAll}
+        onApply={handleApplyMods}
+      />
+
       <div className="fixed top-[min(2.4vh,2vw)] right-[min(2.4vh,2vw)] z-30 flex flex-col items-end gap-[min(0.65vh,0.55vw)]">
         <button
           type="button"
@@ -141,6 +240,19 @@ export default function App() {
           }`}
         >
           {aiState.ghostMode ? 'Ghost: On [G]' : 'Ghost: Off [G]'}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleModLoader}
+          aria-pressed={modLoaderOpen}
+          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${
+            modLoaderOpen || enabledModIds.length > 0
+              ? 'text-[#f0d8b2] border-[#9c8256]/60'
+              : 'text-slate-400 border-white/15'
+          }`}
+        >
+          {enabledModIds.length > 0 ? `Mods (${enabledModIds.length}) [M]` : 'Mods [M]'}
         </button>
 
         {aiState.enabled && !aiState.ghostMode && aiState.canAttack && (

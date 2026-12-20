@@ -62,6 +62,43 @@ export {
 export type { SimpleBoxPropDescriptor } from './helpers';
 
 export {
+  AI_PRESETS,
+  AI_TRAIT_META,
+  applyTraitsToAIOptions,
+  getActiveTraitFlags,
+  hasAnyTrait,
+} from '../ai/traits';
+export type {
+  EnemyAIPreset,
+  EnemyAIPresetId,
+  EnemyTraitFlagKey,
+  EnemyTraitMeta,
+  EnemyTraits,
+} from '../ai/traits';
+export type { EnemyAIController } from '../ai/types';
+
+export {
+  buildEnemyMeshForBlueprint,
+  createEnemyAIFromBlueprint,
+  createEnemyAIMod,
+  defineEnemyAI,
+  resolveEnemyBlueprintOptions,
+} from './aiFactory';
+export type { CustomEnemyBlueprint } from './aiFactory';
+
+export {
+  buildModFromPack,
+  BUILTIN_MOD_PACKS,
+  CUSTOM_MODS_STORAGE_KEY,
+  ENABLED_MODS_STORAGE_KEY,
+  loadEnabledModIds,
+  loadSavedCustomMods,
+  saveCustomMods,
+  saveEnabledModIds,
+} from './presets';
+export type { ModPackDescriptor } from './presets';
+
+export {
   clearRegisteredMods,
   composeMods,
   getRegisteredMods,

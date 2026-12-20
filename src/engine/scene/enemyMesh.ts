@@ -5,6 +5,13 @@ export type EnemyVisualMood = 'idle' | 'patrol' | 'search' | 'chase';
 export interface EnemyFovVisualOptions {
   fovHalfAngleRad?: number;
   sightRange?: number;
+  bodyColor?: number;
+  searchBodyColor?: number;
+  chaseBodyColor?: number;
+  eyeColor?: number;
+  fovColor?: number;
+  scale?: number;
+  opacity?: number;
 }
 
 export interface EnemyMeshHandle {
@@ -174,12 +181,34 @@ export function buildEnemyMesh(
 ): EnemyMeshHandle {
   const root = new THREE.Group();
   root.name = 'SimpleEnemyAI';
+  if (fovOptions.scale !== undefined && Number.isFinite(fovOptions.scale) && fovOptions.scale > 0.1) {
+    root.scale.setScalar(fovOptions.scale);
+  }
+
+  const instPatrolColor =
+    fovOptions.bodyColor !== undefined ? new THREE.Color(fovOptions.bodyColor) : COLOR_PATROL;
+  const instSearchColor =
+    fovOptions.searchBodyColor !== undefined
+      ? new THREE.Color(fovOptions.searchBodyColor)
+      : COLOR_SEARCH;
+  const instChaseColor =
+    fovOptions.chaseBodyColor !== undefined
+      ? new THREE.Color(fovOptions.chaseBodyColor)
+      : COLOR_CHASE;
+  const instIrisNormal =
+    fovOptions.eyeColor !== undefined ? new THREE.Color(fovOptions.eyeColor) : IRIS_WHITE;
+  const instFovPatrol =
+    fovOptions.fovColor !== undefined ? new THREE.Color(fovOptions.fovColor) : FOV_COLOR_PATROL;
+  const isTranslucent =
+    fovOptions.opacity !== undefined && fovOptions.opacity >= 0 && fovOptions.opacity < 1;
 
   const geometry = new THREE.CapsuleGeometry(BEAN_RADIUS, BEAN_LENGTH, 8, 16);
   const material = new THREE.MeshStandardMaterial({
-    color: COLOR_PATROL,
+    color: instPatrolColor,
     roughness: 0.78,
     metalness: 0.03,
+    transparent: isTranslucent,
+    opacity: isTranslucent ? fovOptions.opacity! : 1,
   });
 
   const bean = new THREE.Mesh(geometry, material);
@@ -224,10 +253,12 @@ export function buildEnemyMesh(
   // Curved front-facing eyelid shells matched to the body skin tone so the ENTIRE eye closes
   // (black sclera + iris + glint) instead of squashing only the pupil dot.
   const eyelidMat = new THREE.MeshStandardMaterial({
-    color: COLOR_PATROL,
+    color: instPatrolColor,
     roughness: 0.78,
     metalness: 0.03,
     side: THREE.DoubleSide,
+    transparent: isTranslucent,
+    opacity: isTranslucent ? fovOptions.opacity! : 1,
   });
   const lidSeamMat = new THREE.MeshBasicMaterial({ color: 0x050507 });
   const upperLidGeom = new THREE.SphereGeometry(
@@ -621,21 +652,21 @@ export function buildEnemyMesh(
     if (moodChanged) {
       lastMood = mood;
       if (mood === 'chase') {
-        material.color.copy(COLOR_CHASE);
-        eyelidMat.color.copy(COLOR_CHASE);
+        material.color.copy(instChaseColor);
+        eyelidMat.color.copy(instChaseColor);
         targetFovColor.copy(FOV_COLOR_CHASE);
       } else if (mood === 'search') {
-        material.color.copy(COLOR_SEARCH);
-        eyelidMat.color.copy(COLOR_SEARCH);
+        material.color.copy(instSearchColor);
+        eyelidMat.color.copy(instSearchColor);
         targetFovColor.copy(FOV_COLOR_SEARCH);
       } else if (mood === 'idle') {
         material.color.copy(COLOR_DISABLED);
         eyelidMat.color.copy(COLOR_DISABLED);
         targetFovColor.copy(FOV_COLOR_DISABLED);
       } else {
-        material.color.copy(COLOR_PATROL);
-        eyelidMat.color.copy(COLOR_PATROL);
-        targetFovColor.copy(FOV_COLOR_PATROL);
+        material.color.copy(instPatrolColor);
+        eyelidMat.color.copy(instPatrolColor);
+        targetFovColor.copy(instFovPatrol);
       }
       if (isInitial) {
         fovMaterial.uniforms.uColor.value.copy(targetFovColor);
@@ -649,24 +680,24 @@ export function buildEnemyMesh(
       targetCore.copy(IRIS_CORE_RED);
       targetGlint.copy(IRIS_GLINT_RED);
       if (attackPulse > 0) {
-        targetCore.lerp(IRIS_WHITE, attackPulse * 0.25);
+        targetCore.lerp(instIrisNormal, attackPulse * 0.25);
       }
       pupilHaloMat.opacity = Math.min(0.22, 0.18 + attackPulse * 0.04);
       targetFovColor.copy(FOV_COLOR_CHASE);
     } else if (awarenessT > 0.05) {
       const amberMix = Math.min(1, awarenessT * 1.15);
-      targetIris.copy(IRIS_WHITE).lerp(IRIS_AMBER, amberMix);
-      targetCore.copy(IRIS_WHITE).lerp(IRIS_AMBER, amberMix * 0.85);
-      targetGlint.copy(IRIS_WHITE);
+      targetIris.copy(instIrisNormal).lerp(IRIS_AMBER, amberMix);
+      targetCore.copy(instIrisNormal).lerp(IRIS_AMBER, amberMix * 0.85);
+      targetGlint.copy(instIrisNormal);
       pupilHaloMat.opacity = 0.12 + amberMix * 0.06;
-      targetFovColor.copy(FOV_COLOR_PATROL).lerp(FOV_COLOR_SEARCH, amberMix);
+      targetFovColor.copy(instFovPatrol).lerp(FOV_COLOR_SEARCH, amberMix);
     } else {
-      targetIris.copy(IRIS_WHITE);
-      targetCore.copy(IRIS_WHITE);
-      targetGlint.copy(IRIS_WHITE);
+      targetIris.copy(instIrisNormal);
+      targetCore.copy(instIrisNormal);
+      targetGlint.copy(instIrisNormal);
       pupilHaloMat.opacity = mood === 'search' ? 0.14 : mood === 'idle' ? 0.08 : 0.12;
       targetFovColor.copy(
-        mood === 'search' ? FOV_COLOR_SEARCH : mood === 'idle' ? FOV_COLOR_DISABLED : FOV_COLOR_PATROL,
+        mood === 'search' ? FOV_COLOR_SEARCH : mood === 'idle' ? FOV_COLOR_DISABLED : instFovPatrol,
       );
     }
 

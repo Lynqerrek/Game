@@ -65,6 +65,11 @@ export function registerSimpleBoxProp(type: string): () => void {
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     env.scene.add(mesh);
+    env.track({
+      dispose: () => {
+        env.scene.remove(mesh);
+      },
+    });
     env.colliders.push({
       minX: d.cx - d.sx * 0.5,
       maxX: d.cx + d.sx * 0.5,

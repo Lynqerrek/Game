@@ -10,8 +10,15 @@ import { EnemyGazeController, type GazeResult, type GazeUpdateInput } from './ga
 import { approachAngle, clamp } from './math';
 import { EnemyNavGrid } from './navGrid';
 import { evaluateSoundHearing } from './sound';
+import {
+  applyTraitsToAIOptions,
+  type EnemyTraits,
+  getActiveTraitFlags,
+  hasAnyTrait,
+} from './traits';
 import type {
   EnemyAIConfig,
+  EnemyAIController,
   EnemyAIPlayerTarget,
   EnemyAISnapshot,
   EnemyAIState,
@@ -31,6 +38,7 @@ import type { EnemyMeshHandle, EnemyVisualMood } from '../scene/enemyMesh';
 import type { ColliderBox, SceneDoor } from '../types';
 
 export type {
+  EnemyAIController,
   EnemyAIPlayerTarget,
   EnemyAISnapshot,
   EnemyAIState,
@@ -58,15 +66,15 @@ const PENDING_NOISE_TTL = 10.0;
  * - Strictly respects her visible FOV cone and exposes passive `canAttack` (`<= 0.7m`)
  *   without executing strikes or audio/animation effects.
  */
-export class SimpleEnemyAI {
+export class SimpleEnemyAI implements EnemyAIController {
   private readonly colliders: ColliderBox[];
   private readonly doors: readonly SceneDoor[];
   private readonly doorColliders: Set<ColliderBox>;
-  private readonly waypoints: readonly EnemyWaypoint[];
-  private readonly waypointLastVisited: number[];
+  private waypoints: readonly EnemyWaypoint[];
+  private waypointLastVisited: number[];
   private readonly mesh?: EnemyMeshHandle;
   private readonly config: EnemyAIConfig;
-  private readonly navGrid: EnemyNavGrid;
+  private navGrid: EnemyNavGrid;
   private readonly gaze = new EnemyGazeController();
   private readonly gazeResult: GazeResult = {
     eyeYawOffset: 0,
@@ -149,6 +157,18 @@ export class SimpleEnemyAI {
     distance: Infinity,
   };
   private readonly posScratch = { x: 0, y: 0, z: 0 };
+
+  private id: string;
+  private label?: string;
+  private traits: EnemyTraits;
+  private hasActiveTraits: boolean;
+  private activeTraitFlags: string[];
+  private enrageTime = 0;
+  private isFrozenByGaze = false;
+  private homeX = 0;
+  private homeY = 0;
+  private homeZ = 0;
+  private homeYaw = 0;
 
   private enabled: boolean;
   private ghostMode: boolean;
@@ -233,7 +253,15 @@ export class SimpleEnemyAI {
         : DEFAULT_WAYPOINTS;
     this.waypointLastVisited = new Array(this.waypoints.length).fill(-999);
     this.mesh = options.mesh;
-    this.config = resolveEnemyAIConfig(options);
+    this.id = options.id ?? 'default';
+    this.label = options.label;
+    this.traits = options.traits ? { ...options.traits } : {};
+    this.hasActiveTraits = hasAnyTrait(this.traits);
+    this.activeTraitFlags = getActiveTraitFlags(this.traits);
+    const resolvedOptions = this.hasActiveTraits
+      ? applyTraitsToAIOptions(options, this.traits)
+      : options;
+    this.config = resolveEnemyAIConfig(resolvedOptions);
     this.navGrid = new EnemyNavGrid(
       this.colliders,
       this.config,
@@ -247,6 +275,9 @@ export class SimpleEnemyAI {
 
     this.resetToSpawn(false);
     this.mesh?.setVisible(true);
+    if (this.hasActiveTraits && (this.traits.blind || this.traits.hideFov)) {
+      this.mesh?.setFovVisible(false);
+    }
 
     this.snapshot = {
       enabled: this.enabled,
@@ -340,14 +371,150 @@ export class SimpleEnemyAI {
     return this.waypoints;
   }
 
-  /** Hot-tune AI config values at runtime without recreating the navgrid or losing state. */
-  public applyConfig(overrides: Partial<SimpleEnemyAIOptions>): void {
-    const merged = resolveEnemyAIConfig({
+  /** Hot-tune any runtime-updatable AI option, including traits, waypoints, enabled/ghost state, and nav bounds. */
+  public applyConfig(overrides: Omit<Partial<SimpleEnemyAIOptions>, 'mesh' | 'doors'>): void {
+    if (overrides.id !== undefined) this.id = overrides.id;
+    if (overrides.label !== undefined) this.label = overrides.label;
+
+    const prevArenaMin = this.config.arenaMin;
+    const prevArenaMax = this.config.arenaMax;
+    const prevNavCellSize = this.config.navCellSize;
+    const prevNavAgentMargin = this.config.navAgentMargin;
+    const prevRadius = this.config.radius;
+    const prevHeight = this.config.height;
+    const prevStepClearance = this.config.stepClearance;
+
+    if (overrides.traits !== undefined) {
+      this.traits = { ...overrides.traits };
+      this.hasActiveTraits = hasAnyTrait(this.traits);
+      this.activeTraitFlags = getActiveTraitFlags(this.traits);
+    }
+
+    const baseMerged: SimpleEnemyAIOptions = {
       ...this.config,
       ...overrides,
-    });
-    Object.assign(this.config, merged);
+      traits: this.traits,
+    };
+    const traitAdjusted = this.hasActiveTraits
+      ? applyTraitsToAIOptions(baseMerged, this.traits)
+      : baseMerged;
+    Object.assign(this.config, resolveEnemyAIConfig(traitAdjusted));
+
+    if (overrides.waypoints && overrides.waypoints.length > 0) {
+      this.waypoints = overrides.waypoints;
+      this.waypointLastVisited = new Array(this.waypoints.length).fill(-999);
+      this.prevWaypointIndex = 0;
+      this.waypointIndex = this.waypoints.length > 1 ? 1 : 0;
+      this.clearPath();
+    }
+
+    const navChanged =
+      this.config.arenaMin !== prevArenaMin ||
+      this.config.arenaMax !== prevArenaMax ||
+      this.config.navCellSize !== prevNavCellSize ||
+      this.config.navAgentMargin !== prevNavAgentMargin ||
+      this.config.radius !== prevRadius ||
+      this.config.height !== prevHeight ||
+      this.config.stepClearance !== prevStepClearance;
+    if (navChanged) {
+      this.navGrid = new EnemyNavGrid(
+        this.colliders,
+        this.config,
+        this.doorColliders,
+        this.doors,
+      );
+      this.clearPath();
+    }
+
+    if (overrides.ghostMode !== undefined) {
+      this.ghostMode = overrides.ghostMode;
+      if (this.ghostMode) {
+        this.visionResult.visible = false;
+        this.visionResult.distance = Infinity;
+        this.lastLockedVisible = false;
+        this.lastCanAttack = false;
+      }
+    }
+
+    if (overrides.enabled !== undefined) {
+      this.enabled = overrides.enabled;
+      if (!this.enabled) {
+        this.state = 'disabled';
+        this.pauseTimer = 0;
+        this.searchTimer = 0;
+        this.visionResult.visible = false;
+        this.visionResult.distance = Infinity;
+        this.lastLockedVisible = false;
+        this.lastCanAttack = false;
+        this.lastPlayerValid = false;
+        this.lastPlayerVelX = 0;
+        this.lastPlayerVelZ = 0;
+      } else if (this.state === 'disabled') {
+        this.state = 'patrol';
+        this.clearPath();
+      }
+    }
+
+    if (overrides.traits !== undefined) {
+      this.mesh?.setFovVisible(!(this.traits.blind || this.traits.hideFov));
+    }
+
     this.lastFovStateHash = -1;
+    this.syncMesh();
+  }
+
+  public getId(): string {
+    return this.id;
+  }
+
+  public getLabel(): string | undefined {
+    return this.label;
+  }
+
+  public getTraits(): Readonly<EnemyTraits> {
+    return this.traits;
+  }
+
+  public isIntangible(): boolean {
+    return this.hasActiveTraits && Boolean(this.traits.intangible);
+  }
+
+  public isFrozen(): boolean {
+    return this.isFrozenByGaze;
+  }
+
+  public setTraits(traits: EnemyTraits): void {
+    this.traits = { ...traits };
+    this.hasActiveTraits = hasAnyTrait(this.traits);
+    this.activeTraitFlags = getActiveTraitFlags(this.traits);
+    const resolved = applyTraitsToAIOptions(
+      { ...this.config, traits: this.traits },
+      this.traits,
+    );
+    Object.assign(this.config, resolveEnemyAIConfig(resolved));
+    this.mesh?.setFovVisible(!(this.traits.blind || this.traits.hideFov));
+    this.lastFovStateHash = -1;
+    this.syncMesh();
+  }
+
+  public setSpawnPosition(x: number, z: number, yaw?: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    this.x = clamp(x, this.config.arenaMin, this.config.arenaMax);
+    this.z = clamp(z, this.config.arenaMin, this.config.arenaMax);
+    this.y = this.navGrid.resolveGroundY(this.x, this.z, 0);
+    this.visualY = this.y;
+    if (yaw !== undefined && Number.isFinite(yaw)) {
+      this.yaw = yaw;
+    }
+    this.homeX = this.x;
+    this.homeY = this.y;
+    this.homeZ = this.z;
+    this.homeYaw = this.yaw;
+    this.lastKnownX = this.x;
+    this.lastKnownY = this.y;
+    this.lastKnownZ = this.z;
+    this.lastFovStateHash = -1;
+    this.clearPath();
     this.syncMesh();
   }
 
@@ -407,6 +574,7 @@ export class SimpleEnemyAI {
     options?: EnemyNoiseOptions,
   ): boolean {
     if (!this.enabled) return false;
+    if (this.hasActiveTraits && this.traits.deaf) return false;
     if (!Number.isFinite(noiseX) || !Number.isFinite(noiseZ)) return false;
 
     const event: EnemySoundEvent = {
@@ -521,6 +689,12 @@ export class SimpleEnemyAI {
     this.waypointIndex = this.waypoints.length > 1 ? 1 : 0;
     const next = this.waypoints[this.waypointIndex];
     this.yaw = Math.atan2(next.x - this.x, next.z - this.z);
+    this.homeX = this.x;
+    this.homeY = this.y;
+    this.homeZ = this.z;
+    this.homeYaw = this.yaw;
+    this.enrageTime = 0;
+    this.isFrozenByGaze = false;
     this.pauseTimer = 0;
     this.pauseBaseYaw = this.yaw;
     this.searchTimer = 0;
@@ -647,29 +821,32 @@ export class SimpleEnemyAI {
       this.lastSeenLeadTimer = Math.max(0, this.lastSeenLeadTimer - dt);
     }
 
-    const blinkBlocked =
-      this.state === 'chase'
+    const isBlind = this.hasActiveTraits && Boolean(this.traits.blind);
+    const blinkBlocked = isBlind
+      ? 1.0
+      : this.state === 'chase'
         ? 0
         : this.gaze.isRefocusingAfterBlink() || this.gaze.getEyeBlink() > 0.1
           ? 1.0
           : this.gaze.getEyeBlink();
-    const vision = this.ghostMode
-      ? ((this.visionResult.visible = false),
-        (this.visionResult.distance = Infinity),
-        this.visionResult)
-      : detectPlayer(
-          this.x,
-          this.y,
-          this.z,
-          this.gaze.getGazeYaw(this.yaw),
-          player,
-          this.colliders,
-          this.losColliders,
-          this.config,
-          this.visionResult,
-          this.gaze.getEyePitch(),
-          blinkBlocked,
-        );
+    const vision =
+      this.ghostMode || isBlind
+        ? ((this.visionResult.visible = false),
+          (this.visionResult.distance = Infinity),
+          this.visionResult)
+        : detectPlayer(
+            this.x,
+            this.y,
+            this.z,
+            this.gaze.getGazeYaw(this.yaw),
+            player,
+            this.colliders,
+            this.losColliders,
+            this.config,
+            this.visionResult,
+            this.gaze.getEyePitch(),
+            blinkBlocked,
+          );
 
     const playerIgnoredUnreachable =
       this.ignoredSpotActive &&
@@ -743,16 +920,26 @@ export class SimpleEnemyAI {
           player.isCrouched && playerSpeed < 0.25
             ? 0.35
             : clamp(0.55 + playerSpeed * 0.45, 0.55, 1.85);
+        const paranoidMult = this.hasActiveTraits && this.traits.paranoid ? 2.0 : 1.0;
         const buildRate =
-          1.45 * distNorm * angleFactor * postureFactor * exposureFactor * moveFactor * eyeContactBoost;
-        this.awareness = Math.min(1, this.awareness + buildRate * dt);
+          1.45 *
+          distNorm *
+          angleFactor *
+          postureFactor *
+          exposureFactor *
+          moveFactor *
+          eyeContactBoost *
+          paranoidMult;
+        if (!(this.hasActiveTraits && this.traits.noPeripheral && exposure < 0.99)) {
+          this.awareness = Math.min(1, this.awareness + buildRate * dt);
+        }
         this.lastGlimpseX = player.posX;
         this.lastGlimpseY = vision.pointY;
         this.lastGlimpseZ = player.posZ;
         if (this.awareness >= 1) {
           lockedVisible = true;
         } else {
-          this.peripheralSeen = true;
+          this.peripheralSeen = !(this.hasActiveTraits && this.traits.noPeripheral);
         }
       }
     } else {
@@ -864,7 +1051,69 @@ export class SimpleEnemyAI {
       }
     }
 
-    if (this.state === 'chase') {
+    // Enraged trait ramps speed up during chase and cools down outside chase
+    if (this.hasActiveTraits && this.traits.enraged) {
+      if (this.state === 'chase') {
+        this.enrageTime = Math.min(8, this.enrageTime + dt);
+      } else {
+        this.enrageTime = Math.max(0, this.enrageTime - dt * 1.4);
+      }
+    }
+
+    // Weeping-Angel / Shy trait: check if the player is looking directly at this AI with LOS
+    let watchedByPlayer = false;
+    if (
+      this.hasActiveTraits &&
+      (this.traits.freezeWhenWatched || this.traits.shy) &&
+      Number.isFinite(player.lookYaw) &&
+      !player.isHidden
+    ) {
+      const wdx = this.x - player.posX;
+      const wdz = this.z - player.posZ;
+      const wDistSq = wdx * wdx + wdz * wdz;
+      const maxDist = this.traits.watchMaxDist ?? 16;
+      if (wDistSq > 0.04 && wDistSq <= maxDist * maxDist) {
+        const toEnemyYaw = Math.atan2(wdx, wdz);
+        let diff = toEnemyYaw - (player.lookYaw as number);
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const cone = this.traits.watchConeRad ?? 0.48;
+        if (Math.abs(diff) <= cone) {
+          watchedByPlayer = hasLineOfSight3D(
+            player.posX,
+            player.feetY + (player.isCrouched ? 0.92 : 1.45),
+            player.posZ,
+            this.x,
+            this.y + this.config.eyeHeight * 0.8,
+            this.z,
+            this.colliders,
+            this.losColliders,
+          );
+        }
+      }
+    }
+
+    this.isFrozenByGaze = Boolean(
+      this.hasActiveTraits && this.traits.freezeWhenWatched && watchedByPlayer,
+    );
+
+    if (this.isFrozenByGaze) {
+      // Freeze completely in place — zero movement, zero turning
+      this.stuckTimer = 0;
+    } else if (this.hasActiveTraits && this.traits.shy && watchedByPlayer) {
+      // Retreat slowly away from the player's gaze
+      const awayX = this.x + (this.x - player.posX);
+      const awayZ = this.z + (this.z - player.posZ);
+      this.followPathTo(
+        clamp(awayX, this.config.arenaMin + 0.6, this.config.arenaMax - 0.6),
+        clamp(awayZ, this.config.arenaMin + 0.6, this.config.arenaMax - 0.6),
+        this.y,
+        this.config.patrolSpeed * 1.15,
+        this.config.turnRateSearch,
+        0.35,
+        dt,
+      );
+    } else if (this.state === 'chase') {
       this.updateChase(dt, player);
     } else if (this.state === 'search') {
       this.updateSearch(dt);
@@ -987,7 +1236,28 @@ export class SimpleEnemyAI {
     gi.leadX = this.lastSeenLeadX;
     gi.leadZ = this.lastSeenLeadZ;
 
-    this.gaze.update(gi, this.gazeResult);
+    if (!this.isFrozenByGaze) {
+      this.gaze.update(gi, this.gazeResult);
+    }
+    if (this.hasActiveTraits) {
+      if (this.traits.blind) {
+        this.gazeResult.eyeBlink = 1;
+        this.gazeResult.eyeYawOffset = 0;
+        this.gazeResult.eyePitch = 0;
+        this.gazeResult.gazeYaw = this.yaw;
+        this.gazeResult.eyeFocus = 0;
+      } else {
+        if (this.traits.noBlink) {
+          this.gazeResult.eyeBlink = 0;
+        } else if (this.traits.sleepy) {
+          this.gazeResult.eyeBlink = Math.max(this.gazeResult.eyeBlink, 0.28);
+        }
+        if (this.traits.lockedEyes) {
+          this.gazeResult.eyeYawOffset = 0;
+          this.gazeResult.gazeYaw = this.yaw;
+        }
+      }
+    }
     this.prevState = this.state;
 
     let distToPlayer = Infinity;
@@ -1145,11 +1415,15 @@ export class SimpleEnemyAI {
       return;
     }
 
+    const enrageMult =
+      this.hasActiveTraits && this.traits.enraged
+        ? 1 + clamp(this.enrageTime / 8, 0, 1) * (this.traits.enrageMaxBonus ?? 0.55)
+        : 1;
     const reachedEdge = this.followPathTo(
       targetX,
       targetZ,
       targetY,
-      this.config.chaseSpeed,
+      this.config.chaseSpeed * enrageMult,
       this.config.turnRateChase,
       this.config.navRepathChase,
       dt,
@@ -1318,6 +1592,24 @@ export class SimpleEnemyAI {
   }
 
   private updatePatrol(dt: number): void {
+    if (this.hasActiveTraits && this.traits.ambusher) {
+      const hdx = this.homeX - this.x;
+      const hdz = this.homeZ - this.z;
+      if (hdx * hdx + hdz * hdz > 0.45 * 0.45) {
+        this.followPathTo(
+          this.homeX,
+          this.homeZ,
+          this.homeY,
+          this.config.patrolSpeed,
+          this.config.turnRatePatrol,
+          this.config.navRepathPatrol,
+          dt,
+        );
+      } else {
+        this.yaw = approachAngle(this.yaw, this.homeYaw, this.config.turnRatePatrol * 0.65 * dt);
+      }
+      return;
+    }
     const wp = this.waypoints[this.waypointIndex];
     const wpY = this.navGrid.resolveGroundY(wp.x, wp.z, 0);
     const dx = wp.x - this.x;
@@ -1718,6 +2010,14 @@ export class SimpleEnemyAI {
     this.snapshot.canAttack = canAttack;
     this.snapshot.ghostMode = this.ghostMode;
     this.snapshot.distanceToPlayer = distanceToPlayer;
+    if (this.hasActiveTraits) {
+      this.snapshot.id = this.id;
+      this.snapshot.frozen = this.isFrozenByGaze;
+      this.snapshot.enrageFactor = this.traits.enraged
+        ? 1 + clamp(this.enrageTime / 8, 0, 1) * (this.traits.enrageMaxBonus ?? 0.55)
+        : 1;
+      this.snapshot.traits = this.activeTraitFlags;
+    }
     return this.snapshot;
   }
 
@@ -1905,24 +2205,30 @@ export class SimpleEnemyAI {
       hasVisualLock && Number.isFinite(visibleDist)
         ? clamp(1 - (visibleDist - 0.6) / 1.8, 0, 1)
         : 0;
+    const isBlind = this.hasActiveTraits && Boolean(this.traits.blind);
     const visualCanAttack = hasVisualLock && this.lastCanAttack;
+    const eyeBlinkOut = isBlind ? 1 : this.gazeResult.eyeBlink;
+    const tiredOut =
+      this.hasActiveTraits && this.traits.sleepy
+        ? Math.max(0.85, this.gaze.getTiredness())
+        : this.gaze.getTiredness();
     this.mesh.setPose(
       this.x,
       this.visualY,
       this.z,
       this.yaw,
       mood,
-      this.gazeResult.eyeYawOffset,
-      this.gazeResult.eyePitch,
-      this.gazeResult.eyeBlink,
-      this.gazeResult.eyeFocus,
-      this.awareness,
-      this.gaze.getSpotShock(),
-      convergence,
-      this.gaze.getTiredness(),
+      isBlind ? 0 : this.gazeResult.eyeYawOffset,
+      isBlind ? 0 : this.gazeResult.eyePitch,
+      eyeBlinkOut,
+      isBlind ? 0 : this.gazeResult.eyeFocus,
+      isBlind ? 0 : this.awareness,
+      isBlind ? 0 : this.gaze.getSpotShock(),
+      isBlind ? 0 : convergence,
+      tiredOut,
       visualCanAttack,
     );
-    if (this.enabled) {
+    if (this.enabled && !isBlind) {
       this.updateFovRays();
     }
   }

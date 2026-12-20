@@ -1,6 +1,10 @@
 import type * as THREE from 'three';
-import type { SimpleEnemyAI } from '../ai/SimpleEnemyAI';
-import type { EnemyAISnapshot, EnemyNoiseOptions, SimpleEnemyAIOptions } from '../ai/types';
+import type {
+  EnemyAIController,
+  EnemyAISnapshot,
+  EnemyNoiseOptions,
+  SimpleEnemyAIOptions,
+} from '../ai/types';
 import type { ControllerSceneRefs, ControllerSystems } from '../controller/actionRouter';
 import type { InteractTrigger } from '../controller/input';
 import type { DropImpactEvent } from '../controller/pickupDrop';
@@ -15,6 +19,7 @@ import {
   ModConfigOverrides,
   ResolvedWorldConfig,
 } from './config';
+import type { CustomEnemyBlueprint } from './aiFactory';
 import type { ModEventBus } from './events';
 
 export interface ModSceneContext extends ControllerSceneRefs {
@@ -38,7 +43,7 @@ export interface ModRuntimeContext {
   refs: ControllerSceneRefs;
   config: ResolvedWorldConfig;
   renderer?: THREE.WebGLRenderer;
-  enemyAI?: SimpleEnemyAI;
+  enemyAI?: EnemyAIController;
   enemyMesh?: EnemyMeshHandle;
   events?: ModEventBus;
   services?: Map<string, unknown>;
@@ -66,7 +71,9 @@ export interface GameMod {
     colliders: ColliderBox[],
     defaults: SimpleEnemyAIOptions,
     ctx: { doors: SceneDoor[]; mesh: EnemyMeshHandle; config: ResolvedWorldConfig },
-  ) => SimpleEnemyAI;
+  ) => EnemyAIController;
+  /** Additional enemy AIs spawned alongside the default AI. */
+  extraAIs?: readonly CustomEnemyBlueprint[];
   onInit?: (ctx: ModRuntimeContext) => void | (() => void);
   onBeforeUpdate?: (dt: number, ctx: ModRuntimeContext) => void;
   onAfterUpdate?: (dt: number, state: ControllerState, ctx: ModRuntimeContext) => void;
@@ -117,6 +124,7 @@ export interface ComposedMods {
   sceneLayout?: readonly ScenePropDescriptor[];
   createEnemyMesh?: GameMod['createEnemyMesh'];
   createEnemyAI?: GameMod['createEnemyAI'];
+  extraAIs: readonly CustomEnemyBlueprint[];
   extendScene?: (ctx: ModSceneContext) => void;
   applySystemOverrides: (defaults: ControllerSystems) => ControllerSystems;
   initAll: (ctx: ModRuntimeContext) => () => void;
@@ -173,6 +181,7 @@ export function composeMods(
   let sceneLayout: readonly ScenePropDescriptor[] | undefined;
   let createEnemyMesh: GameMod['createEnemyMesh'];
   let createEnemyAI: GameMod['createEnemyAI'];
+  const extraAIs: CustomEnemyBlueprint[] = [];
 
   for (let i = 0; i < mods.length; i++) {
     const mod = mods[i];
@@ -181,6 +190,11 @@ export function composeMods(
     if (mod.sceneLayout !== undefined) sceneLayout = mod.sceneLayout;
     if (mod.createEnemyMesh) createEnemyMesh = mod.createEnemyMesh;
     if (mod.createEnemyAI) createEnemyAI = mod.createEnemyAI;
+    if (mod.extraAIs && mod.extraAIs.length > 0) {
+      for (let j = 0; j < mod.extraAIs.length; j++) {
+        extraAIs.push(mod.extraAIs[j]);
+      }
+    }
   }
   if (configOverrides) {
     config = mergeModConfig(config, configOverrides);
@@ -248,6 +262,7 @@ export function composeMods(
     sceneLayout,
     createEnemyMesh,
     createEnemyAI,
+    extraAIs,
     extendScene:
       sceneExtenders.length > 0
         ? (ctx) => {

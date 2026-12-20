@@ -1520,12 +1520,18 @@ export function createWorldEngine(
         }
 
         const distToStand = Math.hypot(spot.standX - snap.x, spot.standZ - snap.z);
-        const engageRange = spot.kind === 'chest' && witnessedNow ? 2.05 : HIDE_ENGAGE_RANGE;
-        const minFrontDot = spot.kind === 'chest' && witnessedNow ? -0.35 : -0.18;
+        const engageRange = witnessedNow ? 2.05 : HIDE_ENGAGE_RANGE;
         if (!existing) {
           // Verify she is genuinely on the FRONT side with clear low & mid LOS so she NEVER clips
           // straight through a locker, cabinet, chest, bed, or wall to reach the standing spot.
+          // Measure against faceX/faceZ (not only standX/standZ) so standing slightly closer to
+          // a closed locker/cabinet door never rejects her and leaves her frozen outside.
           const frontDot = (snap.x - spot.standX) * spot.outX + (snap.z - spot.standZ) * spot.outZ;
+          const frontFromFace = (snap.x - spot.faceX) * spot.outX + (snap.z - spot.faceZ) * spot.outZ;
+          const onFrontSide =
+            spot.kind === 'bed'
+              ? frontDot >= (witnessedNow ? -0.45 : -0.25)
+              : frontFromFace >= 0.25 && frontDot >= (witnessedNow ? -0.78 : -0.60);
           const clearLow = hasLineOfSight3D(
             snap.x,
             snap.y + 0.35,
@@ -1546,7 +1552,7 @@ export function createWorldEngine(
             built.colliders,
             attackLosScratch,
           );
-          if (frontDot < minFrontDot || !clearLow || !clearMid || distToStand > engageRange) {
+          if (!onFrontSide || !clearLow || !clearMid || distToStand > engageRange) {
             // Guide her real A* pathfinding around corners/furniture toward the front standing spot
             if (distToStand <= 5.5 && (hidePathNudge.get(ai) ?? 0) <= 0) {
               hidePathNudge.set(ai, 1.05);

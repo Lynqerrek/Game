@@ -134,3 +134,23 @@ export type {
   ModRuntimeContext,
   ModSceneContext,
 } from './registry';
+
+export {
+  BLANK_SCRIPT_TEMPLATE,
+  createModScriptHost,
+  loadUserScripts,
+  MOD_API_REFERENCE,
+  saveUserScripts,
+  USER_SCRIPTS_STORAGE_KEY,
+} from './sdk';
+export type {
+  ModApiDocGroup,
+  ModEngineBridge,
+  ModLogEntry,
+  ModScriptApi,
+  ModScriptHost,
+  RuntimeAiInfo,
+  RuntimeBoxSpec,
+  UserModScript,
+} from './sdk';
+

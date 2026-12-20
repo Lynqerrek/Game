@@ -4,27 +4,29 @@ import { ModOverlays } from './components/hud/ModOverlays';
 import { PostureHud } from './components/hud/PostureHud';
 import { ReticleOverlay } from './components/hud/ReticleOverlay';
 import {
+  applyControllerConstants,
   buildModFromPack,
   BUILTIN_MOD_PACKS,
   type CheatsConfig,
+  createModScriptHost,
   type CustomOverlayAction,
   type CustomOverlayElement,
   DEFAULT_CHEATS_CONFIG,
-  DEFAULT_FLASHLIGHT_CONFIG,
   DEFAULT_HUD_PROMPTS,
-  DEFAULT_LIGHTING_CONFIG,
   DEFAULT_PLAYER_SPAWN,
   DEFAULT_POST_FX_CONFIG,
-  type FlashlightConfig,
   type HudPromptConfig,
-  type LightingConfig,
   loadEnabledModIds,
   loadSavedCustomMods,
-  type ModConfigOverrides,
+  loadUserScripts,
+  type ModLogEntry,
   type ModPackDescriptor,
+  type ModScriptHost,
   type PostFxConfig,
   saveCustomMods,
   saveEnabledModIds,
+  saveUserScripts,
+  type UserModScript,
 } from './engine/modding';
 import type { EnemyAIState } from './engine/ai/types';
 import {
@@ -39,16 +41,25 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [hudPrompts, setHudPrompts] = useState<HudPromptConfig>(DEFAULT_HUD_PROMPTS);
-  const [activeLighting, setActiveLighting] = useState<LightingConfig>(DEFAULT_LIGHTING_CONFIG);
   const [activePostFx, setActivePostFx] = useState<PostFxConfig>(DEFAULT_POST_FX_CONFIG);
   const [activeCheats, setActiveCheats] = useState<CheatsConfig>(DEFAULT_CHEATS_CONFIG);
-  const [activeFlashlight, setActiveFlashlight] = useState<FlashlightConfig>(DEFAULT_FLASHLIGHT_CONFIG);
   const [activeOverlays, setActiveOverlays] = useState<CustomOverlayElement[]>([]);
+  const activeOverlaysRef = useRef<CustomOverlayElement[]>([]);
+  activeOverlaysRef.current = activeOverlays;
   const [telemetry, setTelemetry] = useState<ModTelemetrySnapshot | null>(null);
   const [modLoaderOpen, setModLoaderOpen] = useState(false);
   const [customPacks, setCustomPacks] = useState<ModPackDescriptor[]>(() => loadSavedCustomMods());
   const [enabledModIds, setEnabledModIds] = useState<string[]>(() => loadEnabledModIds());
   const [engineEpoch, setEngineEpoch] = useState(0);
+  const [userScripts, setUserScripts] = useState<UserModScript[]>(() => loadUserScripts());
+  const userScriptsRef = useRef<UserModScript[]>(userScripts);
+  userScriptsRef.current = userScripts;
+  const [runningScriptIds, setRunningScriptIds] = useState<string[]>([]);
+  const [scriptErrors, setScriptErrors] = useState<Record<string, string>>({});
+  const [scriptLogs, setScriptLogs] = useState<ModLogEntry[]>([]);
+  const [modToast, setModToast] = useState<string | null>(null);
+  const modToastTimerRef = useRef<number | null>(null);
+  const scriptHostRef = useRef<ModScriptHost | null>(null);
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -95,6 +106,38 @@ export default function App() {
   const activeModsRef = useRef(activeMods);
   activeModsRef.current = activeMods;
 
+  const showModToast = useCallback((message: string, durationMs = 2400) => {
+    setModToast(message);
+    if (modToastTimerRef.current !== null) {
+      window.clearTimeout(modToastTimerRef.current);
+    }
+    modToastTimerRef.current = window.setTimeout(() => {
+      setModToast(null);
+      modToastTimerRef.current = null;
+    }, Math.max(400, durationMs));
+  }, []);
+
+  useEffect(() => {
+    const host = createModScriptHost();
+    scriptHostRef.current = host;
+    const unsubLogs = host.onLogChange((next) => setScriptLogs([...next]));
+    return () => {
+      unsubLogs();
+      host.dispose();
+      scriptHostRef.current = null;
+      if (modToastTimerRef.current !== null) {
+        window.clearTimeout(modToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncScriptHostUi = useCallback(() => {
+    const host = scriptHostRef.current;
+    if (!host) return;
+    setRunningScriptIds(host.getRunningIds());
+    setScriptErrors(host.getErrors());
+  }, []);
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -106,12 +149,62 @@ export default function App() {
     });
     engineRef.current = engine;
     setHudPrompts(engine.config.hudPrompts);
-    setActiveLighting(engine.config.lighting);
     setActivePostFx(engine.config.postFx);
     setActiveCheats(engine.config.cheats);
-    setActiveFlashlight(engine.config.flashlight);
     setActiveOverlays([...engine.config.overlays]);
     engine.setOverlayPreviewActive(engine.config.overlays.length > 0);
+
+    const host = scriptHostRef.current;
+    if (host) {
+      host.attachBridge({
+        getContext: () => engine.getContext(),
+        getPlayerPose: () => {
+          const p = engine.controller.getPlayerPose();
+          const st = engine.controller.getModContext().state;
+          return {
+            posX: p.posX,
+            feetY: p.feetY,
+            posZ: p.posZ,
+            lookYaw: p.lookYaw,
+            lookPitch: st.pitch,
+            isCrouched: p.isCrouched,
+          };
+        },
+        getPlayerVelocity: () => {
+          const st = engine.controller.getModContext().state;
+          return { vx: st.velX, vy: st.velY, vz: st.velZ };
+        },
+        teleportPlayer: (x, y, z, yaw) => engine.teleportPlayer(x, y, z, yaw),
+        setCameraFov: (fov) => engine.setCameraFov(fov),
+        setFlags: (patch) => {
+          engine.setCheats(patch);
+          setActiveCheats((prev) => ({ ...prev, ...patch }));
+        },
+        getFlags: () => engine.getCheats(),
+        setLighting: (patch) => engine.applyLighting(patch),
+        setPostFx: (patch) => setActivePostFx((prev) => ({ ...prev, ...patch })),
+        setFlashlight: (patch) => engine.setFlashlight(patch),
+        toggleFlashlight: () => engine.toggleFlashlight(),
+        setConstants: (patch) => applyControllerConstants(patch),
+        setAiEnabled: (enabled) => engine.setAiEnabled(enabled),
+        setGhostMode: (ghost) => engine.setGhostMode(ghost),
+        forceAllAiState: (s) => engine.forceAllAiState(s),
+        resetAllAIs: () => engine.resetAllAIs(),
+        teleportPlayerToNearestAi: () => engine.teleportPlayerToNearestAi(),
+        bringAllAIsToPlayer: () => engine.bringAllAIsToPlayer(),
+        emitNoise: (x, z, opts) => engine.emitNoise(x, z, opts),
+        pingNoiseAtPlayer: (loudness, radius) => engine.pingNoiseAtPlayer(loudness, radius),
+        getOverlays: () => activeOverlaysRef.current,
+        setOverlays: (elements) => {
+          activeOverlaysRef.current = elements;
+          setActiveOverlays(elements);
+          engine.setOverlayPreviewActive(elements.length > 0);
+        },
+        notify: (msg, ms) => showModToast(msg, ms),
+      });
+      host.syncScripts(userScriptsRef.current);
+      syncScriptHostUi();
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -137,10 +230,11 @@ export default function App() {
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      scriptHostRef.current?.attachBridge(null);
       engineRef.current = null;
       engine.dispose();
     };
-  }, [engineEpoch]);
+  }, [engineEpoch, showModToast, syncScriptHostUi]);
 
   const handleToggleAi = () => {
     engineRef.current?.toggleAi();
@@ -201,23 +295,18 @@ export default function App() {
   const handleResetAll = useCallback(() => {
     setEnabledModIds([]);
     saveEnabledModIds([]);
+    scriptHostRef.current?.stopAll();
+    setUserScripts((prev) => {
+      const next = prev.map((s) => (s.enabled ? { ...s, enabled: false } : s));
+      saveUserScripts(next);
+      return next;
+    });
+    syncScriptHostUi();
     setEngineEpoch((e) => e + 1);
-  }, []);
+  }, [syncScriptHostUi]);
 
   const handleApplyMods = useCallback(() => {
     setEngineEpoch((e) => e + 1);
-  }, []);
-
-  const handlePreviewLighting = useCallback((overrides: ModConfigOverrides['lighting']) => {
-    engineRef.current?.applyLighting(overrides);
-  }, []);
-
-  const handlePreviewPostFx = useCallback((next: PostFxConfig) => {
-    setActivePostFx(next);
-  }, []);
-
-  const handlePreviewFov = useCallback((fov: number) => {
-    engineRef.current?.setCameraFov(fov);
   }, []);
 
   const handlePingNoise = useCallback(() => {
@@ -240,26 +329,72 @@ export default function App() {
     });
   }, []);
 
-  const handlePreviewFlashlight = useCallback((patch: Partial<FlashlightConfig>) => {
-    setActiveFlashlight((prev) => {
-      const next = { ...prev, ...patch };
-      engineRef.current?.setFlashlight(patch);
-      return next;
-    });
-  }, []);
-
   const handleToggleFlashlight = useCallback(() => {
-    const on = engineRef.current?.toggleFlashlight();
-    setActiveFlashlight((prev) => ({
-      ...prev,
-      enabled: true,
-      on: on ?? !prev.on,
-    }));
+    engineRef.current?.toggleFlashlight();
   }, []);
 
-  const handlePreviewOverlays = useCallback((next: CustomOverlayElement[]) => {
-    setActiveOverlays(next);
-    engineRef.current?.setOverlayPreviewActive(next.length > 0);
+  const handleSaveScript = useCallback(
+    (script: UserModScript, runNow = false) => {
+      setUserScripts((prev) => {
+        const next = [...prev.filter((s) => s.id !== script.id), script];
+        saveUserScripts(next);
+        return next;
+      });
+      const host = scriptHostRef.current;
+      if (host) {
+        if (runNow) host.runScript(script);
+        else host.stopScript(script.id);
+        syncScriptHostUi();
+      }
+    },
+    [syncScriptHostUi],
+  );
+
+  const handleToggleScript = useCallback(
+    (id: string) => {
+      setUserScripts((prev) => {
+        const next = prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s));
+        saveUserScripts(next);
+        const target = next.find((s) => s.id === id);
+        if (target && scriptHostRef.current) {
+          if (target.enabled) scriptHostRef.current.runScript(target);
+          else scriptHostRef.current.stopScript(id);
+          syncScriptHostUi();
+        }
+        return next;
+      });
+    },
+    [syncScriptHostUi],
+  );
+
+  const handleStopScript = useCallback(
+    (id: string) => {
+      scriptHostRef.current?.stopScript(id);
+      setUserScripts((prev) => {
+        const next = prev.map((s) => (s.id === id ? { ...s, enabled: false } : s));
+        saveUserScripts(next);
+        return next;
+      });
+      syncScriptHostUi();
+    },
+    [syncScriptHostUi],
+  );
+
+  const handleDeleteScript = useCallback(
+    (id: string) => {
+      scriptHostRef.current?.stopScript(id);
+      setUserScripts((prev) => {
+        const next = prev.filter((s) => s.id !== id);
+        saveUserScripts(next);
+        return next;
+      });
+      syncScriptHostUi();
+    },
+    [syncScriptHostUi],
+  );
+
+  const handleClearScriptLogs = useCallback(() => {
+    scriptHostRef.current?.clearLogs();
   }, []);
 
   const handleTeleportSpawn = useCallback(() => {
@@ -473,30 +608,30 @@ export default function App() {
         </>
       )}
 
+      {modToast && (
+        <div
+          role="status"
+          className="font-fell-sc pointer-events-none fixed bottom-16 left-1/2 z-50 -translate-x-1/2 border border-[#d9b378]/60 bg-[#0d1017]/90 px-4 py-1.5 text-sm tracking-wider text-[#f5e1b5] shadow-lg"
+        >
+          {modToast}
+        </div>
+      )}
+
       <ModLoaderPanel
         open={modLoaderOpen}
         onClose={() => setModLoaderOpen(false)}
         builtInPacks={BUILTIN_MOD_PACKS}
         customPacks={customPacks}
         enabledIds={enabledModIds}
-        activeLighting={activeLighting}
-        activePostFx={activePostFx}
-        activeCheats={activeCheats}
-        activeFlashlight={activeFlashlight}
-        activeOverlays={activeOverlays}
-        onPreviewLighting={handlePreviewLighting}
-        onPreviewPostFx={handlePreviewPostFx}
-        onPreviewFov={handlePreviewFov}
-        onPreviewCheats={handlePreviewCheats}
-        onPreviewFlashlight={handlePreviewFlashlight}
-        onToggleFlashlight={handleToggleFlashlight}
-        onPreviewOverlays={handlePreviewOverlays}
-        onTeleportSpawn={handleTeleportSpawn}
-        onTpToNearestAi={handleTpToNearestAi}
-        onBringAiHere={handleBringAiHere}
-        onPingNoise={handlePingNoise}
-        onForceAiState={handleForceAiState}
-        onResetAIs={handleResetAIs}
+        scripts={userScripts}
+        runningScriptIds={runningScriptIds}
+        scriptErrors={scriptErrors}
+        scriptLogs={scriptLogs}
+        onSaveScript={handleSaveScript}
+        onToggleScript={handleToggleScript}
+        onStopScript={handleStopScript}
+        onDeleteScript={handleDeleteScript}
+        onClearScriptLogs={handleClearScriptLogs}
         onToggleMod={handleToggleMod}
         onAddCustomPack={handleAddCustomPack}
         onRemoveCustomPack={handleRemoveCustomPack}

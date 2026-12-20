@@ -1,16 +1,22 @@
 import * as THREE from 'three';
-import type { EnemyAIController, EnemyAISnapshot, EnemyAIState, EnemyNoiseOptions, SimpleEnemyAIOptions } from '../ai/types';
+import type { EnemyAIPresetId, EnemyTraits } from '../ai/traits';
+import type { EnemyAIController, EnemyAISnapshot, EnemyAIState, EnemyNoiseOptions, EnemyWaypoint, SimpleEnemyAIOptions } from '../ai/types';
 import type { ControllerConstants } from '../controller/constants';
+import type { MapDefinition } from '../scene/maps';
 import type { ColliderBox, SceneDoor } from '../types';
+import type { CustomEnemyBlueprint } from './aiFactory';
 import type {
   CheatsConfig,
   CustomOverlayElement,
   FlashlightConfig,
+  MainMenuButton,
+  MainMenuConfig,
   ModConfigOverrides,
   PostFxConfig,
 } from './config';
 import type { EngineEventMap, ModEventHandler } from './events';
 import type { ModRuntimeContext } from './registry';
+import { createModUiApi, type ModUiApi } from './uiBuilder';
 
 export interface UserModScript {
   id: string;
@@ -78,6 +84,9 @@ export interface ModScriptApi {
   readonly ai: {
     list: () => RuntimeAiInfo[];
     getNearest: () => RuntimeAiInfo | null;
+    spawn: (spec: SpawnAiSpec) => { id: string; controller: EnemyAIController; remove: () => void };
+    remove: (id: string) => boolean;
+    clearSpawned: () => void;
     setState: (state: EnemyAIState, id?: string) => void;
     setFrozen: (enabled: boolean) => void;
     setEnabled: (enabled: boolean) => void;
@@ -89,6 +98,23 @@ export interface ModScriptApi {
     bringAllToPlayer: () => void;
     emitNoise: (x: number, z: number, options?: EnemyNoiseOptions) => boolean;
     pingNoiseAtPlayer: (loudness?: number, radius?: number) => boolean;
+  };
+  readonly menu: {
+    show: () => void;
+    hide: () => void;
+    isOpen: () => boolean;
+    getConfig: () => Readonly<MainMenuConfig>;
+    setConfig: (patch: Partial<MainMenuConfig>) => void;
+    setButtons: (buttons: readonly MainMenuButton[]) => void;
+    onPlay: (handler: () => void) => () => void;
+    onButton: (buttonId: string, handler: () => void) => () => void;
+  };
+  readonly maps: {
+    list: () => MapDefinition[];
+    getCurrentId: () => string;
+    load: (mapOrId: string | MapDefinition) => void;
+    register: (map: MapDefinition) => () => void;
+    unregister: (id: string) => void;
   };
   readonly world: {
     setLighting: (patch: ModConfigOverrides['lighting']) => void;
@@ -118,6 +144,7 @@ export interface ModScriptApi {
     /** Release pointer lock so the user can interact with your custom UI. */
     releasePointer: () => void;
   };
+  readonly ui: ModUiApi;
   readonly keys: {
     onKey: (code: string, handler: (e: KeyboardEvent) => void) => () => void;
     isDown: (code: string) => boolean;
@@ -142,6 +169,15 @@ export interface ModScriptApi {
   readonly ctx: ModRuntimeContext;
 }
 
+export type SpawnAiSpec = Partial<CustomEnemyBlueprint> & {
+  preset?: EnemyAIPresetId;
+  traits?: EnemyTraits;
+  x?: number;
+  z?: number;
+  yaw?: number;
+  waypoints?: readonly EnemyWaypoint[];
+};
+
 export interface ModEngineBridge {
   getContext: () => ModRuntimeContext;
   getPlayerPose: () => { posX: number; feetY: number; posZ: number; lookYaw: number; lookPitch: number; isCrouched: boolean };
@@ -157,6 +193,8 @@ export interface ModEngineBridge {
   setConstants: (patch: Partial<ControllerConstants>) => void;
   setAiEnabled: (enabled: boolean) => void;
   setGhostMode: (ghost: boolean) => void;
+  spawnAI: (spec: CustomEnemyBlueprint) => EnemyAIController;
+  removeAI: (id: string) => boolean;
   forceAllAiState: (state: EnemyAIState) => void;
   resetAllAIs: () => void;
   teleportPlayerToNearestAi: () => boolean;
@@ -166,6 +204,18 @@ export interface ModEngineBridge {
   getOverlays: () => CustomOverlayElement[];
   setOverlays: (elements: CustomOverlayElement[]) => void;
   notify: (message: string, durationMs?: number) => void;
+  showMenu: () => void;
+  hideMenu: () => void;
+  isMenuOpen: () => boolean;
+  getMenuConfig: () => Readonly<MainMenuConfig>;
+  setMenuConfig: (patch: Partial<MainMenuConfig>) => void;
+  onMenuPlay: (cb: () => void) => () => void;
+  onMenuButton: (id: string, cb: () => void) => () => void;
+  listMaps: () => MapDefinition[];
+  getCurrentMapId: () => string;
+  loadMap: (mapOrId: string | MapDefinition) => void;
+  registerMap: (map: MapDefinition) => () => void;
+  unregisterMap: (id: string) => void;
 }
 
 export interface ModApiDocGroup {
@@ -188,12 +238,23 @@ export const MOD_API_REFERENCE: readonly ModApiDocGroup[] = Object.freeze([
   {
     group: 'api.ai',
     items: [
+      { sig: 'spawn({ preset, traits, name, x, z, yaw, waypoints })', desc: 'Spawn a new AI live in the scene (auto-cleaned)' },
+      { sig: 'remove(id) / clearSpawned()', desc: 'Despawn a specific AI or all script-spawned AIs' },
       { sig: 'list() / getNearest()', desc: 'Inspect every active AI (state, pos, dist, controller)' },
       { sig: 'setState("patrol"|"search"|"chase", id?)', desc: 'Force AI state for one or all enemies' },
       { sig: 'setFrozen(bool) / setEnabled(bool) / setGhostMode(bool)', desc: 'Pause, disable, or ghost enemies' },
       { sig: 'applyConfig(patch, id?) / moveTo(x,y,z,yaw?,id?)', desc: 'Live-tune AI speed/sight/traits or move' },
       { sig: 'emitNoise(x, z, { radius, loudness })', desc: 'Emit custom sound events' },
       { sig: 'resetAll() / teleportPlayerToNearest() / bringAllToPlayer()', desc: 'AI positioning utilities' },
+    ],
+  },
+  {
+    group: 'api.menu & api.maps',
+    items: [
+      { sig: 'api.menu.show() / hide() / setConfig(patch)', desc: 'Show, hide, or customize the Main Menu' },
+      { sig: 'api.menu.setButtons(list) / onPlay(fn) / onButton(id, fn)', desc: 'Add custom buttons & react to menu events' },
+      { sig: 'api.maps.list() / getCurrentId() / load(idOrMap)', desc: 'List, inspect, or switch maps dynamically' },
+      { sig: 'api.maps.register(mapDef) / unregister(id)', desc: 'Register a brand-new custom map with walls/props/lights' },
     ],
   },
   {
@@ -208,9 +269,19 @@ export const MOD_API_REFERENCE: readonly ModApiDocGroup[] = Object.freeze([
     ],
   },
   {
-    group: 'api.hud',
+    group: 'api.ui (High-Level UI Builder)',
     items: [
-      { sig: 'addOverlay(el) / removeOverlay(id) / setOverlays(list)', desc: 'Build custom HUD badges, bars, radars, buttons' },
+      { sig: 'panel({ title, anchor, width, draggable, collapsible, closable, theme })', desc: 'Build a themed draggable panel (gothic | minimal | neon)' },
+      { sig: '.text() / .stat() / .bar() / .divider()', desc: 'Add live readouts, stats & progress bars' },
+      { sig: '.button() / .toggle() / .slider() / .select() / .input() / .row()', desc: 'Interactive controls with zero HTML boilerplate' },
+      { sig: 'modal({ title, body, buttons }) / confirm(msg) / prompt(msg)', desc: 'Pointer-safe in-game dialogs & prompts (returns Promise)' },
+      { sig: 'theme({ accent, surface, border, text, radius }) / toast(msg)', desc: 'Override UI colors/radius & show notifications' },
+    ],
+  },
+  {
+    group: 'api.hud (Overlays & Raw DOM)',
+    items: [
+      { sig: 'addOverlay(el) / removeOverlay(id) / setOverlays(list)', desc: 'Declarative HUD badges, bars, radars, buttons' },
       { sig: 'setEsp(bool) / setMinimap(bool) / setCoords(bool)', desc: 'Toggle telemetry overlays from your script' },
       { sig: 'mount(htmlOrNode?) / addStyle(css) / releasePointer()', desc: 'Unlimited custom DOM/Canvas/CSS UI with auto-cleanup' },
       { sig: 'notify(message, ms?)', desc: 'Show a toast notification in-game' },
@@ -229,12 +300,219 @@ export const MOD_API_REFERENCE: readonly ModApiDocGroup[] = Object.freeze([
   },
 ]);
 
-export const BLANK_SCRIPT_TEMPLATE = `// Write your own mod, tool, HUD, AI behavior, or cheat using \`api\`.
-// Everything registered via api.keys, api.loop, api.events, api.world.spawnBox,
-// and api.hud.addOverlay automatically cleans up when stopped or edited.
+export interface ModScriptTemplate {
+  id: string;
+  label: string;
+  name: string;
+  code: string;
+}
 
-// Example: check the API Reference tab for all compatible hooks.
-api.log('Script loaded.');
+export const MOD_SCRIPT_TEMPLATES: readonly ModScriptTemplate[] = Object.freeze([
+  {
+    id: 'ui-panel',
+    label: 'UI Panel',
+    name: 'Quick Control Panel',
+    code: `// Draggable, collapsible UI panel using api.ui (auto-cleaned on stop)
+// Press U to toggle & unlock the mouse.
+const panel = api.ui.panel({
+  title: 'Control Panel',
+  subtitle: 'Press U to toggle',
+  anchor: 'bottom-left',
+  x: 16,
+  y: 16,
+  width: 245,
+  closable: true,
+  releasePointerOnOpen: true,
+});
+
+const distStat = panel.stat('Nearest AI', '--');
+const stateStat = panel.stat('State', 'PATROL');
+const fovSlider = panel.slider('FOV', {
+  min: 45,
+  max: 110,
+  value: 75,
+  suffix: '°',
+  onChange: (v) => api.player.setFov(v),
+});
+panel.toggle('AI ESP', false, (on) => api.hud.setEsp(on));
+panel.toggle('Minimap', false, (on) => api.hud.setMinimap(on));
+panel.divider();
+panel.row((r) => {
+  r.button('Ping Noise', () => api.ai.pingNoiseAtPlayer(1, 24), { variant: 'primary' });
+  r.button('Spawn AI', () => {
+    api.ai.spawn({ preset: 'blindListener', name: 'Listener', x: 5, z: -5 });
+    api.ui.toast('Spawned blindListener');
+  });
+});
+
+api.keys.onKey('KeyU', () => {
+  if (panel.toggleOpen()) api.hud.releasePointer();
+});
+
+api.loop.onTick(() => {
+  const ai = api.ai.getNearest();
+  distStat.set(ai ? ai.dist.toFixed(1) + 'm' : '--');
+  stateStat.set(ai ? ai.state.toUpperCase() : 'NONE');
+});
+`,
+  },
+  {
+    id: 'main-menu',
+    label: 'Main Menu',
+    name: 'Custom Main Menu',
+    code: `// Customize & open the Main Menu with custom buttons.
+api.menu.setConfig({
+  title: 'THE WARD',
+  subtitle: 'Modded Edition',
+  playLabel: 'Enter',
+  showMapSelect: true,
+  showModsButton: true,
+  accentColor: 0xd9b378,
+  backgroundColor: 0x07090f,
+  backgroundOpacity: 0.88,
+  footerText: 'Press U anytime to reopen the menu',
+  extraButtons: [
+    { id: 'spawn-rush', label: 'Spawn Stalker', accent: '#f87171' },
+    { id: 'toggle-fullbright', label: 'Toggle Fullbright', action: 'toggleFullbright' },
+  ],
+});
+
+api.menu.onPlay(() => api.ui.toast('Good luck.'));
+api.menu.onButton('spawn-rush', () => {
+  api.ai.spawn({ preset: 'stalker', name: 'Menu Stalker', x: 0, z: -8 });
+  api.menu.hide();
+  api.ui.toast('A stalker appeared!');
+});
+
+api.keys.onKey('KeyU', () => api.menu.show());
+api.menu.show();
+`,
+  },
+  {
+    id: 'custom-map',
+    label: 'Custom Map',
+    name: 'Pillared Crypt Map',
+    code: `// Register a brand-new playable map and load it.
+const myMap = {
+  id: 'pillared-crypt',
+  name: 'Pillared Crypt',
+  description: 'A moody stone chamber with pillars and a central altar.',
+  includeArena: false,
+  includeDefaultProps: false,
+  floorSize: 28,
+  floorColor: 0x1d2129,
+  ceilingHeight: 4.2,
+  arenaMin: -11,
+  arenaMax: 11,
+  playerSpawn: { posX: 0, feetY: 0, posZ: 9, yaw: 0, pitch: 0 },
+  waypoints: [
+    { x: -6, z: -6, pause: 1.5 },
+    { x: 6, z: -6, pause: 1.5 },
+    { x: 6, z: 4, pause: 1.2 },
+    { x: -6, z: 4, pause: 1.2 },
+  ],
+  blocks: [
+    // Perimeter walls
+    { cx: 0, cy: 2.1, cz: -12, sx: 25, sy: 4.2, sz: 0.8, material: 'wall' },
+    { cx: 0, cy: 2.1, cz: 12, sx: 25, sy: 4.2, sz: 0.8, material: 'wall' },
+    { cx: -12, cy: 2.1, cz: 0, sx: 0.8, sy: 4.2, sz: 25, material: 'wall' },
+    { cx: 12, cy: 2.1, cz: 0, sx: 0.8, sy: 4.2, sz: 25, material: 'wall' },
+    // Interior pillars
+    { cx: -5, cy: 2.1, cz: -3, sx: 1.4, sy: 4.2, sz: 1.4, material: 'wall' },
+    { cx: 5, cy: 2.1, cz: -3, sx: 1.4, sy: 4.2, sz: 1.4, material: 'wall' },
+    { cx: -5, cy: 2.1, cz: 4, sx: 1.4, sy: 4.2, sz: 1.4, material: 'wall' },
+    { cx: 5, cy: 2.1, cz: 4, sx: 1.4, sy: 4.2, sz: 1.4, material: 'wall' },
+    // Central altar
+    { cx: 0, cy: 0.55, cz: -1, sx: 2.4, sy: 1.1, sz: 1.2, material: 'step', color: 0x3b352e },
+  ],
+  lights: [
+    { x: 0, y: 3.4, z: -1, color: 0xffc680, intensity: 14, distance: 16 },
+    { x: -7, y: 3.2, z: -7, color: 0x7aa2f7, intensity: 7, distance: 14 },
+    { x: 7, y: 3.2, z: 7, color: 0x7aa2f7, intensity: 7, distance: 14 },
+  ],
+  aiSpawns: [
+    { id: 'crypt-watcher', name: 'Crypt Watcher', preset: 'blindListener', spawn: { x: 0, z: -8 } },
+  ],
+};
+
+api.maps.register(myMap);
+api.ui.toast('Registered "Pillared Crypt" — open Maps tab or run api.maps.load("pillared-crypt")');
+`,
+  },
+  {
+    id: 'spawn-ai',
+    label: 'Spawn AI',
+    name: 'Live AI Spawner',
+    code: `// Spawn custom AIs live with presets or trait flags (auto-removed on stop).
+const hunter = api.ai.spawn({
+  id: 'live-blind-hunter',
+  name: 'Blind Listener',
+  preset: 'blindListener',
+  x: 6,
+  z: -6,
+  waypoints: [
+    { x: -6, z: -6, pause: 1.2 },
+    { x: 6, z: -6, pause: 1.2 },
+    { x: 0, z: 4, pause: 1.5 },
+  ],
+});
+
+api.log('Spawned:', hunter.id);
+api.ui.toast('Spawned Blind Listener at (6, -6)');
+`,
+  },
+  {
+    id: 'hud-overlay',
+    label: 'HUD Overlay',
+    name: 'Stealth HUD Overlays',
+    code: `// Declarative overlays with blur, fonts, pulse, and conditional visibility.
+api.hud.setOverlays([
+  {
+    id: 'map-badge',
+    type: 'badge',
+    anchor: 'top-left',
+    offsetX: 14,
+    offsetY: 14,
+    text: '{map} · {posture} · {fps} FPS',
+    fontFamily: 'mono',
+    fontSize: 11,
+    backdropBlur: true,
+    shadow: true,
+  },
+  {
+    id: 'chase-banner',
+    type: 'badge',
+    anchor: 'top-center',
+    offsetY: 20,
+    text: 'HUNTED — {dist}m',
+    fontFamily: 'fell',
+    fontSize: 18,
+    letterSpacing: 3,
+    color: '#fecaca',
+    borderColor: 'rgba(248,113,113,0.75)',
+    background: 'rgba(69,10,10,0.68)',
+    backdropBlur: true,
+    pulse: true,
+    visibleWhen: 'chase',
+  },
+  {
+    id: 'hud-radar',
+    type: 'radar',
+    anchor: 'bottom-left',
+    offsetX: 14,
+    offsetY: -14,
+    width: 124,
+  },
+]);
+`,
+  },
+]);
+
+export const BLANK_SCRIPT_TEMPLATE = `// Write your own mod using \`api\` and \`THREE\`, or pick a Template above.
+// Everything registered via api.ui, api.hud, api.ai.spawn, api.keys, api.loop,
+// api.events, and api.world.spawnBox automatically cleans up on stop.
+
+api.log('Mod loaded.');
 `;
 
 function formatLogArg(arg: unknown): string {
@@ -326,6 +604,8 @@ export function createModScriptHost(): ModScriptHost {
   const buildApi = (scriptId: string, scriptName: string, activeBridge: ModEngineBridge): { api: ModScriptApi; cleanup: () => void } => {
     const cleanups: Array<() => void> = [];
     const spawnedBoxes = new Map<string, { mesh: THREE.Mesh; collider?: ColliderBox }>();
+    const spawnedAiIds = new Set<string>();
+    const menuUnsubs: Array<() => void> = [];
     const ownedOverlayIds = new Set<string>();
     const mountedNodes: HTMLElement[] = [];
     const ownedStyles: HTMLStyleElement[] = [];
@@ -333,6 +613,7 @@ export function createModScriptHost(): ModScriptHost {
     const eventUnsubs: Array<() => void> = [];
     const ownedTicks: Array<{ id: string; fn: (dt: number) => void }> = [];
     let boxSeq = 1;
+    let aiSeq = 1;
 
     let store = scriptStores.get(scriptId);
     if (!store) {
@@ -406,6 +687,36 @@ export function createModScriptHost(): ModScriptHost {
           items.sort((a, b) => a.dist - b.dist);
           return items[0];
         },
+        spawn: (spec) => {
+          const id = spec.id?.trim() || `${scriptId}-ai-${aiSeq++}`;
+          const spawn = spec.spawn ?? (spec.x !== undefined && spec.z !== undefined ? { x: spec.x, z: spec.z, yaw: spec.yaw } : undefined);
+          const bp: CustomEnemyBlueprint = {
+            ...spec,
+            id,
+            ...(spawn ? { spawn } : {}),
+            replaceDefault: false,
+          };
+          const controller = activeBridge.spawnAI(bp);
+          spawnedAiIds.add(id);
+          return {
+            id,
+            controller,
+            remove: () => {
+              spawnedAiIds.delete(id);
+              activeBridge.removeAI(id);
+            },
+          };
+        },
+        remove: (id) => {
+          spawnedAiIds.delete(id);
+          return activeBridge.removeAI(id);
+        },
+        clearSpawned: () => {
+          for (const id of Array.from(spawnedAiIds)) {
+            activeBridge.removeAI(id);
+          }
+          spawnedAiIds.clear();
+        },
         setState: (state, id) => {
           if (!id) {
             activeBridge.forceAllAiState(state);
@@ -427,6 +738,35 @@ export function createModScriptHost(): ModScriptHost {
         bringAllToPlayer: () => activeBridge.bringAllAIsToPlayer(),
         emitNoise: (x, z, opts) => activeBridge.emitNoise(x, z, opts),
         pingNoiseAtPlayer: (loudness, radius) => activeBridge.pingNoiseAtPlayer(loudness, radius),
+      },
+      menu: {
+        show: () => activeBridge.showMenu(),
+        hide: () => activeBridge.hideMenu(),
+        isOpen: () => activeBridge.isMenuOpen(),
+        getConfig: () => activeBridge.getMenuConfig(),
+        setConfig: (patch) => activeBridge.setMenuConfig(patch),
+        setButtons: (buttons) => activeBridge.setMenuConfig({ extraButtons: buttons }),
+        onPlay: (handler) => {
+          const u = activeBridge.onMenuPlay(handler);
+          menuUnsubs.push(u);
+          return u;
+        },
+        onButton: (buttonId, handler) => {
+          const u = activeBridge.onMenuButton(buttonId, handler);
+          menuUnsubs.push(u);
+          return u;
+        },
+      },
+      maps: {
+        list: () => activeBridge.listMaps(),
+        getCurrentId: () => activeBridge.getCurrentMapId(),
+        load: (mapOrId) => activeBridge.loadMap(mapOrId),
+        register: (map) => {
+          const u = activeBridge.registerMap(map);
+          cleanups.push(u);
+          return u;
+        },
+        unregister: (id) => activeBridge.unregisterMap(id),
       },
       world: {
         setLighting: (patch) => activeBridge.setLighting(patch),
@@ -527,6 +867,13 @@ export function createModScriptHost(): ModScriptHost {
           if (document.pointerLockElement) document.exitPointerLock();
         },
       },
+      ui: createModUiApi({
+        mount: (content) => api.hud.mount(content),
+        addStyle: (css) => api.hud.addStyle(css),
+        releasePointer: () => api.hud.releasePointer(),
+        notify: (msg, ms) => activeBridge.notify(msg, ms),
+        onCleanup: (fn) => cleanups.push(fn),
+      }),
       keys: {
         onKey: (code, handler) => {
           const listener = (e: KeyboardEvent) => {
@@ -598,8 +945,15 @@ export function createModScriptHost(): ModScriptHost {
       }
       keyListeners.forEach((k) => window.removeEventListener('keydown', k.listener));
       eventUnsubs.forEach((u) => u());
+      menuUnsubs.forEach((u) => u());
       ownedTicks.forEach((t) => tickHandlers.delete(t));
       Array.from(spawnedBoxes.keys()).forEach((id) => removeBox(id));
+      if (spawnedAiIds.size > 0 && bridge) {
+        for (const id of Array.from(spawnedAiIds)) {
+          bridge.removeAI(id);
+        }
+        spawnedAiIds.clear();
+      }
       mountedNodes.forEach((n) => n.remove());
       mountedNodes.length = 0;
       ownedStyles.forEach((s) => s.remove());

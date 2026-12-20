@@ -11,6 +11,7 @@ import {
   VaultWall,
 } from '../types';
 import { buildArenaGeometry } from './arena';
+import { buildMapGeometry, type MapDefinition } from './maps';
 import { createSharedSceneMaterials } from './meshHelpers';
 import {
   DEFAULT_SCENE_LAYOUT,
@@ -25,6 +26,8 @@ export interface SceneBuildOptions {
   layout?: readonly ScenePropDescriptor[];
   /** Set to false to build a completely custom map without the default test arena. */
   includeArena?: boolean;
+  /** Optional declarative map definition (geometry, lights, props, bounds). */
+  map?: MapDefinition;
   /** Optional mod hook invoked after base props are placed. */
   extendScene?: (ctx: ModSceneContext) => void;
 }
@@ -81,7 +84,15 @@ export function buildMovementTestScene(
     pickups,
   };
 
-  if (options.includeArena !== false) {
+  const activeMap = options.map;
+  const shouldIncludeArena =
+    options.includeArena !== undefined
+      ? options.includeArena
+      : activeMap?.includeArena !== undefined
+        ? activeMap.includeArena
+        : true;
+
+  if (shouldIncludeArena) {
     buildArenaGeometry({
       scene,
       maxAnisotropy,
@@ -92,9 +103,19 @@ export function buildMovementTestScene(
     });
   }
 
-  const layout = options.layout ?? DEFAULT_SCENE_LAYOUT;
-  for (let i = 0; i < layout.length; i++) {
-    spawnSceneProp(layout[i], env);
+  if (activeMap) {
+    buildMapGeometry({ scene, maxAnisotropy, track, materials, colliders }, activeMap);
+  }
+
+  const baseProps: readonly ScenePropDescriptor[] =
+    options.layout ??
+    (activeMap
+      ? activeMap.includeDefaultProps !== false
+        ? [...DEFAULT_SCENE_LAYOUT, ...(activeMap.props ?? [])]
+        : (activeMap.props ?? [])
+      : DEFAULT_SCENE_LAYOUT);
+  for (let i = 0; i < baseProps.length; i++) {
+    spawnSceneProp(baseProps[i], env);
   }
 
   if (options.extendScene) {

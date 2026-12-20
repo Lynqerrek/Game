@@ -362,7 +362,62 @@ export type CustomOverlayAction =
   | 'resetAIs'
   | 'toggleGhost'
   | 'toggleAi'
-  | 'toggleMods';
+  | 'toggleMods'
+  | 'openMenu'
+  | 'closeMenu';
+
+export interface MainMenuButton {
+  id: string;
+  label: string;
+  action?: CustomOverlayAction;
+  accent?: string;
+}
+
+export interface MainMenuConfig {
+  enabled: boolean;
+  title: string;
+  subtitle: string;
+  footerText: string;
+  backgroundColor: number;
+  backgroundOpacity: number;
+  backgroundImageUrl?: string;
+  accentColor: number;
+  textColor: number;
+  showPlayButton: boolean;
+  playLabel: string;
+  showModsButton: boolean;
+  showMapSelect: boolean;
+  extraButtons: readonly MainMenuButton[];
+}
+
+export const DEFAULT_MAIN_MENU_CONFIG: Readonly<MainMenuConfig> = Object.freeze({
+  enabled: false,
+  title: 'Night House',
+  subtitle: 'Stealth Sandbox',
+  footerText: '',
+  backgroundColor: 0x0d1017,
+  backgroundOpacity: 0.72,
+  accentColor: 0xd9b378,
+  textColor: 0xf8fafc,
+  showPlayButton: true,
+  playLabel: 'Play',
+  showModsButton: true,
+  showMapSelect: true,
+  extraButtons: Object.freeze([] as MainMenuButton[]),
+});
+
+export type CustomOverlayVisibleWhen =
+  | 'always'
+  | 'chase'
+  | 'search'
+  | 'patrol'
+  | 'hidden'
+  | 'crouched'
+  | 'standing'
+  | 'holdingItem'
+  | 'inRange'
+  | 'aiDisabled'
+  | 'ghost';
 
 export interface CustomOverlayElement {
   id: string;
@@ -379,16 +434,23 @@ export interface CustomOverlayElement {
   borderColor?: string;
   opacity?: number;
   fontSize?: number;
+  fontFamily?: 'fell' | 'mono' | 'sans';
+  letterSpacing?: number;
+  textAlign?: 'left' | 'center' | 'right';
   width?: number;
   height?: number;
   padding?: number;
   borderRadius?: number;
+  zIndex?: number;
+  backdropBlur?: boolean;
+  shadow?: boolean;
+  pulse?: boolean;
   barValue?: number;
   barMax?: number;
   imageUrl?: string;
   crosshairShape?: 'dot' | 'plus' | 'circle' | 'diamond' | 'brackets';
   action?: CustomOverlayAction;
-  visibleWhen?: 'always' | 'chase' | 'search' | 'patrol' | 'hidden' | 'crouched';
+  visibleWhen?: CustomOverlayVisibleWhen;
 }
 
 export interface ModConfigOverrides {
@@ -406,6 +468,8 @@ export interface ModConfigOverrides {
   flashlight?: Partial<FlashlightConfig>;
   cheats?: Partial<CheatsConfig>;
   overlays?: readonly CustomOverlayElement[];
+  mainMenu?: Partial<MainMenuConfig>;
+  mapId?: string;
 }
 
 export interface ResolvedWorldConfig {
@@ -420,6 +484,8 @@ export interface ResolvedWorldConfig {
   flashlight: FlashlightConfig;
   cheats: CheatsConfig;
   overlays: readonly CustomOverlayElement[];
+  mainMenu: MainMenuConfig;
+  mapId: string;
 }
 
 export const DEFAULT_WORLD_CONFIG: Readonly<ResolvedWorldConfig> = Object.freeze({
@@ -434,6 +500,8 @@ export const DEFAULT_WORLD_CONFIG: Readonly<ResolvedWorldConfig> = Object.freeze
   flashlight: DEFAULT_FLASHLIGHT_CONFIG as FlashlightConfig,
   cheats: DEFAULT_CHEATS_CONFIG as CheatsConfig,
   overlays: Object.freeze([] as CustomOverlayElement[]),
+  mainMenu: DEFAULT_MAIN_MENU_CONFIG as MainMenuConfig,
+  mapId: 'default-arena',
 });
 
 export function cloneDefaultWorldConfig(): ResolvedWorldConfig {
@@ -475,6 +543,11 @@ export function cloneDefaultWorldConfig(): ResolvedWorldConfig {
     flashlight: { ...DEFAULT_FLASHLIGHT_CONFIG },
     cheats: { ...DEFAULT_CHEATS_CONFIG },
     overlays: [],
+    mainMenu: {
+      ...DEFAULT_MAIN_MENU_CONFIG,
+      extraButtons: [],
+    },
+    mapId: 'default-arena',
   };
 }
 
@@ -540,6 +613,16 @@ export function mergeModConfig(
       ? { ...base.cheats, ...overrides.cheats }
       : base.cheats,
     overlays: nextOverlays,
+    mainMenu: overrides.mainMenu
+      ? {
+          ...base.mainMenu,
+          ...overrides.mainMenu,
+          extraButtons: overrides.mainMenu.extraButtons
+            ? overrides.mainMenu.extraButtons.map((b) => ({ ...b }))
+            : base.mainMenu.extraButtons,
+        }
+      : base.mainMenu,
+    mapId: overrides.mapId ?? base.mapId,
   };
 }
 

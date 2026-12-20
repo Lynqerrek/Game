@@ -203,6 +203,9 @@ export class SimpleEnemyAI implements EnemyAIController {
   private lastPlayerSeenTime = -999;
   private lastPlayerVelX = 0;
   private lastPlayerVelZ = 0;
+  private prevRawPlayerX = 0;
+  private prevRawPlayerZ = 0;
+  private prevRawPlayerValid = false;
   private timeSinceSeen = 0;
 
   // Unreachable-spot (under table / crouch area) lose-interest tracking
@@ -488,7 +491,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   }
 
   public isIntangible(): boolean {
-    return this.hasActiveTraits && Boolean(this.traits.intangible);
+    return this.hasActiveTraits && Boolean(this.traits.intangible || this.traits.ghostWalk);
   }
 
   public isFrozen(): boolean {
@@ -803,6 +806,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.lastPlayerSeenTime = -999;
     this.lastPlayerVelX = 0;
     this.lastPlayerVelZ = 0;
+    this.prevRawPlayerValid = false;
     this.unreachableTimer = 0;
     this.ignoredSpotActive = false;
     this.ignoredSpotX = 0;
@@ -909,6 +913,8 @@ export class SimpleEnemyAI implements EnemyAIController {
     }
 
     const isBlind = this.hasActiveTraits && Boolean(this.traits.blind);
+    const hasProximitySense =
+      this.config.senseRangeStand > 0 || this.config.senseRangeCrouch > 0;
     const blinkBlocked = isBlind
       ? 1.0
       : this.state === 'chase'
@@ -917,7 +923,7 @@ export class SimpleEnemyAI implements EnemyAIController {
           ? 1.0
           : this.gaze.getEyeBlink();
     const vision =
-      this.ghostMode || isBlind
+      this.ghostMode || (isBlind && !hasProximitySense)
         ? ((this.visionResult.visible = false),
           (this.visionResult.distance = Infinity),
           this.visionResult)
@@ -935,6 +941,7 @@ export class SimpleEnemyAI implements EnemyAIController {
             blinkBlocked,
             Boolean(this.hasActiveTraits && this.traits.omniVision),
             Boolean(this.hasActiveTraits && this.traits.xrayVision),
+            isBlind,
           );
 
     const playerIgnoredUnreachable =
@@ -944,9 +951,14 @@ export class SimpleEnemyAI implements EnemyAIController {
         UNREACHABLE_SPOT_RADIUS_SQ &&
       !isPlayerReachable();
 
+    const activeSenseRange = player.isCrouched
+      ? this.config.senseRangeCrouch
+      : this.config.senseRangeStand;
+    const inSenseRadius = activeSenseRange > 0 && vision.distance <= activeSenseRange;
     const farBlind =
       this.hasActiveTraits &&
       Boolean(this.traits.farSightOnly) &&
+      !inSenseRadius &&
       vision.visible &&
       vision.distance < 2.0;
     const rawPlayerVisible = vision.visible && !playerIgnoredUnreachable && !farBlind;
@@ -1199,14 +1211,25 @@ export class SimpleEnemyAI implements EnemyAIController {
       }
     }
 
-    const playerMoving =
-      this.lastPlayerValid &&
-      Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ) > 0.25;
+    let rawPlayerSpeed = 0;
+    if (Number.isFinite(player.posX) && Number.isFinite(player.posZ) && dt > 1e-4) {
+      if (this.prevRawPlayerValid) {
+        rawPlayerSpeed = Math.hypot(
+          player.posX - this.prevRawPlayerX,
+          player.posZ - this.prevRawPlayerZ,
+        ) / dt;
+      }
+      this.prevRawPlayerX = player.posX;
+      this.prevRawPlayerZ = player.posZ;
+      this.prevRawPlayerValid = true;
+    }
     const freezeByStillness =
       this.hasActiveTraits &&
       Boolean(this.traits.stalkerFreeze) &&
       !player.isHidden &&
-      !playerMoving;
+      this.prevRawPlayerValid &&
+      rawPlayerSpeed <= 0.25 &&
+      (this.state !== 'patrol' || rawPlayerVisible);
     this.isFrozenByGaze = Boolean(
       (this.hasActiveTraits && this.traits.freezeWhenWatched && watchedByPlayer) ||
         freezeByStillness,
@@ -1237,7 +1260,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     } else if (this.state === 'chase') {
       this.updateChase(dt, player, backstabMult);
     } else if (this.state === 'search') {
-      this.updateSearch(dt);
+      this.updateSearch(dt, backstabMult);
     } else {
       this.updatePatrol(dt, backstabMult);
     }
@@ -1421,7 +1444,7 @@ export class SimpleEnemyAI implements EnemyAIController {
           this.gazeResult.eyeYawOffset = clamp(diff, -0.56, 0.56);
         }
       }
-      if (this.traits.mirrorGaze && Number.isFinite(player.lookYaw)) {
+      if (this.traits.mirrorGaze && this.state !== 'chase' && Number.isFinite(player.lookYaw)) {
         const mdx = player.posX - this.x;
         const mdz = player.posZ - this.z;
         if (mdx * mdx + mdz * mdz <= 8.0 * 8.0) {
@@ -1652,7 +1675,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     }
   }
 
-  private updateSearch(dt: number): void {
+  private updateSearch(dt: number, backstabMult = 1): void {
     const waitDuration = this.sawPlayerHide
       ? Math.max(3.8, this.config.searchDuration)
       : this.config.searchDuration;
@@ -1669,7 +1692,7 @@ export class SimpleEnemyAI implements EnemyAIController {
           this.lastKnownX,
           this.lastKnownZ,
           this.lastKnownY,
-          this.config.searchSpeed,
+          this.config.searchSpeed * backstabMult,
           this.config.turnRateSearch,
           this.config.navRepathSearch,
           dt,
@@ -2198,7 +2221,15 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.posScratch.y = resolveY;
     this.posScratch.z = candZ;
 
-    resolveEnemyCollisions(this.posScratch, this.colliders, this.nearbyColliders, this.config);
+    const ignoreDoors =
+      this.hasActiveTraits && this.traits.ghostWalk ? this.doorColliders : undefined;
+    resolveEnemyCollisions(
+      this.posScratch,
+      this.colliders,
+      this.nearbyColliders,
+      this.config,
+      ignoreDoors,
+    );
 
     // Final support verification after resolution; refuse to step off sheer balcony ledges
     const nextSupportY = findEnemySupportY(
@@ -2473,7 +2504,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         : hasVisualLock && Number.isFinite(visibleDist)
           ? clamp(1 - (visibleDist - 0.6) / 1.8, 0, 1)
           : 0;
-    const visualCanAttack = hasVisualLock && this.lastCanAttack;
+    const visualCanAttack = (hasVisualLock || (isBlind && this.state !== 'patrol')) && this.lastCanAttack;
     const eyeBlinkOut = isBlind ? 1 : this.gazeResult.eyeBlink;
     const tiredOut =
       this.hasActiveTraits && this.traits.sleepy

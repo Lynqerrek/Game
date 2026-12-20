@@ -18,6 +18,7 @@ import { createModEventBus, ModEventBus } from '../modding/events';
 import {
   buildEnemyMeshForBlueprint,
   createEnemyAIFromBlueprint,
+  type CustomEnemyBlueprint,
 } from '../modding/aiFactory';
 import { composeMods, GameMod, ModRuntimeContext, ModSceneContext } from '../modding/registry';
 import { EnemyAIState, SimpleEnemyAI } from '../ai/SimpleEnemyAI';
@@ -30,6 +31,7 @@ import type {
   SimpleEnemyAIOptions,
 } from '../ai/types';
 import { buildEnemyMesh, EnemyMeshHandle } from '../scene/enemyMesh';
+import { getMap, type MapDefinition } from '../scene/maps';
 import { ScenePropDescriptor } from '../scene/propRegistry';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ColliderBox, ControllerState } from '../types';
@@ -130,6 +132,8 @@ export interface ModTelemetrySnapshot {
 export interface WorldEngineOptions {
   mods?: readonly GameMod[];
   config?: ModConfigOverrides;
+  map?: MapDefinition;
+  mapId?: string;
   sceneLayout?: readonly ScenePropDescriptor[];
   includeArena?: boolean;
   extendScene?: (ctx: ModSceneContext) => void;
@@ -145,11 +149,15 @@ export interface WorldEngineHandle {
   enemyAI: EnemyAIController;
   enemyMesh: EnemyMeshHandle;
   extraAIs: readonly EnemyAIController[];
+  mapId: string;
   events: ModEventBus;
   services: Map<string, unknown>;
   config: ResolvedWorldConfig;
   getContext: () => ModRuntimeContext;
   emitNoise: (x: number, z: number, options?: EnemyNoiseOptions) => boolean;
+  spawnAI: (spec: CustomEnemyBlueprint) => EnemyAIController;
+  removeAI: (id: string) => boolean;
+  clearExtraAIs: () => void;
   setAiEnabled: (enabled: boolean) => void;
   isAiEnabled: () => boolean;
   toggleAi: () => boolean;
@@ -185,6 +193,32 @@ export function createWorldEngine(
   const events = createModEventBus();
   const services = new Map<string, unknown>();
   const { config } = composed;
+  const resolvedMap =
+    options.map ?? composed.map ?? getMap(options.mapId ?? composed.mapId ?? config.mapId);
+  const activeMapId = resolvedMap?.id ?? options.mapId ?? composed.mapId ?? config.mapId ?? 'default-arena';
+  config.mapId = activeMapId;
+  if (resolvedMap && resolvedMap.id !== 'default-arena') {
+    if (resolvedMap.playerSpawn) {
+      config.spawn = { ...config.spawn, ...resolvedMap.playerSpawn };
+    }
+    if (resolvedMap.arenaMin !== undefined) config.ai.arenaMin = resolvedMap.arenaMin;
+    if (resolvedMap.arenaMax !== undefined) config.ai.arenaMax = resolvedMap.arenaMax;
+    if (resolvedMap.waypoints && resolvedMap.waypoints.length > 0) {
+      config.ai.waypoints = [...resolvedMap.waypoints];
+    }
+    if (resolvedMap.lighting) {
+      config.lighting = {
+        ...config.lighting,
+        ...resolvedMap.lighting,
+        keyLight: resolvedMap.lighting.keyLight
+          ? { ...config.lighting.keyLight, ...resolvedMap.lighting.keyLight }
+          : config.lighting.keyLight,
+        rimLight: resolvedMap.lighting.rimLight
+          ? { ...config.lighting.rimLight, ...resolvedMap.lighting.rimLight }
+          : config.lighting.rimLight,
+      };
+    }
+  }
   const prevConstants = { ...CONTROLLER_CONSTANTS };
   applyControllerConstants(config.constants);
 
@@ -329,6 +363,7 @@ export function createWorldEngine(
   viewModelScene.add(viewModelCamera);
 
   const built = buildMovementTestScene(scene, renderer, {
+    map: resolvedMap,
     layout: options.sceneLayout ?? composed.sceneLayout,
     includeArena: options.includeArena ?? composed.includeArena,
     extendScene:
@@ -426,8 +461,12 @@ export function createWorldEngine(
     lastZ: number;
     lastGazeYaw: number;
   }> = [];
-  for (let i = 0; i < composed.extraAIs.length; i++) {
-    const bp = composed.extraAIs[i];
+  const initialBlueprints: CustomEnemyBlueprint[] = [
+    ...composed.extraAIs,
+    ...(resolvedMap?.aiSpawns ?? []),
+  ];
+  for (let i = 0; i < initialBlueprints.length; i++) {
+    const bp = initialBlueprints[i];
     const exMesh = buildEnemyMeshForBlueprint(
       scene,
       bp,
@@ -531,9 +570,9 @@ export function createWorldEngine(
   let prevHardLanding = false;
   let lastAiSnapshot: EnemyAISnapshot | null = null;
   const lastExtraSnapshots: Array<EnemyAISnapshot | null> = extraEntries.map(() => null);
-  const extraAIList: readonly EnemyAIController[] = extraEntries.map((e) => e.ai);
-  const extraMeshList: readonly EnemyMeshHandle[] = extraEntries.map((e) => e.mesh);
-  const allAIList: readonly EnemyAIController[] = [enemyAI, ...extraAIList];
+  const extraAIList: EnemyAIController[] = extraEntries.map((e) => e.ai);
+  const extraMeshList: EnemyMeshHandle[] = extraEntries.map((e) => e.mesh);
+  const allAIList: EnemyAIController[] = [enemyAI, ...extraAIList];
   const impactBuffer: DropImpactEvent[] = [];
   const frameProjScreenMat = new THREE.Matrix4();
   const frameFrustum = new THREE.Frustum();
@@ -1404,8 +1443,10 @@ export function createWorldEngine(
     let attackerSnap: EnemyAISnapshot | null =
       aiSnapshot.enabled &&
       !aiSnapshot.ghostMode &&
-      aiSnapshot.state === 'chase' &&
-      aiSnapshot.canAttack
+      aiSnapshot.canAttack &&
+      (aiSnapshot.state === 'chase' ||
+        aiSnapshot.state === 'search' ||
+        Boolean(aiSnapshot.traits?.includes('blind')))
         ? aiSnapshot
         : null;
     let attackerEyeHeight = liveAiCfg.eyeHeight;
@@ -1446,13 +1487,19 @@ export function createWorldEngine(
         if (exSnap.state === 'chase') {
           anyChasing = true;
           highestState = 'chase';
-          if (exSnap.canAttack && !attackerSnap) {
-            attackerSnap = exSnap;
-            attackerEyeHeight = exCfg.eyeHeight;
-            attackerMeshRef = ex.mesh;
-          }
         } else if (exSnap.state === 'search' && highestState !== 'chase') {
           highestState = 'search';
+        }
+        if (
+          exSnap.canAttack &&
+          !attackerSnap &&
+          (exSnap.state === 'chase' ||
+            exSnap.state === 'search' ||
+            Boolean(exSnap.traits?.includes('blind')))
+        ) {
+          attackerSnap = exSnap;
+          attackerEyeHeight = exCfg.eyeHeight;
+          attackerMeshRef = ex.mesh;
         }
         if (exSnap.canAttack) anyCanAttack = true;
       }
@@ -2345,16 +2392,103 @@ export function createWorldEngine(
 
   frameId = requestAnimationFrame(tick);
 
+  const removeAI = (id: string): boolean => {
+    const idx = extraEntries.findIndex((e) => e.ai.getId?.() === id);
+    if (idx < 0) return false;
+    const [removed] = extraEntries.splice(idx, 1);
+    removed.mesh.dispose();
+    sawHideMemory.delete(removed.ai);
+    hideWaitTimer.delete(removed.ai);
+    hideWaitTarget.delete(removed.ai);
+    hideStandPose.delete(removed.ai);
+    hideFakeCheckCooldown.delete(removed.ai);
+    hideLeavePose.delete(removed.ai);
+    hidePathNudge.delete(removed.ai);
+    if (caughtAttackerMesh === removed.mesh) {
+      caughtAttackerMesh = null;
+    }
+    lastExtraSnapshots.splice(idx, 1);
+    extraAIList.splice(idx, 1);
+    extraMeshList.splice(idx, 1);
+    const allIdx = allAIList.indexOf(removed.ai);
+    if (allIdx >= 0) allAIList.splice(allIdx, 1);
+    return true;
+  };
+
+  const spawnAI = (spec: CustomEnemyBlueprint): EnemyAIController => {
+    if (spec.id) {
+      removeAI(spec.id);
+    }
+    const exMesh = buildEnemyMeshForBlueprint(
+      scene,
+      spec,
+      aiCfg.sightRangeStand,
+      aiCfg.fovHalfAngleRad,
+    );
+    const exAI = createEnemyAIFromBlueprint(built.colliders, built.doors, exMesh, spec, {
+      enabled: enemyAI.isEnabled(),
+      ghostMode: enemyAI.isGhostMode(),
+      waypoints: aiCfg.waypoints,
+      arenaMin: aiCfg.arenaMin,
+      arenaMax: aiCfg.arenaMax,
+      navCellSize: aiCfg.navCellSize,
+    });
+    const exPos = exAI.getPosition();
+    extraEntries.push({
+      ai: exAI,
+      mesh: exMesh,
+      lastX: exPos.x,
+      lastY: exPos.y,
+      lastZ: exPos.z,
+      lastGazeYaw: exPos.yaw,
+    });
+    lastExtraSnapshots.push(null);
+    extraAIList.push(exAI);
+    extraMeshList.push(exMesh);
+    allAIList.push(exAI);
+    return exAI;
+  };
+
+  const clearExtraAIs = () => {
+    while (extraEntries.length > 0) {
+      const target = extraEntries[extraEntries.length - 1];
+      const id = target.ai.getId?.();
+      if (id) {
+        removeAI(id);
+      } else {
+        extraEntries.pop();
+        target.mesh.dispose();
+        sawHideMemory.delete(target.ai);
+        hideWaitTimer.delete(target.ai);
+        hideWaitTarget.delete(target.ai);
+        hideStandPose.delete(target.ai);
+        hideFakeCheckCooldown.delete(target.ai);
+        hideLeavePose.delete(target.ai);
+        hidePathNudge.delete(target.ai);
+        if (caughtAttackerMesh === target.mesh) caughtAttackerMesh = null;
+        lastExtraSnapshots.pop();
+        extraAIList.pop();
+        extraMeshList.pop();
+        const allIdx = allAIList.indexOf(target.ai);
+        if (allIdx >= 0) allAIList.splice(allIdx, 1);
+      }
+    }
+  };
+
   return {
     controller,
     enemyAI,
     enemyMesh,
     extraAIs: extraAIList,
+    mapId: activeMapId,
     events,
     services,
     config,
     getContext: () => modContext,
     emitNoise,
+    spawnAI,
+    removeAI,
+    clearExtraAIs,
     setAiEnabled: (enabled: boolean) => {
       enemyAI.setEnabled(enabled);
       for (let i = 0; i < extraEntries.length; i++) extraEntries[i].ai.setEnabled(enabled);

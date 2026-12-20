@@ -10,10 +10,16 @@ This document is the exhaustive, source-verified reference for everything you ca
 
 1. [Unified Mod Runner & Storage](#1-unified-mod-runner--storage)
 2. [Live JavaScript Modding SDK (`api` & `THREE`)](#2-live-javascript-modding-sdk-api--three)
+   - [`api.ai` (including live `spawn` / `remove`)](#apiai)
+   - [`api.menu` (Moddable Main Menu)](#apimenu)
+   - [`api.maps` (Data-Driven Map System)](#apimaps)
+   - [`api.ui` (High-Level UI Builder)](#apiui)
 3. [Browser Console / Global Access](#3-browser-console--global-access)
 4. [Event Bus (`EngineEventMap`)](#4-event-bus-engineeventmap)
 5. [Custom UI & Overlays](#5-custom-ui--overlays)
 6. [JSON Mod Pack Schema & Validation Rules](#6-json-mod-pack-schema--validation-rules)
+   - [Main Menu Config (`MainMenuConfig`)](#mainmenuconfig)
+   - [Map System (`MapDefinition`, `BUILTIN_MAPS`)](#mapdefinition--builtin_maps)
 7. [Complete Default Config Tables](#7-complete-default-config-tables)
    - [All 79 `DEFAULT_CONTROLLER_CONSTANTS`](#all-79-default_controller_constants)
    - [All `DEFAULT_AI_CONFIG` & `DEFAULT_WAYPOINTS`](#all-default_ai_config--default_waypoints)
@@ -30,32 +36,39 @@ This document is the exhaustive, source-verified reference for everything you ca
 10. [TypeScript Engine SDK (`src/engine/modding`)](#10-typescript-engine-sdk-srcenginemodding)
 11. [Raw `api.ctx` & Engine TypeScript Interfaces](#11-raw-apictx--engine-typescript-interfaces)
 12. [Minimal Copy-Paste Boilerplates](#12-minimal-copy-paste-boilerplates)
-13. [Notes & Current Limitations](#13-notes--current-limitations)
+13. [Trait Behavior Notes & Current Limitations](#13-trait-behavior-notes--current-limitations)
 
 ---
 
 ## 1. Unified Mod Runner & Storage
 
-Press **`M`** in-game to open the **Mod Runner**. It has two tabs:
+Press **`M`** in-game to open the **Mod Runner**. It has **four tabs**:
 
 - **Runner**
-  - Single editor that **auto-detects format**: valid JSON starting with `{` or `[` is treated as a **JSON Mod Pack**; everything else runs as a **JavaScript mod** with `(api, THREE)` injected.
-  - **Keyboard shortcut:** Press `Ctrl+Enter` inside the editor to save and run/apply immediately.
-  - **User Mods list:** Combines all saved JS mods and custom JSON packs with enable/disable, run/stop, edit, export, and delete controls.
-  - **Built-in Packs:** Includes all 17 non-cheat `BUILTIN_MOD_PACKS`. Click `⧉` to copy any pack's JSON directly into the editor to remix it.
-  - **Search/Filter**, **Import** (`.js` / `.json` files), **Export**, **Disable All**, and **Reload Engine**.
+  - Single editor (`560px` wide, resizable textarea with line/character counter) that **auto-detects format**: valid JSON starting with `{` or `[` is treated as a **JSON Mod Pack**; everything else runs as a **JavaScript mod** with `(api, THREE)` injected.
+  - **Starter Templates strip:** One-click templates for **UI Panel**, **Main Menu**, **Custom Map**, **Spawn AI**, and **HUD Overlay**.
+  - **Keyboard shortcuts:** `Tab` inserts two spaces; `Ctrl+Enter` (`Cmd+Enter`) saves and runs/applies immediately.
+  - **User Mods list:** Combines all saved JS mods and custom JSON packs with enable/disable, run/stop, edit, and delete controls.
+  - **Built-in Packs:** Includes all built-in `BUILTIN_MOD_PACKS`. Click `⧉` to copy any pack's JSON directly into the editor to remix it.
+  - **Search/Filter**, **Import** (`.js` / `.json` files), **Export All**, **Disable All**, and **Reload Engine**.
+- **Maps & Menu**
+  - Live **Map Switcher** displaying all built-in and mod-registered maps (`default-arena`, `asylum-hallway`, plus any registered via `api.maps.register(...)`).
+  - Live **Main Menu** preview toggle and quick editors for `title`, `subtitle`, `playLabel`, `showMapSelect`, and `showModsButton`, plus a shortcut to load the Main Menu starter script.
+- **API Docs**
+  - Searchable in-game reference generated from `MOD_API_REFERENCE` with one-click **Copy** buttons for every signature.
 - **Console**
   - Displays `api.log(...)`, `api.warn(...)`, key-handler errors, tick errors, cleanup warnings, and runtime exceptions (ring buffer capped at **150 entries**).
-  - Includes a Clear button.
+  - Includes **level filters** (`all` / `error` / `warn` / `log`), an error count badge on the tab, and a Clear button.
 
 ### Automatic Lifecycle & Cleanup
 
 When a JavaScript mod is stopped, edited, disabled, or reloaded:
 - Every function passed to `api.onCleanup(fn)` runs in **reverse (LIFO) order**.
 - If your script returns a function (`return () => { ... }`), that cleanup runs first.
-- All listeners registered via `api.keys.onKey(...)`, `api.events.on(...)`, `api.events.once(...)`, and `api.loop.onTick(...)` are unsubscribed.
+- All listeners registered via `api.keys.onKey(...)`, `api.events.on(...)`, `api.events.once(...)`, `api.menu.onPlay(...)`, `api.menu.onButton(...)`, and `api.loop.onTick(...)` are unsubscribed.
 - All boxes spawned via `api.world.spawnBox(...)` are removed from the scene, their geometries/materials disposed, and their colliders removed.
-- All DOM roots mounted via `api.hud.mount(...)` and `<style>` tags added via `api.hud.addStyle(...)` are removed.
+- All AIs spawned via `api.ai.spawn(...)` are despawned and their meshes disposed.
+- All DOM roots mounted via `api.hud.mount(...)` / `api.ui.panel(...)` / `api.ui.modal(...)` and `<style>` tags added via `api.hud.addStyle(...)` / `api.ui.theme(...)` are removed.
 - All overlays added via `api.hud.addOverlay(...)` / `api.hud.setOverlays(...)` owned by that script are removed.
 
 ### `localStorage` Keys
@@ -109,6 +122,9 @@ So `api` (type `ModScriptApi`) and `THREE` (Three.js module namespace) are alway
 
 | Method | Signature | Description |
 |---|---|---|
+| `spawn` | `(spec: SpawnAiSpec) => { id: string; controller: EnemyAIController; remove: () => void }` | Spawns a new AI live in the scene (preset, traits, spawn coords, waypoints). Auto-removed when the script stops. |
+| `remove` | `(id: string) => boolean` | Despawns a specific extra AI by `id` and disposes its mesh. |
+| `clearSpawned` | `() => void` | Removes all AIs spawned by this script. |
 | `list` | `() => RuntimeAiInfo[]` | Returns info for every active AI: `{ id, label, state, x, y, z, yaw, dist, controller, snapshot }`. |
 | `getNearest` | `() => RuntimeAiInfo \| null` | Returns closest active AI to player (by XZ distance) or `null`. |
 | `setState` | `(state: EnemyAIState, id?: string) => void` | Forces `'disabled' \| 'patrol' \| 'search' \| 'chase'` on one AI or all AIs. |
@@ -122,6 +138,85 @@ So `api` (type `ModScriptApi`) and `THREE` (Three.js module namespace) are alway
 | `bringAllToPlayer` | `() => void` | Moves all active AIs near the player. |
 | `emitNoise` | `(x: number, z: number, options?: EnemyNoiseOptions) => boolean` | Emits a sound event at `(x, z)`. Returns `true` if any AI heard it. |
 | `pingNoiseAtPlayer` | `(loudness?: number, radius?: number) => boolean` | Emits a noise event at the player's current position. |
+
+`SpawnAiSpec` accepts all `CustomEnemyBlueprint` fields plus shorthand `x`, `z`, `yaw`:
+
+```ts
+type SpawnAiSpec = Partial<CustomEnemyBlueprint> & {
+  preset?: EnemyAIPresetId;
+  traits?: EnemyTraits;
+  x?: number;
+  z?: number;
+  yaw?: number;
+  waypoints?: readonly EnemyWaypoint[];
+};
+```
+
+### `api.menu`
+
+| Method | Signature | Description |
+|---|---|---|
+| `show` | `() => void` | Opens the Main Menu overlay and releases pointer lock. |
+| `hide` | `() => void` | Closes the Main Menu overlay. |
+| `isOpen` | `() => boolean` | Returns whether the Main Menu is currently visible. |
+| `getConfig` | `() => Readonly<MainMenuConfig>` | Reads the active Main Menu configuration. |
+| `setConfig` | `(patch: Partial<MainMenuConfig>) => void` | Live-updates title, subtitle, colors, background image, buttons, etc. |
+| `setButtons` | `(buttons: readonly MainMenuButton[]) => void` | Replaces `extraButtons` on the Main Menu. |
+| `onPlay` | `(handler: () => void) => () => void` | Subscribes to Play button clicks (auto-cleaned on stop). |
+| `onButton` | `(buttonId: string, handler: () => void) => () => void` | Subscribes to a custom button click by `id` (auto-cleaned on stop). |
+
+### `api.maps`
+
+| Method | Signature | Description |
+|---|---|---|
+| `list` | `() => MapDefinition[]` | Lists all built-in and custom registered maps. |
+| `getCurrentId` | `() => string` | Returns the ID of the currently loaded map (e.g. `'default-arena'`). |
+| `load` | `(mapOrId: string \| MapDefinition) => void` | Switches to a registered map ID or registers and loads a `MapDefinition` directly (reloads the engine cleanly). |
+| `register` | `(map: MapDefinition) => () => void` | Registers a custom map into the map registry; returns an unregister function. |
+| `unregister` | `(id: string) => void` | Removes a custom map from the registry (built-in maps cannot be removed). |
+
+### `api.ui`
+
+High-level, auto-cleaned, pointer-lock-aware UI builder matching the game's gothic theme (with `'gothic'`, `'minimal'`, and `'neon'` themes). No raw HTML or manual event wiring required.
+
+| Method | Signature | Description |
+|---|---|---|
+| `panel` | `(opts?: UiPanelOptions) => UiPanelHandle` | Creates a draggable, collapsible, optionally closable floating panel. |
+| `modal` | `(opts: UiModalOptions) => UiModalHandle` | Opens a centered backdrop dialog with custom buttons (auto-releases pointer lock). |
+| `confirm` | `(message: string, opts?) => Promise<boolean>` | Non-blocking in-game confirmation dialog. |
+| `prompt` | `(message: string, opts?) => Promise<string \| null>` | Non-blocking in-game text input dialog (`Enter` submits, `Esc` cancels). |
+| `toast` | `(message: string, durationMs?: number) => void` | Alias for `api.hud.notify(...)`. |
+| `theme` | `(overrides: UiThemeOverrides) => void` | Overrides `--gmui-surface`, `--gmui-border`, `--gmui-accent`, `--gmui-text`, `--gmui-muted`, and `--gmui-radius` for this script's panels/modals. |
+
+`UiPanelOptions`:
+
+```ts
+interface UiPanelOptions {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  anchor?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center';
+  x?: number;                    // Pixel offset from anchor (default 16)
+  y?: number;                    // Pixel offset from anchor (default 16)
+  width?: number;                // Default 250
+  draggable?: boolean;           // Default true
+  collapsible?: boolean;         // Default true
+  closable?: boolean;            // Default false
+  open?: boolean;                // Default true
+  releasePointerOnOpen?: boolean;
+  theme?: 'gothic' | 'minimal' | 'neon';
+  zIndex?: number;               // Default 38
+  onClose?: () => void;
+}
+```
+
+`UiPanelHandle` methods:
+- Lifecycle: `.el`, `.body`, `.show()`, `.hide()`, `.toggleOpen()`, `.isOpen()`, `.setTitle(t)`, `.clear()`, `.remove()`
+- Readouts: `.text(content, { muted?, color?, mono? }) -> { el, setText }`, `.stat(label, value?, { color? }) -> { el, set }`, `.bar(label, { value?, max?, color? }) -> { el, set(v, max?) }`, `.divider()`
+- Controls: `.button(label, onClick, { variant?: 'primary'|'secondary'|'danger', accent?, fullWidth? }) -> { el, setLabel, setDisabled }`, `.toggle(label, initial, onChange?) -> { el, get, set }`, `.slider(label, { min, max, step?, value?, suffix?, onChange? }) -> { el, get, set }`, `.select(label, options, initial?, onChange?) -> { el, get, set }`, `.input(label, { value?, placeholder?, onChange?, onEnter? }) -> { el, get, set }`
+- Layout: `.row((r) => { ... })` places controls side-by-side inside a horizontal flex row.
+
+
 
 ### `api.world`
 
@@ -244,15 +339,19 @@ export interface EngineEventMap {
 
 ## 5. Custom UI & Overlays
 
-You have two ways to build UI:
+You have **three** ways to build UI:
 
-1. **Unlimited Freeform UI (`api.hud.mount` + `api.hud.addStyle` + `api.hud.releasePointer`)**
-   - Full HTML, CSS, SVG, `<canvas>`, Web Audio, draggable panels, radial menus, custom HUDs, custom crosshairs, debug inspectors, mini-games—no layout or styling restrictions.
+1. **High-Level UI Builder (`api.ui` — Recommended for JS mods)**
+   - Build themed, draggable, collapsible panels, buttons, sliders, toggles, selects, inputs, stat readouts, progress bars, and pointer-safe `modal` / `confirm` / `prompt` dialogs in a few lines of JS.
+   - Everything auto-cleans up when the mod stops. See [`api.ui`](#apiui) above.
+2. **Unlimited Freeform UI (`api.hud.mount` + `api.hud.addStyle` + `api.hud.releasePointer`)**
+   - Full HTML, CSS, SVG, `<canvas>`, Web Audio, custom menus, radial wheels, mini-games—no layout or styling restrictions.
    - `mount()` creates a fixed full-viewport container with `pointer-events: none` and `z-index: 35`. Give interactive elements `pointer-events: auto`.
    - Call `api.hud.releasePointer()` when opening interactive menus or panels.
-2. **Declarative Overlays (`config.overlays` in JSON or `api.hud.addOverlay` in JS)**
+3. **Declarative Overlays (`config.overlays` in JSON or `api.hud.addOverlay` in JS)**
    - Maximum **64** elements in JSON packs.
    - Merging rule: overlays are keyed by `id` (later mods overwrite an existing element with the same `id`).
+   - Supported template tokens in `text`: `{state}`, `{dist}`, `{x}`, `{y}`, `{z}`, `{speed}`, `{fps}`, `{battery}`, `{aiCount}`, `{mods}`, `{posture}`, `{flashlight}`, `{map}`.
 
 ### `CustomOverlayElement` Schema
 
@@ -260,21 +359,28 @@ You have two ways to build UI:
 |---|---|---|
 | `id` | `string` *(required)* | Non-empty unique identifier. |
 | `type` | `CustomOverlayType` *(required)* | `'text' \| 'badge' \| 'bar' \| 'box' \| 'crosshair' \| 'radar' \| 'image' \| 'button'` |
-| `text` | `string` | Static label/text. |
+| `text` | `string` | Static label/text (supports `{tokens}` listed above). |
 | `bind` | `CustomOverlayBind` | `'aiState' \| 'aiDistance' \| 'aiCount' \| 'playerPos' \| 'playerSpeed' \| 'fps' \| 'battery' \| 'posture' \| 'modsCount' \| 'flashlight'` |
 | `anchor` | `CustomOverlayAnchor` | `'top-left' \| 'top-center' \| 'top-right' \| 'center' \| 'bottom-left' \| 'bottom-center' \| 'bottom-right' \| 'custom'` |
-| `x`, `y` | `number` | Position for `anchor: 'custom'` (finite numbers). |
+| `x`, `y` | `number` | Position percentage (`0..100`) for `anchor: 'custom'`. |
 | `offsetX`, `offsetY` | `number` | Pixel offsets from anchor. |
 | `color`, `background`, `borderColor` | `string` | CSS color strings. |
 | `opacity` | `number` | Element opacity. |
 | `fontSize` | `number` | Font size in px. |
+| `fontFamily` | `string` | `'fell' \| 'mono' \| 'sans'` |
+| `letterSpacing` | `number` | Letter spacing in px. |
+| `textAlign` | `string` | `'left' \| 'center' \| 'right'` |
 | `width`, `height` | `number` | Dimensions in px. |
 | `padding`, `borderRadius` | `number` | Box spacing/rounding in px. |
+| `zIndex` | `number` | Clamped layer order (`0..100`). |
+| `backdropBlur` | `boolean` | Enables `backdrop-filter: blur(8px)`. |
+| `shadow` | `boolean` | Adds soft drop shadow. |
+| `pulse` | `boolean` | Applies pulsing alert animation. |
 | `barValue`, `barMax` | `number` | Values for `type: 'bar'`. |
 | `imageUrl` | `string` | Must be `https://`, `http://`, or a local `/` path (not `//`). |
 | `crosshairShape` | `string` | `'dot' \| 'plus' \| 'circle' \| 'diamond' \| 'brackets'` |
-| `action` | `CustomOverlayAction` | `'pingNoise' \| 'toggleFlashlight' \| 'toggleNoclip' \| 'toggleGodMode' \| 'toggleInvisible' \| 'toggleFullbright' \| 'toggleFreezeAIs' \| 'toggleAiEsp' \| 'toggleMinimap' \| 'teleportSpawn' \| 'tpToNearestAi' \| 'bringAiHere' \| 'forceChase' \| 'forceSearch' \| 'forcePatrol' \| 'resetAIs' \| 'toggleGhost' \| 'toggleAi' \| 'toggleMods'` |
-| `visibleWhen` | `string` | `'always' \| 'chase' \| 'search' \| 'patrol' \| 'hidden' \| 'crouched'` |
+| `action` | `CustomOverlayAction` | `'pingNoise' \| 'toggleFlashlight' \| 'toggleNoclip' \| 'toggleGodMode' \| 'toggleInvisible' \| 'toggleFullbright' \| 'toggleFreezeAIs' \| 'toggleAiEsp' \| 'toggleMinimap' \| 'teleportSpawn' \| 'tpToNearestAi' \| 'bringAiHere' \| 'forceChase' \| 'forceSearch' \| 'forcePatrol' \| 'resetAIs' \| 'toggleGhost' \| 'toggleAi' \| 'toggleMods' \| 'openMenu' \| 'closeMenu'` |
+| `visibleWhen` | `string` | `'always' \| 'chase' \| 'search' \| 'patrol' \| 'hidden' \| 'crouched' \| 'standing' \| 'holdingItem' \| 'inRange' \| 'aiDisabled' \| 'ghost'` |
 
 ---
 
@@ -284,14 +390,88 @@ You have two ways to build UI:
 
 ```ts
 interface ModPackDescriptor {
-  id: string;                             // Required, non-empty string
-  name: string;                           // Required, non-empty string
-  description: string;                    // Optional (defaults to "")
+  id: string;                                // Required, non-empty string
+  name: string;                              // Required, non-empty string
+  description: string;                       // Optional (defaults to "")
   category: 'Replace AI' | 'Extra AI' | 'Visuals' | 'Gameplay' | 'Custom'; // Optional (defaults to 'Custom')
   enabledByDefault?: boolean;
-  config?: ModConfigOverrides;
-  replaceAI?: CustomEnemyBlueprint;       // Replaces the primary enemy AI
+  mapId?: string;                            // Optional default map ID to load
+  map?: MapDefinition;                       // Optional custom map embedded in the pack
+  config?: ModConfigOverrides;               // Supports mainMenu & mapId
+  replaceAI?: CustomEnemyBlueprint;          // Replaces the primary enemy AI
   extraAIs?: readonly CustomEnemyBlueprint[]; // Adds additional AIs
+}
+```
+
+### `MainMenuConfig`
+
+Used inside `config.mainMenu` (JSON/TS) or `api.menu.setConfig(patch)` (JS):
+
+```ts
+interface MainMenuButton {
+  id: string;
+  label: string;
+  action?: CustomOverlayAction; // Optional built-in action triggered on click
+  accent?: string;              // Optional CSS border/text color
+}
+
+interface MainMenuConfig {
+  enabled: boolean;             // Default false (vanilla boots straight into gameplay)
+  title: string;                // Default 'Game'
+  subtitle: string;             // Default ''
+  footerText: string;           // Default ''
+  backgroundColor: number;      // Default 0x090b10
+  backgroundOpacity: number;    // 0..1 (default 0.82)
+  backgroundImageUrl: string;   // Optional http(s):// or / path
+  accentColor: number;          // Default 0xd9b378
+  textColor: number;            // Default 0xf1f5f9
+  playLabel: string;            // Default 'Play'
+  showPlayButton: boolean;      // Default true
+  showMapSelect: boolean;       // Default true
+  showModsButton: boolean;      // Default true
+  extraButtons: MainMenuButton[];
+}
+```
+
+### `MapDefinition` & `BUILTIN_MAPS`
+
+Built-in maps exported from `src/engine/scene/maps.ts` (and `src/engine/modding`):
+- `'default-arena'` — **Test Arena** (classic 30×30 arena with stairs, balcony, vault wall, and all default hiding props).
+- `'asylum-hallway'` — **Asylum Hallway** (enclosed corridor ward with side cells, beds, lockers, waypoints, and pools of light).
+
+Registry functions: `BUILTIN_MAPS`, `registerMap(map)`, `unregisterMap(id)`, `getMap(id)`, `listMaps()`, `clearCustomMaps()`.
+
+```ts
+interface MapBlock {
+  cx: number; cy?: number; cz: number;
+  sx: number; sy: number; sz: number;
+  color?: number; roughness?: number; metalness?: number;
+  material?: 'wall' | 'floor' | 'step' | 'wood';
+  castShadow?: boolean; receiveShadow?: boolean;
+  collisionMask?: ColliderBox['collisionMask'];
+  invisible?: boolean;
+}
+
+interface MapLight {
+  type?: 'point' | 'spot';
+  x: number; y: number; z: number;
+  color?: number; intensity?: number; distance?: number; decay?: number;
+}
+
+interface MapDefinition {
+  id: string; name: string; description?: string; author?: string;
+  includeArena?: boolean;        // Include default 30×30 arena geometry
+  includeDefaultProps?: boolean; // Include default hiding spots/doors/ladder/table
+  floorSize?: number; floorColor?: number;
+  ceilingHeight?: number; ceilingColor?: number;
+  arenaMin?: number; arenaMax?: number;
+  playerSpawn?: Partial<PlayerSpawnConfig>;
+  aiSpawns?: readonly CustomEnemyBlueprint[];
+  waypoints?: readonly EnemyWaypoint[];
+  lighting?: Partial<LightingConfig>;
+  blocks?: readonly MapBlock[];
+  props?: readonly ScenePropDescriptor[];
+  lights?: readonly MapLight[];
 }
 ```
 
@@ -1300,12 +1480,72 @@ export const myMod = defineMod({
 });
 ```
 
+### E. High-Level UI Panel + Live AI Spawn (JS Mod)
+
+```js
+const panel = api.ui.panel({
+  title: 'Arena Tools',
+  anchor: 'bottom-left',
+  closable: true,
+  releasePointerOnOpen: true,
+});
+
+const dist = panel.stat('Nearest AI', '--');
+panel.slider('FOV', { min: 45, max: 110, value: 75, suffix: '°', onChange: (v) => api.player.setFov(v) });
+panel.toggle('AI ESP', false, (on) => api.hud.setEsp(on));
+panel.row((r) => {
+  r.button('Spawn AI', () => api.ai.spawn({ preset: 'blindListener', name: 'Watcher', x: 5, z: -5 }), { variant: 'primary' });
+  r.button('Main Menu', () => api.menu.show());
+});
+
+api.keys.onKey('KeyU', () => {
+  if (panel.toggleOpen()) api.hud.releasePointer();
+});
+
+api.loop.onTick(() => {
+  const ai = api.ai.getNearest();
+  dist.set(ai ? `${ai.dist.toFixed(1)}m` : '--');
+});
+```
+
+### F. Custom Map Registration & Load (JS Mod)
+
+```js
+api.maps.register({
+  id: 'my-room',
+  name: 'My Room',
+  includeArena: false,
+  includeDefaultProps: false,
+  floorSize: 20,
+  ceilingHeight: 3.6,
+  playerSpawn: { posX: 0, feetY: 0, posZ: 6, yaw: 0 },
+  blocks: [
+    { cx: 0, cy: 1.8, cz: -8, sx: 16, sy: 3.6, sz: 0.6, material: 'wall' },
+    { cx: 0, cy: 1.8, cz: 8, sx: 16, sy: 3.6, sz: 0.6, material: 'wall' },
+    { cx: -8, cy: 1.8, cz: 0, sx: 0.6, sy: 3.6, sz: 16, material: 'wall' },
+    { cx: 8, cy: 1.8, cz: 0, sx: 0.6, sy: 3.6, sz: 16, material: 'wall' },
+  ],
+  lights: [{ x: 0, y: 3.0, z: 0, color: 0xffd29d, intensity: 12, distance: 18 }],
+});
+api.maps.load('my-room'); // Reloads into the new map
+```
+
 ---
 
-## 13. Notes & Current Limitations
+## 13. Trait Behavior Notes & Current Limitations
 
+### Audited AI Trait Behavior
+- **`blind` & `bloodhound`/`senseRadius`:** Blind AIs still run proximity sense detection (`senseRangeStand` / `senseRangeCrouch`) and can attack while in `search` (or in `patrol` if colliding directly with the player), instead of requiring `chase` state or visual lock.
+- **`stalkerFreeze`:** Tracks live player movement delta rather than only visual-lock updates, and only freezes while actively hunting or visible so it never locks permanently before seeing the player.
+- **`farSightOnly`:** No longer blocks close-range `senseRadius` detection.
+- **`ghostWalk`:** Treated as intangible (`isIntangible() === true`) and phases through closed doors during collision resolution.
+- **`mirrorGaze`:** Only runs outside active `chase` so it doesn't overwrite chase facing yaw.
+- **`stalkFromBehind`:** Applies `backstabMult` during `search` as well as `chase`.
+- **`Ghost Mode` & `Disabled`:** Always prevent attacks (`canAttack === false`).
+
+### Current Limitations
 - **No sandbox on JS mods:** Scripts execute with `new Function('api', 'THREE', code)` in the page context and have full browser/DOM/Three.js access. Only run scripts you trust.
-- **No built-in asset loader helper:** There is no dedicated `api.assets.loadGLTF` / audio helper yet; you can use Three.js loaders or standard Web APIs (`fetch`, `AudioContext`, `HTMLAudioElement`, `<canvas>`) directly inside JS mods.
-- **Spawning extra AIs live:** `api.ai.*` manipulates all currently spawned AIs in real time, while adding/replacing enemy AIs (`replaceAI` / `extraAIs`) happens when the engine initializes or reloads (via JSON pack toggle + **Reload Engine**, or in a TypeScript `GameMod`).
+- **No built-in asset loader helper:** There is no dedicated `api.assets.loadGLTF` / audio helper yet; use Three.js loaders or standard Web APIs (`fetch`, `AudioContext`, `HTMLAudioElement`, `<canvas>`) directly inside JS mods.
+- **Map switching reloads the engine:** Calling `api.maps.load(...)` cleanly rebuilds the Three.js scene, colliders, lighting, and AIs for the new map (avoid calling `api.maps.load` unconditionally at script startup without checking `api.maps.getCurrentId() !== targetId`).
 - **`api.store` lifetime:** Per-script store values live in memory across script stop/re-run until the page reloads. Use `localStorage` directly if you want custom cross-reload persistence.
 - **Default AI distance discrepancy:** `DEFAULT_AI_CONFIG` in `src/engine/modding/config.ts` sets `chaseStopDistance: 0.85` and `canAttackDistance: 1.0`, whereas calling `resolveEnemyAIConfig()` directly without those fields falls back to `0.62` and `0.7`.

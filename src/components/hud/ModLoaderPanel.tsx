@@ -1,6 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   BLANK_SCRIPT_TEMPLATE,
+  type MainMenuConfig,
+  type MapDefinition,
+  MOD_API_REFERENCE,
+  MOD_SCRIPT_TEMPLATES,
   type ModLogEntry,
   type ModPackDescriptor,
   type UserModScript,
@@ -17,6 +21,13 @@ interface ModLoaderPanelProps {
   runningScriptIds: readonly string[];
   scriptErrors: Readonly<Record<string, string>>;
   scriptLogs: readonly ModLogEntry[];
+  maps: readonly MapDefinition[];
+  activeMapId: string;
+  onSelectMap: (mapId: string) => void;
+  menuOpen: boolean;
+  menuConfig: MainMenuConfig;
+  onToggleMenu: (open: boolean) => void;
+  onUpdateMenuConfig: (patch: Partial<MainMenuConfig>) => void;
   onSaveScript: (script: UserModScript, runNow?: boolean) => void;
   onToggleScript: (id: string) => void;
   onStopScript: (id: string) => void;
@@ -28,6 +39,9 @@ interface ModLoaderPanelProps {
   onResetAll: () => void;
   onApply: () => void;
 }
+
+type RunnerTab = 'runner' | 'world' | 'api' | 'console';
+type LogFilter = 'all' | 'error' | 'warn' | 'log';
 
 function detectFormat(raw: string): 'json' | 'js' {
   const trimmed = raw.trim();
@@ -50,6 +64,13 @@ export function ModLoaderPanel({
   runningScriptIds,
   scriptErrors,
   scriptLogs,
+  maps,
+  activeMapId,
+  onSelectMap,
+  menuOpen,
+  menuConfig,
+  onToggleMenu,
+  onUpdateMenuConfig,
   onSaveScript,
   onToggleScript,
   onStopScript,
@@ -62,17 +83,24 @@ export function ModLoaderPanel({
   onApply,
 }: ModLoaderPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [tab, setTab] = useState<'runner' | 'console'>('runner');
+  const [tab, setTab] = useState<RunnerTab>('runner');
   const [editingKind, setEditingKind] = useState<'js' | 'json' | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [code, setCode] = useState(BLANK_SCRIPT_TEMPLATE);
   const [status, setStatus] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  const [apiFilter, setApiFilter] = useState('');
+  const [logFilter, setLogFilter] = useState<LogFilter>('all');
 
   const enabledSet = useMemo(() => new Set(enabledIds), [enabledIds]);
   const runningSet = useMemo(() => new Set(runningScriptIds), [runningScriptIds]);
   const detected = useMemo(() => detectFormat(code), [code]);
+  const lineCount = useMemo(() => code.split('\n').length, [code]);
+  const errorCount = useMemo(
+    () => scriptLogs.filter((l) => l.level === 'error').length + Object.keys(scriptErrors).length,
+    [scriptErrors, scriptLogs],
+  );
 
   const totalActive = enabledIds.length + scripts.filter((s) => s.enabled).length;
 
@@ -112,6 +140,22 @@ export function ModLoaderPanel({
     return builtInPacks.filter((p) => `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(q));
   }, [builtInPacks, filter]);
 
+  const filteredApiGroups = useMemo(() => {
+    const q = apiFilter.trim().toLowerCase();
+    if (!q) return MOD_API_REFERENCE;
+    return MOD_API_REFERENCE.map((g) => ({
+      group: g.group,
+      items: g.items.filter((it) =>
+        `${g.group} ${it.sig} ${it.desc}`.toLowerCase().includes(q),
+      ),
+    })).filter((g) => g.items.length > 0);
+  }, [apiFilter]);
+
+  const filteredLogs = useMemo(() => {
+    if (logFilter === 'all') return scriptLogs;
+    return scriptLogs.filter((l) => l.level === logFilter);
+  }, [logFilter, scriptLogs]);
+
   if (!open) return null;
 
   const startNew = () => {
@@ -120,6 +164,17 @@ export function ModLoaderPanel({
     setName('');
     setCode(BLANK_SCRIPT_TEMPLATE);
     setStatus(null);
+    setTab('runner');
+  };
+
+  const applyTemplate = (tplId: string) => {
+    const tpl = MOD_SCRIPT_TEMPLATES.find((t) => t.id === tplId);
+    if (!tpl) return;
+    setEditingKind(null);
+    setEditingId(null);
+    setName(tpl.name);
+    setCode(tpl.code);
+    setStatus(`Loaded "${tpl.label}" template — click Run Mod.`);
     setTab('runner');
   };
 
@@ -262,6 +317,15 @@ export function ModLoaderPanel({
     }
   };
 
+  const handleCopyText = (text: string) => {
+    try {
+      void navigator.clipboard?.writeText(text);
+      setStatus(`Copied: ${text.slice(0, 40)}${text.length > 40 ? '...' : ''}`);
+    } catch {
+      setStatus('Copy unavailable in this browser.');
+    }
+  };
+
   const handleCodeKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Tab') {
       e.preventDefault();
@@ -282,14 +346,14 @@ export function ModLoaderPanel({
   return (
     <aside
       aria-label="Mod Runner"
-      className="fixed top-[min(2.4vh,2vw)] left-[min(2.4vh,2vw)] z-40 flex max-h-[89vh] w-[min(94vw,470px)] flex-col border border-white/25 bg-[#0d1017]/94 text-slate-100 shadow-2xl backdrop-blur-sm"
+      className="fixed top-[min(2.4vh,2vw)] left-[min(2.4vh,2vw)] z-50 flex max-h-[90vh] w-[min(95vw,560px)] flex-col border border-white/25 bg-[#0d1017]/95 text-slate-100 shadow-2xl backdrop-blur-md"
       onKeyDown={(e) => e.stopPropagation()}
     >
       <div className="flex items-center justify-between border-b border-white/15 px-3 py-2">
         <div>
           <h2 className="font-fell-sc text-base tracking-wider text-slate-100">Mod Runner [M]</h2>
           <p className="text-[10px] text-slate-400">
-            {totalActive === 0 ? 'Vanilla' : `${totalActive} active`} · {builtInPacks.length} packs · JS &amp; JSON
+            {totalActive === 0 ? 'Vanilla' : `${totalActive} active`} · {maps.length} maps · {builtInPacks.length} packs · JS &amp; JSON
           </p>
         </div>
         <button
@@ -301,19 +365,31 @@ export function ModLoaderPanel({
         </button>
       </div>
 
-      <div className="grid grid-cols-2 border-b border-white/15 text-[11px]">
-        {(['runner', 'console'] as const).map((t) => (
+      <div className="grid grid-cols-4 border-b border-white/15 text-[11px]">
+        {(
+          [
+            ['runner', 'Runner'],
+            ['world', `Maps & Menu`],
+            ['api', 'API Docs'],
+            ['console', `Console (${scriptLogs.length})`],
+          ] as const
+        ).map(([id, label]) => (
           <button
-            key={t}
+            key={id}
             type="button"
-            onClick={() => setTab(t)}
-            className={`font-fell-sc cursor-pointer py-1.5 tracking-wider transition-colors ${
-              tab === t
+            onClick={() => setTab(id)}
+            className={`font-fell-sc flex cursor-pointer items-center justify-center gap-1.5 py-1.5 tracking-wider transition-colors ${
+              tab === id
                 ? 'border-b-2 border-[#d9b378] bg-white/5 text-[#f0d8b2]'
                 : 'border-b border-white/5 text-slate-400 hover:text-slate-200'
             }`}
           >
-            {t === 'runner' ? 'Runner' : `Console (${scriptLogs.length})`}
+            <span>{label}</span>
+            {id === 'console' && errorCount > 0 && (
+              <span className="border border-red-400/60 bg-red-950/80 px-1 font-mono text-[9px] text-red-200">
+                {errorCount}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -321,6 +397,20 @@ export function ModLoaderPanel({
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
         {tab === 'runner' && (
           <>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[10px] tracking-wider text-slate-500 uppercase">Templates:</span>
+              {MOD_SCRIPT_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => applyTemplate(tpl.id)}
+                  className="cursor-pointer border border-white/15 bg-white/[0.03] px-2 py-0.5 text-[10px] text-slate-300 transition-colors hover:border-[#d9b378] hover:text-[#f0d8b2]"
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
@@ -341,15 +431,20 @@ export function ModLoaderPanel({
               </button>
             </div>
 
-            <textarea
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={handleCodeKeyDown}
-              rows={9}
-              spellCheck={false}
-              placeholder="Paste JS (uses `api` & `THREE`) or a JSON mod pack..."
-              className="w-full border border-white/20 bg-[#0b0e14] p-2 font-mono text-[11px] leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-[#d9b378] focus:outline-none"
-            />
+            <div className="relative">
+              <textarea
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={handleCodeKeyDown}
+                rows={12}
+                spellCheck={false}
+                placeholder="Write JS (uses `api` & `THREE`) or paste a JSON mod pack..."
+                className="w-full resize-y border border-white/20 bg-[#0b0e14] p-2.5 font-mono text-[11px] leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-[#d9b378] focus:outline-none"
+              />
+              <div className="pointer-events-none absolute right-2 bottom-2 font-mono text-[9px] text-slate-500">
+                {lineCount}L · {code.length}C
+              </div>
+            </div>
 
             {status && <div className="text-[11px] text-[#f0d8b2]">{status}</div>}
             {editingKind === 'js' && editingId && scriptErrors[editingId] && (
@@ -535,10 +630,198 @@ export function ModLoaderPanel({
           </>
         )}
 
+        {tab === 'world' && (
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-fell-sc text-sm tracking-wider text-[#f0d8b2]">
+                  Maps ({maps.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => applyTemplate('custom-map')}
+                  className="cursor-pointer border border-white/15 px-2 py-0.5 text-[10px] text-slate-300 hover:border-[#d9b378] hover:text-[#f0d8b2]"
+                >
+                  + Map Template
+                </button>
+              </div>
+              {maps.map((m) => {
+                const isActive = m.id === activeMapId;
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex items-start justify-between gap-2 border px-2.5 py-2 ${
+                      isActive
+                        ? 'border-[#d9b378]/70 bg-[#1a1f2b]/90'
+                        : 'border-white/10 bg-[#0d1017]/60'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-fell-sc text-sm text-slate-100">{m.name}</span>
+                        <span className="font-mono text-[9px] text-slate-500">{m.id}</span>
+                      </div>
+                      {m.description && (
+                        <p className="text-[10px] leading-snug text-slate-400">{m.description}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isActive}
+                      onClick={() => onSelectMap(m.id)}
+                      className={`font-fell-sc shrink-0 cursor-pointer border px-2.5 py-1 text-[10px] tracking-wider ${
+                        isActive
+                          ? 'border-[#d9b378] bg-[#d9b378]/15 text-[#f0d8b2] opacity-80'
+                          : 'border-white/25 text-slate-200 hover:border-[#d9b378] hover:text-[#f0d8b2]'
+                      }`}
+                    >
+                      {isActive ? 'Loaded' : 'Load'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2 border-t border-white/10 pt-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-fell-sc text-sm tracking-wider text-[#f0d8b2]">Main Menu</h3>
+                <button
+                  type="button"
+                  onClick={() => onToggleMenu(!menuOpen)}
+                  className={`font-fell-sc cursor-pointer border px-2.5 py-0.5 text-[10px] tracking-wider ${
+                    menuOpen
+                      ? 'border-[#d9b378] bg-[#d9b378]/20 text-[#f0d8b2]'
+                      : 'border-white/25 text-slate-200 hover:border-[#d9b378]'
+                  }`}
+                >
+                  {menuOpen ? 'Hide Menu' : 'Preview Menu'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-slate-400">Title</span>
+                  <input
+                    type="text"
+                    value={menuConfig.title}
+                    onChange={(e) => onUpdateMenuConfig({ title: e.target.value })}
+                    className="w-full border border-white/15 bg-[#141923] px-2 py-1 text-[11px] text-white focus:border-[#d9b378] focus:outline-none"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-slate-400">Play Button</span>
+                  <input
+                    type="text"
+                    value={menuConfig.playLabel}
+                    onChange={(e) => onUpdateMenuConfig({ playLabel: e.target.value })}
+                    className="w-full border border-white/15 bg-[#141923] px-2 py-1 text-[11px] text-white focus:border-[#d9b378] focus:outline-none"
+                  />
+                </label>
+                <label className="col-span-2 space-y-0.5">
+                  <span className="text-[10px] text-slate-400">Subtitle</span>
+                  <input
+                    type="text"
+                    value={menuConfig.subtitle}
+                    onChange={(e) => onUpdateMenuConfig({ subtitle: e.target.value })}
+                    className="w-full border border-white/15 bg-[#141923] px-2 py-1 text-[11px] text-white focus:border-[#d9b378] focus:outline-none"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-3 text-[11px] text-slate-300">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={menuConfig.showMapSelect}
+                    onChange={(e) => onUpdateMenuConfig({ showMapSelect: e.target.checked })}
+                    className="accent-[#d9b378]"
+                  />
+                  Map Select
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={menuConfig.showModsButton}
+                    onChange={(e) => onUpdateMenuConfig({ showModsButton: e.target.checked })}
+                    className="accent-[#d9b378]"
+                  />
+                  Mods Button
+                </label>
+                <button
+                  type="button"
+                  onClick={() => applyTemplate('main-menu')}
+                  className="ml-auto cursor-pointer border border-white/15 px-2 py-0.5 text-[10px] text-slate-300 hover:border-[#d9b378] hover:text-[#f0d8b2]"
+                >
+                  Open Menu Script
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'api' && (
+          <div className="space-y-2.5">
+            <input
+              type="text"
+              placeholder="Search API (e.g. panel, spawn, map, menu)..."
+              value={apiFilter}
+              onChange={(e) => setApiFilter(e.target.value)}
+              className="w-full border border-white/15 bg-[#141923] px-2 py-1 text-[11px] text-white placeholder:text-slate-500 focus:border-[#d9b378] focus:outline-none"
+            />
+            {status && <div className="text-[10px] text-[#f0d8b2]">{status}</div>}
+            {filteredApiGroups.map((grp) => (
+              <div key={grp.group} className="space-y-1">
+                <div className="font-fell-sc text-xs tracking-wider text-[#f0d8b2]">
+                  {grp.group}
+                </div>
+                <div className="space-y-1">
+                  {grp.items.map((item) => (
+                    <div
+                      key={item.sig}
+                      className="flex items-start justify-between gap-2 border border-white/10 bg-[#0b0e14] px-2 py-1.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="break-words font-mono text-[10px] text-slate-100">
+                          {item.sig}
+                        </div>
+                        <div className="text-[10px] text-slate-400">{item.desc}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(item.sig)}
+                        title="Copy signature"
+                        className="shrink-0 cursor-pointer border border-white/15 px-1.5 py-0.5 text-[9px] text-slate-400 hover:border-[#d9b378] hover:text-[#f0d8b2]"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {filteredApiGroups.length === 0 && (
+              <p className="py-3 text-center text-[11px] text-slate-500">No matching API methods.</p>
+            )}
+          </div>
+        )}
+
         {tab === 'console' && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-slate-400">Live output from your mods</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {(['all', 'error', 'warn', 'log'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setLogFilter(lvl)}
+                    className={`cursor-pointer border px-1.5 py-0.5 text-[10px] uppercase ${
+                      logFilter === lvl
+                        ? 'border-[#d9b378] bg-[#d9b378]/15 text-[#f0d8b2]'
+                        : 'border-white/15 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={onClearScriptLogs}
@@ -547,11 +830,15 @@ export function ModLoaderPanel({
                 Clear
               </button>
             </div>
-            <div className="max-h-80 space-y-1 overflow-y-auto border border-white/15 bg-[#0b0e14] p-2 font-mono text-[10px]">
-              {scriptLogs.length === 0 ? (
-                <div className="text-slate-500">No output yet. Use api.log(...) in a mod.</div>
+            <div className="max-h-96 space-y-1 overflow-y-auto border border-white/15 bg-[#0b0e14] p-2 font-mono text-[10px]">
+              {filteredLogs.length === 0 ? (
+                <div className="text-slate-500">
+                  {scriptLogs.length === 0
+                    ? 'No output yet. Use api.log(...) in a mod.'
+                    : `No ${logFilter} entries.`}
+                </div>
               ) : (
-                scriptLogs.map((entry) => (
+                filteredLogs.map((entry) => (
                   <div
                     key={entry.id}
                     className={

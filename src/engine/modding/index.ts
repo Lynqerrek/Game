@@ -20,6 +20,16 @@ export type {
 } from '../scene/propRegistry';
 
 export {
+  BUILTIN_MAPS,
+  clearCustomMaps,
+  getMap,
+  listMaps,
+  registerMap,
+  unregisterMap,
+} from '../scene/maps';
+export type { MapBlock, MapDefinition, MapLight } from '../scene/maps';
+
+export {
   cloneDefaultWorldConfig,
   DEFAULT_AI_CONFIG,
   DEFAULT_CHEATS_CONFIG,
@@ -27,6 +37,7 @@ export {
   DEFAULT_HUD_PROMPTS,
   DEFAULT_KEYBINDINGS,
   DEFAULT_LIGHTING_CONFIG,
+  DEFAULT_MAIN_MENU_CONFIG,
   DEFAULT_PLAYER_SPAWN,
   DEFAULT_POST_FX_CONFIG,
   DEFAULT_RENDERER_CONFIG,
@@ -42,12 +53,15 @@ export type {
   CustomOverlayBind,
   CustomOverlayElement,
   CustomOverlayType,
+  CustomOverlayVisibleWhen,
   DirectionalLightConfig,
   FlashlightConfig,
   FogMode,
   HudPromptConfig,
   KeybindingsConfig,
   LightingConfig,
+  MainMenuButton,
+  MainMenuConfig,
   ModConfigOverrides,
   PlayerSpawnConfig,
   PostFxConfig,
@@ -140,6 +154,7 @@ export {
   createModScriptHost,
   loadUserScripts,
   MOD_API_REFERENCE,
+  MOD_SCRIPT_TEMPLATES,
   saveUserScripts,
   USER_SCRIPTS_STORAGE_KEY,
 } from './sdk';
@@ -149,8 +164,36 @@ export type {
   ModLogEntry,
   ModScriptApi,
   ModScriptHost,
+  ModScriptTemplate,
   RuntimeAiInfo,
   RuntimeBoxSpec,
+  SpawnAiSpec,
   UserModScript,
 } from './sdk';
+
+export type {
+  ModUiApi,
+  UiBarHandle,
+  UiBarOptions,
+  UiButtonHandle,
+  UiButtonVariant,
+  UiContainer,
+  UiInputHandle,
+  UiInputOptions,
+  UiModalButton,
+  UiModalHandle,
+  UiModalOptions,
+  UiPanelAnchor,
+  UiPanelHandle,
+  UiPanelOptions,
+  UiPanelTheme,
+  UiSelectHandle,
+  UiSelectOption,
+  UiSliderHandle,
+  UiSliderOptions,
+  UiStatHandle,
+  UiTextHandle,
+  UiThemeOverrides,
+  UiToggleHandle,
+} from './uiBuilder';
 

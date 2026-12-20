@@ -148,6 +148,7 @@ export function detectPlayer(
   eyeBlink = 0,
   omniVision = false,
   xrayVision = false,
+  senseOnly = false,
 ): EnemyVisionResult {
   out.visible = false;
   out.distance = Infinity;
@@ -156,9 +157,6 @@ export function detectPlayer(
   out.exposureFraction = 0;
 
   if (player.isHidden) return out;
-  const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
-  // Brief natural blink window: momentarily misses new visual acquisition when eyelids seal shut
-  if (safeBlink > 0.80) return out;
   if (
     !Number.isFinite(x) ||
     !Number.isFinite(y) ||
@@ -182,18 +180,28 @@ export function detectPlayer(
   // Vertical gaze trade-off:
   // - Looking UP (eyePitch < -0.14): better range on higher targets, weaker low crouch sight.
   // - Looking DOWN (eyePitch > 0.14): sharper low crouch sight, weaker overhead balcony sight.
-  let maxSight = player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand;
-  if (safePitch < -0.14) {
-    if (player.isCrouched && dy < 0.4) maxSight *= 0.55;
-    else if (dy > 0.8) maxSight *= 1.2;
-  } else if (safePitch > 0.14) {
-    if (player.isCrouched && dy < 0.5) maxSight *= 1.22;
-    else if (dy > 1.2) maxSight *= 0.55;
+  let maxSight = senseOnly ? 0 : player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand;
+  if (!senseOnly) {
+    if (safePitch < -0.14) {
+      if (player.isCrouched && dy < 0.4) maxSight *= 0.55;
+      else if (dy > 0.8) maxSight *= 1.2;
+    } else if (safePitch > 0.14) {
+      if (player.isCrouched && dy < 0.5) maxSight *= 1.22;
+      else if (dy > 1.2) maxSight *= 0.55;
+    }
   }
-  if (distSq > maxSight * maxSight) return out;
+  const senseRange = player.isCrouched ? config.senseRangeCrouch : config.senseRangeStand;
+  const effectiveRange = maxSight > senseRange ? maxSight : senseRange;
+  if (effectiveRange <= 0 || distSq > effectiveRange * effectiveRange) return out;
 
   const dist = Math.sqrt(distSq);
-  const senseRange = player.isCrouched ? config.senseRangeCrouch : config.senseRangeStand;
+  const inSenseRadius = senseRange > 0 && dist <= senseRange;
+  const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
+  // Brief natural blink window: momentarily misses new visual acquisition when eyelids seal shut,
+  // but never disables non-visual proximity sense (bloodhound / senseRadius).
+  if (!inSenseRadius && (senseOnly || safeBlink > 0.80)) return out;
+  if (!inSenseRadius && dist > maxSight) return out;
+
   let angleRad = 0;
   let foveaFactor = 1;
   if (dist > 1e-4) {
@@ -202,12 +210,13 @@ export function detectPlayer(
     const rawDot = (dx * fwdX + dz * fwdZ) / dist;
     const clampedDot = rawDot > 1 ? 1 : rawDot < -1 ? -1 : rawDot;
     angleRad = Math.acos(clampedDot);
-    if (!omniVision && (senseRange <= 0 || dist > senseRange) && rawDot < config.cosHalfFov) return out;
-    foveaFactor = omniVision
-      ? 1
-      : config.fovHalfAngleRad > 1e-4
-        ? Math.max(0, Math.min(1, 1 - angleRad / config.fovHalfAngleRad))
-        : 1;
+    if (!omniVision && !inSenseRadius && rawDot < config.cosHalfFov) return out;
+    foveaFactor =
+      omniVision || inSenseRadius
+        ? 1
+        : config.fovHalfAngleRad > 1e-4
+          ? Math.max(0, Math.min(1, 1 - angleRad / config.fovHalfAngleRad))
+          : 1;
   }
   out.angleRad = angleRad;
   out.foveaFactor = foveaFactor;

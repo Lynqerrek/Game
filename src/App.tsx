@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MainMenuOverlay } from './components/hud/MainMenuOverlay';
 import { ModLoaderPanel } from './components/hud/ModLoaderPanel';
 import { ModOverlays } from './components/hud/ModOverlays';
 import { PostureHud } from './components/hud/PostureHud';
@@ -13,19 +14,26 @@ import {
   type CustomOverlayElement,
   DEFAULT_CHEATS_CONFIG,
   DEFAULT_HUD_PROMPTS,
+  DEFAULT_MAIN_MENU_CONFIG,
   DEFAULT_PLAYER_SPAWN,
   DEFAULT_POST_FX_CONFIG,
+  getMap,
   type HudPromptConfig,
+  listMaps,
   loadEnabledModIds,
   loadSavedCustomMods,
   loadUserScripts,
+  type MainMenuConfig,
+  type MapDefinition,
   type ModLogEntry,
   type ModPackDescriptor,
   type ModScriptHost,
   type PostFxConfig,
+  registerMap,
   saveCustomMods,
   saveEnabledModIds,
   saveUserScripts,
+  unregisterMap,
   type UserModScript,
 } from './engine/modding';
 import type { EnemyAIState } from './engine/ai/types';
@@ -48,6 +56,19 @@ export default function App() {
   activeOverlaysRef.current = activeOverlays;
   const [telemetry, setTelemetry] = useState<ModTelemetrySnapshot | null>(null);
   const [modLoaderOpen, setModLoaderOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuOpenRef = useRef(menuOpen);
+  menuOpenRef.current = menuOpen;
+  const [menuConfig, setMenuConfig] = useState<MainMenuConfig>(DEFAULT_MAIN_MENU_CONFIG);
+  const menuConfigRef = useRef<MainMenuConfig>(menuConfig);
+  menuConfigRef.current = menuConfig;
+  const menuPlayListenersRef = useRef<Set<() => void>>(new Set());
+  const menuButtonListenersRef = useRef<Map<string, Set<() => void>>>(new Map());
+  const [activeMapId, setActiveMapId] = useState<string>('default-arena');
+  const activeMapIdRef = useRef<string>(activeMapId);
+  activeMapIdRef.current = activeMapId;
+  const activeMapDefRef = useRef<MapDefinition | null>(null);
+  const [mapsVersion, setMapsVersion] = useState(0);
   const [customPacks, setCustomPacks] = useState<ModPackDescriptor[]>(() => loadSavedCustomMods());
   const [enabledModIds, setEnabledModIds] = useState<string[]>(() => loadEnabledModIds());
   const [engineEpoch, setEngineEpoch] = useState(0);
@@ -142,17 +163,34 @@ export default function App() {
     const container = mountRef.current;
     if (!container) return;
 
+    const overrideMap = activeMapDefRef.current;
     const engine = createWorldEngine(container, setState, {
       mods: activeModsRef.current,
+      map: overrideMap ?? undefined,
+      mapId: overrideMap ? undefined : activeMapIdRef.current !== 'default-arena' ? activeMapIdRef.current : undefined,
       onAiChange: setAiState,
       onTelemetry: setTelemetry,
     });
     engineRef.current = engine;
+    if (engine.mapId !== activeMapIdRef.current) {
+      activeMapIdRef.current = engine.mapId;
+      setActiveMapId(engine.mapId);
+    }
     setHudPrompts(engine.config.hudPrompts);
     setActivePostFx(engine.config.postFx);
     setActiveCheats(engine.config.cheats);
     setActiveOverlays([...engine.config.overlays]);
     engine.setOverlayPreviewActive(engine.config.overlays.length > 0);
+    setMenuConfig(engine.config.mainMenu);
+    menuConfigRef.current = engine.config.mainMenu;
+    if (engine.config.mainMenu.enabled) {
+      setMenuOpen(true);
+      menuOpenRef.current = true;
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else {
+      setMenuOpen(false);
+      menuOpenRef.current = false;
+    }
 
     const host = scriptHostRef.current;
     if (host) {
@@ -188,6 +226,8 @@ export default function App() {
         setConstants: (patch) => applyControllerConstants(patch),
         setAiEnabled: (enabled) => engine.setAiEnabled(enabled),
         setGhostMode: (ghost) => engine.setGhostMode(ghost),
+        spawnAI: (spec) => engine.spawnAI(spec),
+        removeAI: (id) => engine.removeAI(id),
         forceAllAiState: (s) => engine.forceAllAiState(s),
         resetAllAIs: () => engine.resetAllAIs(),
         teleportPlayerToNearestAi: () => engine.teleportPlayerToNearestAi(),
@@ -201,6 +241,74 @@ export default function App() {
           engine.setOverlayPreviewActive(elements.length > 0);
         },
         notify: (msg, ms) => showModToast(msg, ms),
+        showMenu: () => {
+          if (document.pointerLockElement) document.exitPointerLock();
+          menuOpenRef.current = true;
+          setMenuOpen(true);
+        },
+        hideMenu: () => {
+          menuOpenRef.current = false;
+          setMenuOpen(false);
+        },
+        isMenuOpen: () => menuOpenRef.current,
+        getMenuConfig: () => menuConfigRef.current,
+        setMenuConfig: (patch) => {
+          setMenuConfig((prev) => {
+            const next = { ...prev, ...patch };
+            menuConfigRef.current = next;
+            return next;
+          });
+        },
+        onMenuPlay: (cb) => {
+          menuPlayListenersRef.current.add(cb);
+          return () => {
+            menuPlayListenersRef.current.delete(cb);
+          };
+        },
+        onMenuButton: (id, cb) => {
+          let set = menuButtonListenersRef.current.get(id);
+          if (!set) {
+            set = new Set();
+            menuButtonListenersRef.current.set(id, set);
+          }
+          set.add(cb);
+          return () => {
+            set?.delete(cb);
+          };
+        },
+        listMaps: () => listMaps(),
+        getCurrentMapId: () => engine.mapId,
+        loadMap: (mapOrId) => {
+          if (typeof mapOrId === 'string') {
+            if (!getMap(mapOrId)) {
+              showModToast(`Map not found: ${mapOrId}`);
+              return;
+            }
+            if (activeMapIdRef.current === mapOrId && activeMapDefRef.current === null) return;
+            activeMapDefRef.current = null;
+            activeMapIdRef.current = mapOrId;
+            setActiveMapId(mapOrId);
+          } else {
+            registerMap(mapOrId);
+            setMapsVersion((v) => v + 1);
+            activeMapDefRef.current = mapOrId;
+            activeMapIdRef.current = mapOrId.id;
+            setActiveMapId(mapOrId.id);
+          }
+          setEngineEpoch((e) => e + 1);
+        },
+        registerMap: (map) => {
+          registerMap(map);
+          setMapsVersion((v) => v + 1);
+          return () => {
+            unregisterMap(map.id);
+            setMapsVersion((v) => v + 1);
+          };
+        },
+        unregisterMap: (id) => {
+          unregisterMap(id);
+          setMapsVersion((v) => v + 1);
+        },
       });
       host.syncScripts(userScriptsRef.current);
       syncScriptHostUi();
@@ -470,6 +578,15 @@ export default function App() {
         case 'toggleMods':
           setModLoaderOpen((prev) => !prev);
           break;
+        case 'openMenu':
+          if (document.pointerLockElement) document.exitPointerLock();
+          menuOpenRef.current = true;
+          setMenuOpen(true);
+          break;
+        case 'closeMenu':
+          menuOpenRef.current = false;
+          setMenuOpen(false);
+          break;
       }
     },
     [
@@ -539,6 +656,8 @@ export default function App() {
     .toString(16)
     .padStart(6, '0')}`;
 
+  const availableMaps = useMemo(() => listMaps(), [mapsVersion]);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
       <div ref={mountRef} className="h-full w-full" style={mountFilterStyle} />
@@ -591,6 +710,7 @@ export default function App() {
             aiState={aiState}
             playerState={state}
             enabledModCount={enabledModIds.length}
+            mapId={activeMapId}
             onAction={handleOverlayAction}
           />
           <PostureHud
@@ -617,6 +737,47 @@ export default function App() {
         </div>
       )}
 
+      <MainMenuOverlay
+        open={menuOpen}
+        config={menuConfig}
+        maps={availableMaps}
+        activeMapId={activeMapId}
+        onPlay={() => {
+          menuOpenRef.current = false;
+          setMenuOpen(false);
+          menuPlayListenersRef.current.forEach((cb) => {
+            try {
+              cb();
+            } catch {
+              // listener errors are isolated
+            }
+          });
+        }}
+        onSelectMap={(mapId) => {
+          activeMapDefRef.current = null;
+          activeMapIdRef.current = mapId;
+          setActiveMapId(mapId);
+          setEngineEpoch((e) => e + 1);
+        }}
+        onOpenMods={() => {
+          if (document.pointerLockElement) document.exitPointerLock();
+          setModLoaderOpen(true);
+        }}
+        onCustomButton={(buttonId) => {
+          const btn = menuConfigRef.current.extraButtons.find((b) => b.id === buttonId);
+          if (btn?.action) {
+            handleOverlayAction(btn.action);
+          }
+          menuButtonListenersRef.current.get(buttonId)?.forEach((cb) => {
+            try {
+              cb();
+            } catch {
+              // listener errors are isolated
+            }
+          });
+        }}
+      />
+
       <ModLoaderPanel
         open={modLoaderOpen}
         onClose={() => setModLoaderOpen(false)}
@@ -627,6 +788,28 @@ export default function App() {
         runningScriptIds={runningScriptIds}
         scriptErrors={scriptErrors}
         scriptLogs={scriptLogs}
+        maps={availableMaps}
+        activeMapId={activeMapId}
+        onSelectMap={(mapId) => {
+          activeMapDefRef.current = null;
+          activeMapIdRef.current = mapId;
+          setActiveMapId(mapId);
+          setEngineEpoch((e) => e + 1);
+        }}
+        menuOpen={menuOpen}
+        menuConfig={menuConfig}
+        onToggleMenu={(next) => {
+          if (next && document.pointerLockElement) document.exitPointerLock();
+          menuOpenRef.current = next;
+          setMenuOpen(next);
+        }}
+        onUpdateMenuConfig={(patch) => {
+          setMenuConfig((prev) => {
+            const next = { ...prev, ...patch };
+            menuConfigRef.current = next;
+            return next;
+          });
+        }}
         onSaveScript={handleSaveScript}
         onToggleScript={handleToggleScript}
         onStopScript={handleStopScript}

@@ -12,6 +12,7 @@ import type { PlayerMotionState } from '../controller/state';
 import type { EnemyMeshHandle } from '../scene/enemyMesh';
 import type { ResourceTracker, SharedSceneMaterials } from '../scene/meshHelpers';
 import type { ScenePropDescriptor } from '../scene/propRegistry';
+import type { MapDefinition } from '../scene/maps';
 import type { ColliderBox, ControllerState, SceneDoor } from '../types';
 import {
   cloneDefaultWorldConfig,
@@ -68,6 +69,10 @@ export interface GameMod {
   config?: ModConfigOverrides;
   includeArena?: boolean;
   sceneLayout?: readonly ScenePropDescriptor[];
+  /** Optional custom map definition provided by this mod. */
+  map?: MapDefinition;
+  /** Optional map ID to activate (built-in or registered). */
+  mapId?: string;
   extendScene?: (ctx: ModSceneContext) => void;
   createSystems?: (defaults: ControllerSystems) => Partial<ControllerSystems>;
   createEnemyMesh?: (scene: THREE.Scene, config: ResolvedWorldConfig) => EnemyMeshHandle;
@@ -126,6 +131,8 @@ export interface ComposedMods {
   hasMods: boolean;
   includeArena?: boolean;
   sceneLayout?: readonly ScenePropDescriptor[];
+  map?: MapDefinition;
+  mapId?: string;
   createEnemyMesh?: GameMod['createEnemyMesh'];
   createEnemyAI?: GameMod['createEnemyAI'];
   extraAIs: readonly CustomEnemyBlueprint[];
@@ -183,6 +190,8 @@ export function composeMods(
   let config = cloneDefaultWorldConfig();
   let includeArena: boolean | undefined;
   let sceneLayout: readonly ScenePropDescriptor[] | undefined;
+  let map: MapDefinition | undefined;
+  let mapId: string | undefined;
   let createEnemyMesh: GameMod['createEnemyMesh'];
   let createEnemyAI: GameMod['createEnemyAI'];
   const extraAIs: CustomEnemyBlueprint[] = [];
@@ -192,6 +201,8 @@ export function composeMods(
     config = mergeModConfig(config, mod.config);
     if (mod.includeArena !== undefined) includeArena = mod.includeArena;
     if (mod.sceneLayout !== undefined) sceneLayout = mod.sceneLayout;
+    if (mod.map !== undefined) map = mod.map;
+    if (mod.mapId !== undefined) mapId = mod.mapId;
     if (mod.createEnemyMesh) createEnemyMesh = mod.createEnemyMesh;
     if (mod.createEnemyAI) createEnemyAI = mod.createEnemyAI;
     if (mod.extraAIs && mod.extraAIs.length > 0) {
@@ -264,6 +275,8 @@ export function composeMods(
     hasMods: mods.length > 0,
     includeArena,
     sceneLayout,
+    map,
+    mapId,
     createEnemyMesh,
     createEnemyAI,
     extraAIs,

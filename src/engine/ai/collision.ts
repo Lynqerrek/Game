@@ -107,6 +107,7 @@ export function resolveEnemyCollisions(
   colliders: ColliderBox[],
   buffer: ColliderBox[],
   config: EnemyAIConfig,
+  ignoreSet?: ReadonlySet<ColliderBox>,
 ): void {
   const r = config.radius;
   const rSq = config.radiusSq;
@@ -128,6 +129,7 @@ export function resolveEnemyCollisions(
       let resolvedAny = false;
       for (let i = 0; i < len; i++) {
         const b = buffer[i];
+        if (ignoreSet && ignoreSet.has(b)) continue;
         if (!isEnemyMovementBlocker(b, minY, maxY)) continue;
 
         const closestX = pos.x < b.minX ? b.minX : pos.x > b.maxX ? b.maxX : pos.x;

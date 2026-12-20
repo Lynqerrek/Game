@@ -13,6 +13,7 @@ import {
   DEFAULT_HUD_PROMPTS,
   DEFAULT_KEYBINDINGS,
   DEFAULT_LIGHTING_CONFIG,
+  DEFAULT_MAIN_MENU_CONFIG,
   DEFAULT_PLAYER_SPAWN,
   DEFAULT_POST_FX_CONFIG,
   DEFAULT_RENDERER_CONFIG,
@@ -25,6 +26,7 @@ import {
 } from './config';
 import { defineMod } from './helpers';
 import type { GameMod } from './registry';
+import type { MapDefinition } from '../scene/maps';
 
 export interface VisualPreset {
   id: string;
@@ -321,6 +323,8 @@ export interface ModPackDescriptor {
   config?: ModConfigOverrides;
   replaceAI?: CustomEnemyBlueprint;
   extraAIs?: readonly CustomEnemyBlueprint[];
+  map?: MapDefinition;
+  mapId?: string;
 }
 
 export const BUILTIN_MOD_PACKS: readonly ModPackDescriptor[] = Object.freeze([
@@ -517,7 +521,7 @@ export const BUILTIN_MOD_PACKS: readonly ModPackDescriptor[] = Object.freeze([
 
 /** Converts a serializable ModPackDescriptor (from built-ins, UI creator, or JSON) into a GameMod. */
 export function buildModFromPack(pack: ModPackDescriptor, priority = 0): GameMod {
-  if (pack.replaceAI && !pack.config && (!pack.extraAIs || pack.extraAIs.length === 0)) {
+  if (pack.replaceAI && !pack.config && !pack.map && !pack.mapId && (!pack.extraAIs || pack.extraAIs.length === 0)) {
     return createEnemyAIMod({ ...pack.replaceAI, replaceDefault: true }, priority);
   }
   const base = defineMod({
@@ -527,6 +531,8 @@ export function buildModFromPack(pack: ModPackDescriptor, priority = 0): GameMod
     priority,
     config: pack.config,
     extraAIs: pack.extraAIs,
+    map: pack.map,
+    mapId: pack.mapId,
   });
   if (pack.replaceAI) {
     const aiMod = createEnemyAIMod({ ...pack.replaceAI, replaceDefault: true }, priority);
@@ -825,6 +831,33 @@ function validateConfigOverrides(value: unknown): string | null {
         if (err) return err;
         break;
       }
+      case 'mainMenu': {
+        const err = validatePrimitiveSection(
+          sectionVal,
+          'config.mainMenu',
+          DEFAULT_MAIN_MENU_CONFIG as unknown as Record<string, unknown>,
+          new Set(['extraButtons', 'backgroundImageUrl']),
+        );
+        if (err) return err;
+        const mm = sectionVal as Record<string, unknown>;
+        if (mm.backgroundImageUrl !== undefined && (typeof mm.backgroundImageUrl !== 'string' || !isSafeOverlayImageUrl(mm.backgroundImageUrl))) {
+          return 'config.mainMenu.backgroundImageUrl must be an http(s):// URL or local / path.';
+        }
+        if (mm.extraButtons !== undefined) {
+          if (!Array.isArray(mm.extraButtons)) return 'config.mainMenu.extraButtons must be an array.';
+          for (let i = 0; i < mm.extraButtons.length; i++) {
+            const b = mm.extraButtons[i];
+            if (!isPlainObject(b) || typeof b.id !== 'string' || typeof b.label !== 'string') {
+              return `config.mainMenu.extraButtons[${i}] requires string id and label.`;
+            }
+          }
+        }
+        break;
+      }
+      case 'mapId': {
+        if (typeof sectionVal !== 'string') return 'config.mapId must be a string.';
+        break;
+      }
       case 'keybindings': {
         if (!isPlainObject(sectionVal) || hasForbiddenKey(sectionVal)) {
           return 'config.keybindings must be an object.';
@@ -939,9 +972,25 @@ const ALLOWED_OVERLAY_ACTIONS = new Set<CustomOverlayAction>([
   'toggleGhost',
   'toggleAi',
   'toggleMods',
+  'openMenu',
+  'closeMenu',
 ]);
 const ALLOWED_CROSSHAIR_SHAPES = new Set(['dot', 'plus', 'circle', 'diamond', 'brackets']);
-const ALLOWED_VISIBLE_WHEN = new Set(['always', 'chase', 'search', 'patrol', 'hidden', 'crouched']);
+const ALLOWED_VISIBLE_WHEN = new Set([
+  'always',
+  'chase',
+  'search',
+  'patrol',
+  'hidden',
+  'crouched',
+  'standing',
+  'holdingItem',
+  'inRange',
+  'aiDisabled',
+  'ghost',
+]);
+const ALLOWED_FONT_FAMILIES = new Set(['fell', 'mono', 'sans']);
+const ALLOWED_TEXT_ALIGNS = new Set(['left', 'center', 'right']);
 const OVERLAY_NUM_KEYS = new Set([
   'x',
   'y',
@@ -949,13 +998,16 @@ const OVERLAY_NUM_KEYS = new Set([
   'offsetY',
   'opacity',
   'fontSize',
+  'letterSpacing',
   'width',
   'height',
   'padding',
   'borderRadius',
+  'zIndex',
   'barValue',
   'barMax',
 ]);
+const OVERLAY_BOOL_KEYS = new Set(['backdropBlur', 'shadow', 'pulse']);
 const OVERLAY_STR_KEYS = new Set(['text', 'color', 'background', 'borderColor']);
 const ALLOWED_OVERLAY_KEYS = new Set([
   'id',
@@ -966,7 +1018,10 @@ const ALLOWED_OVERLAY_KEYS = new Set([
   'imageUrl',
   'crosshairShape',
   'visibleWhen',
+  'fontFamily',
+  'textAlign',
   ...OVERLAY_NUM_KEYS,
+  ...OVERLAY_BOOL_KEYS,
   ...OVERLAY_STR_KEYS,
 ]);
 
@@ -1021,10 +1076,20 @@ function validateOverlays(value: unknown): string | null {
         if (typeof v !== 'string' || !ALLOWED_VISIBLE_WHEN.has(v)) {
           return `${p}.visibleWhen "${String(v)}" is invalid.`;
         }
+      } else if (k === 'fontFamily') {
+        if (typeof v !== 'string' || !ALLOWED_FONT_FAMILIES.has(v)) {
+          return `${p}.fontFamily "${String(v)}" is invalid.`;
+        }
+      } else if (k === 'textAlign') {
+        if (typeof v !== 'string' || !ALLOWED_TEXT_ALIGNS.has(v)) {
+          return `${p}.textAlign "${String(v)}" is invalid.`;
+        }
       } else if (k === 'imageUrl') {
         if (typeof v !== 'string' || !isSafeOverlayImageUrl(v)) {
           return `${p}.imageUrl must be an http(s):// URL or local / path.`;
         }
+      } else if (OVERLAY_BOOL_KEYS.has(k)) {
+        if (typeof v !== 'boolean') return `${p}.${k} must be a boolean.`;
       } else if (OVERLAY_NUM_KEYS.has(k)) {
         if (!isFiniteNum(v)) return `${p}.${k} must be a finite number.`;
       } else if (OVERLAY_STR_KEYS.has(k)) {
@@ -1099,6 +1164,10 @@ export function validateModPack(input: unknown): ModPackValidationResult {
     ...(input.extraAIs !== undefined
       ? { extraAIs: input.extraAIs as CustomEnemyBlueprint[] }
       : {}),
+    ...(input.map !== undefined && isPlainObject(input.map) && typeof input.map.id === 'string' && typeof input.map.name === 'string'
+      ? { map: input.map as unknown as MapDefinition }
+      : {}),
+    ...(typeof input.mapId === 'string' ? { mapId: input.mapId } : {}),
   };
   return { ok: true, pack };
 }

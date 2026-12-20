@@ -16,6 +16,7 @@ interface ModOverlaysProps {
   aiState: AiHudState;
   playerState: ControllerState;
   enabledModCount: number;
+  mapId?: string;
   onAction: (action: CustomOverlayAction) => void;
 }
 
@@ -120,6 +121,7 @@ function applyTemplateTokens(
   aiState: AiHudState,
   playerState: ControllerState,
   enabledModCount: number,
+  mapId?: string,
 ): string {
   const nearest = resolveNearestAiDist(telemetry);
   const posture = playerState.isHiding || playerState.isBedHiding || playerState.isChestHiding
@@ -144,7 +146,8 @@ function applyTemplateTokens(
     .replaceAll('{aiCount}', String(telemetry?.ais.length ?? 1))
     .replaceAll('{mods}', String(enabledModCount))
     .replaceAll('{posture}', posture)
-    .replaceAll('{flashlight}', flLabel);
+    .replaceAll('{flashlight}', flLabel)
+    .replaceAll('{map}', mapId ?? 'default-arena');
 }
 
 function isVisible(
@@ -160,6 +163,18 @@ function isVisible(
     return playerState.isHiding || playerState.isBedHiding || playerState.isChestHiding;
   }
   if (when === 'crouched') return playerState.isCrouched;
+  if (when === 'standing') {
+    return (
+      !playerState.isCrouched &&
+      !playerState.isHiding &&
+      !playerState.isBedHiding &&
+      !playerState.isChestHiding
+    );
+  }
+  if (when === 'holdingItem') return playerState.hasHeldItem;
+  if (when === 'inRange') return aiState.enabled && !aiState.ghostMode && aiState.canAttack;
+  if (when === 'aiDisabled') return !aiState.enabled;
+  if (when === 'ghost') return aiState.ghostMode;
   return true;
 }
 
@@ -314,6 +329,7 @@ export function ModOverlays({
   aiState,
   playerState,
   enabledModCount,
+  mapId,
   onAction,
 }: ModOverlaysProps) {
   const hasOverlayRadar = overlays.some((ov) => ov.type === 'radar');
@@ -393,10 +409,19 @@ export function ModOverlays({
           ov.offsetY ?? 0,
         );
         const text = ov.text
-          ? applyTemplateTokens(ov.text, telemetry, aiState, playerState, enabledModCount)
+          ? applyTemplateTokens(ov.text, telemetry, aiState, playerState, enabledModCount, mapId)
           : ov.bind
             ? formatBoundValue(ov.bind, telemetry, aiState, playerState, enabledModCount)
             : '';
+
+        const fontFamily =
+          ov.fontFamily === 'fell'
+            ? '"IM Fell English SC", Georgia, serif'
+            : ov.fontFamily === 'mono'
+              ? 'ui-monospace, SFMono-Regular, monospace'
+              : ov.fontFamily === 'sans'
+                ? 'ui-sans-serif, system-ui, sans-serif'
+                : undefined;
 
         const commonStyle: CSSProperties = {
           position: 'fixed',
@@ -404,7 +429,14 @@ export function ModOverlays({
           opacity: ov.opacity ?? 1,
           color: ov.color ?? '#f1f5f9',
           fontSize: ov.fontSize ? `${ov.fontSize}px` : undefined,
+          fontFamily,
+          letterSpacing: ov.letterSpacing !== undefined ? `${ov.letterSpacing}px` : undefined,
+          textAlign: ov.textAlign,
+          zIndex: ov.zIndex !== undefined ? Math.max(0, Math.min(100, ov.zIndex)) : undefined,
+          backdropFilter: ov.backdropBlur ? 'blur(8px)' : undefined,
+          boxShadow: ov.shadow ? '0 10px 28px rgba(0,0,0,0.45)' : undefined,
         };
+        const pulseClass = ov.pulse ? ' animate-pulse' : '';
 
         if (ov.type === 'crosshair') {
           return (
@@ -513,7 +545,7 @@ export function ModOverlays({
               key={ov.id}
               type="button"
               onClick={() => ov.action && onAction(ov.action)}
-              className="pointer-events-auto cursor-pointer border px-2.5 py-1 font-fell-sc tracking-wider transition-opacity hover:opacity-100"
+              className={`pointer-events-auto cursor-pointer border px-2.5 py-1 font-fell-sc tracking-wider transition-opacity hover:opacity-100${pulseClass}`}
               style={{
                 ...commonStyle,
                 background: ov.background ?? 'rgba(20,24,36,0.85)',
@@ -531,7 +563,7 @@ export function ModOverlays({
         return (
           <div
             key={ov.id}
-            className={`pointer-events-none whitespace-nowrap ${
+            className={`pointer-events-none whitespace-nowrap${pulseClass} ${
               ov.type === 'badge' ? 'border px-2.5 py-1 font-fell-sc tracking-wider' : 'font-mono px-2 py-0.5'
             }`}
             style={{

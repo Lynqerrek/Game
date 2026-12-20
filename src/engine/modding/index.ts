@@ -5,6 +5,37 @@ export {
   resetControllerConstants,
 } from '../controller/constants';
 export type { ControllerConstants } from '../controller/constants';
+export {
+  applyLookModifiersPatch,
+  applyMovementModifiersPatch,
+  createDefaultLookModifiers,
+  createDefaultMovementModifiers,
+} from '../controller/modOverrides';
+export type {
+  CameraMode,
+  CameraModPatch,
+  CameraModSnapshot,
+  LookModifiers,
+  MovementModifiers,
+} from '../controller/modOverrides';
+export {
+  buildUniformsRecord,
+  createShaderPipeline,
+  DEFAULT_OBJECT_VERTEX_SHADER,
+  DEFAULT_POST_VERTEX_SHADER,
+  normalizeUniformValue,
+  SHADER_PRESETS,
+} from '../renderer/shaderPipeline';
+export type {
+  MaterialPatchSpec,
+  ShaderMaterialSpec,
+  ShaderPassHandle,
+  ShaderPassInfo,
+  ShaderPassSpec,
+  ShaderPipeline,
+  ShaderPresetDefinition,
+  ShaderUniformInput,
+} from '../renderer/shaderPipeline';
 
 export {
   DEFAULT_SCENE_LAYOUT,

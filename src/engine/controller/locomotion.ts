@@ -13,6 +13,7 @@ import { DoorHandler } from './door';
 import { stepLocomotionGaitAndFov } from './locomotionGait';
 import { stepVerticalMotion } from './locomotionVertical';
 import { moveTowards } from './math';
+import type { MovementModifiers } from './modOverrides';
 import { PlayerMotionState } from './state';
 import { StunHandler } from './stun';
 
@@ -81,11 +82,25 @@ export function stepFreeLocomotion(
   stun: StunHandler,
   bindings: KeybindingsConfig = DEFAULT_KEYBINDINGS,
   cheats?: { noclip?: boolean; speedHack?: number; noFallStun?: boolean },
+  moveMods?: MovementModifiers,
 ): boolean {
-  const speedMult =
+  if (moveMods?.frozen) {
+    s.velX = 0;
+    s.velY = 0;
+    s.velZ = 0;
+    return s.wantCrouch || s.isCrouchBlocked;
+  }
+  const baseSpeedHack =
     cheats?.speedHack !== undefined && Number.isFinite(cheats.speedHack)
       ? Math.max(0.1, Math.min(10, cheats.speedHack))
       : 1;
+  const extraSpeedScale = moveMods ? moveMods.speedScale : 1;
+  const sprintActive =
+    Boolean(moveMods?.sprintEnabled) &&
+    keys.has(moveMods!.sprintKey) &&
+    !s.wantCrouch;
+  const sprintMult = sprintActive ? moveMods!.sprintMultiplier : 1;
+  const speedMult = baseSpeedHack * extraSpeedScale * sprintMult;
   if (cheats?.noclip) {
     let inZ =
       (hasAnyKey(keys, bindings.moveForward) ? 1 : 0) -
@@ -93,6 +108,8 @@ export function stepFreeLocomotion(
     let inX =
       (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
       (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
+    if (moveMods?.invertMoveX) inX = -inX;
+    if (moveMods?.invertMoveZ) inZ = -inZ;
     const inY =
       (hasAnyKey(keys, bindings.interactPrimary) ? 1 : 0) -
       (hasAnyKey(keys, bindings.crouch) ? 1 : 0);
@@ -143,9 +160,12 @@ export function stepFreeLocomotion(
     nearbyColliders,
   );
 
+  const wantCrouchEffective =
+    moveMods && moveMods.forceCrouch !== null ? moveMods.forceCrouch : s.wantCrouch;
   const currentlyCrouched = s.currentHeight < CONTROLLER_CONSTANTS.STAND_HEIGHT - 0.12;
-  s.isCrouchBlocked = !s.wantCrouch && currentlyCrouched && checkOverheadBlocked(s, nearbyColliders);
-  const effectiveCrouch = s.wantCrouch || s.isCrouchBlocked;
+  s.isCrouchBlocked =
+    !wantCrouchEffective && currentlyCrouched && checkOverheadBlocked(s, nearbyColliders);
+  const effectiveCrouch = wantCrouchEffective || s.isCrouchBlocked;
 
   const targetHeight = effectiveCrouch
     ? CONTROLLER_CONSTANTS.CROUCH_HEIGHT
@@ -168,6 +188,8 @@ export function stepFreeLocomotion(
   let inX =
     (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
     (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
+  if (moveMods?.invertMoveX) inX = -inX;
+  if (moveMods?.invertMoveZ) inZ = -inZ;
 
   const lenSq = inX * inX + inZ * inZ;
   if (lenSq > 1) {
@@ -196,12 +218,19 @@ export function stepFreeLocomotion(
     s.squintAlpha,
   );
 
+  const crouchMul = effectiveCrouch && moveMods ? moveMods.crouchSpeedScale : 1;
   const baseMaxSpeed =
     (effectiveCrouch ? CONTROLLER_CONSTANTS.CROUCH_SPEED : CONTROLLER_CONSTANTS.WALK_SPEED) *
+    crouchMul *
     dirSpeedScale *
     squintSpeedScale *
     speedMult;
   const maxSpeed = baseMaxSpeed * (1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15));
+
+  const accelScale = moveMods ? moveMods.accelScale : 1;
+  const frictionScale = moveMods ? moveMods.frictionScale : 1;
+  const airControlScale = moveMods ? moveMods.airControlScale : 1;
+  const airDragScale = moveMods ? moveMods.airDragScale : 1;
 
   if (lenSq > 0) {
     const sinYaw = Math.sin(s.yaw);
@@ -209,14 +238,24 @@ export function stepFreeLocomotion(
     const wishVx = (-sinYaw * inZ + cosYaw * inX) * maxSpeed;
     const wishVz = (-cosYaw * inZ - sinYaw * inX) * maxSpeed;
     const rate =
-      (s.isGrounded ? CONTROLLER_CONSTANTS.ACCEL_RATE : CONTROLLER_CONSTANTS.AIR_ACCEL_RATE) *
+      (s.isGrounded
+        ? CONTROLLER_CONSTANTS.ACCEL_RATE * accelScale
+        : CONTROLLER_CONSTANTS.AIR_ACCEL_RATE * airControlScale) *
       Math.max(1, speedMult);
     steerHorizontal(s, wishVx, wishVz, rate * dt);
   } else if (s.isGrounded) {
-    s.velX = 0;
-    s.velZ = 0;
+    if (frictionScale < 1) {
+      const decel = Math.exp(-12 * frictionScale * dt);
+      s.velX *= decel;
+      s.velZ *= decel;
+      if (Math.abs(s.velX) < 0.005) s.velX = 0;
+      if (Math.abs(s.velZ) < 0.005) s.velZ = 0;
+    } else {
+      s.velX = 0;
+      s.velZ = 0;
+    }
   } else {
-    const drag = Math.exp(-CONTROLLER_CONSTANTS.AIR_DRAG * dt);
+    const drag = Math.exp(-CONTROLLER_CONSTANTS.AIR_DRAG * airDragScale * dt);
     s.velX *= drag;
     s.velZ *= drag;
   }
@@ -270,7 +309,7 @@ export function stepFreeLocomotion(
   if (cheats?.noFallStun) {
     s.fallPeakY = s.feetY;
   }
-  stepVerticalMotion(dt, s, nearbyColliders, stun);
+  stepVerticalMotion(dt, s, nearbyColliders, stun, moveMods ? moveMods.gravityScale : 1);
   if (cheats?.noFallStun) {
     stun.reset();
     s.limpTimer = 0;
@@ -291,6 +330,8 @@ export function stepFreeLocomotion(
     d18,
     d24,
     d36,
+    moveMods ? moveMods.bobScale : 1,
+    moveMods ? moveMods.fovDynamicScale : 1,
   );
 
   return effectiveCrouch;

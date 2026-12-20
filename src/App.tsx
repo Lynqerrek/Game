@@ -195,7 +195,7 @@ export default function App() {
     const host = scriptHostRef.current;
     if (host) {
       host.attachBridge({
-        getContext: () => engine.getContext(),
+        getContext: () => Object.assign(engine.getContext(), { controller: engine.controller }),
         getPlayerPose: () => {
           const p = engine.controller.getPlayerPose();
           const st = engine.controller.getModContext().state;
@@ -214,6 +214,15 @@ export default function App() {
         },
         teleportPlayer: (x, y, z, yaw) => engine.teleportPlayer(x, y, z, yaw),
         setCameraFov: (fov) => engine.setCameraFov(fov),
+        getCameraState: () => engine.getCameraState(),
+        setCameraMod: (patch) => engine.setCameraMod(patch),
+        setCameraPosition: (x, y, z) => engine.setCameraPosition(x, y, z),
+        lookCameraAt: (x, y, z) => engine.lookCameraAt(x, y, z),
+        triggerCameraShake: (intensity, dur, freq) => engine.triggerCameraShake(intensity, dur, freq),
+        resetCamera: () => engine.resetCamera(),
+        setMovementModifiers: (patch) => engine.setMovementModifiers(patch),
+        resetMovementModifiers: () => engine.resetMovementModifiers(),
+        shaders: engine.shaders,
         setFlags: (patch) => {
           engine.setCheats(patch);
           setActiveCheats((prev) => ({ ...prev, ...patch }));

@@ -10,6 +10,9 @@ This document is the exhaustive, source-verified reference for everything you ca
 
 1. [Unified Mod Runner & Storage](#1-unified-mod-runner--storage)
 2. [Live JavaScript Modding SDK (`api` & `THREE`)](#2-live-javascript-modding-sdk-api--three)
+   - [`api.player` (Movement, Jump, Gravity, Sprint, Physics)](#apiplayer)
+   - [`api.camera` (Perspectives, Optics, Shake, Look Controls)](#apicamera)
+   - [`api.shaders` (Post-Processing, 16 Presets, Custom GLSL & Material Patching)](#apishaders)
    - [`api.ai` (including live `spawn` / `remove`)](#apiai)
    - [`api.menu` (Moddable Main Menu)](#apimenu)
    - [`api.maps` (Data-Driven Map System)](#apimaps)
@@ -107,8 +110,22 @@ So `api` (type `ModScriptApi`) and `THREE` (Three.js module namespace) are alway
 |---|---|---|
 | `getPose` | `() => { posX: number; feetY: number; posZ: number; lookYaw: number; lookPitch: number; isCrouched: boolean }` | Live player coordinates, look angles (radians), and crouch state. |
 | `getVelocity` | `() => { vx: number; vy: number; vz: number }` | Live player velocity (m/s). |
+| `isGrounded` | `() => boolean` | Returns whether the player is currently standing on a surface. |
 | `teleport` | `(x: number, y: number, z: number, yaw?: number) => void` | Immediately moves player to `(x, y, z)` and optional `yaw` (radians). |
-| `setSpeedMultiplier` | `(multiplier: number) => void` | Sets `flags.speedHack`. |
+| `setVelocity` | `(vx?: number, vy?: number, vz?: number) => void` | Directly sets velocity axes (m/s). Positive `vy` lifts the player off the ground. |
+| `addVelocity` / `impulse` | `(dvx: number, dvy: number, dvz: number) => void` | Adds a velocity impulse (dash, knockback, launch pad). |
+| `jump` | `(strength?: number) => boolean` | Triggers a jump (or configured air jump). Returns `true` if jumped. |
+| `setJump` | `(enabled: boolean, strength?: number, airJump?: boolean, maxAirJumps?: number) => void` | Enables Space jumping, optional mid-air jumps, and jump power. Auto-resets on stop. |
+| `setSprint` | `(enabled: boolean, multiplier?: number, keyCode?: string) => void` | Enables hold-to-sprint (default `ShiftLeft`, `1.65x`). Auto-resets on stop. |
+| `setGravityScale` / `setGravity` | `(scale: number)` / `(gravity: number)` | Scales gravity (`0` = zero-g, `0.3` = moon, `< 0` = reverse) or sets raw `CONTROLLER_CONSTANTS.GRAVITY`. |
+| `setFrozen` | `(enabled: boolean) => void` | Freezes player translation while keeping camera and world ticking. |
+| `setCrouch` | `(crouched: boolean \| null) => void` | Forces crouched (`true`), standing (`false`), or normal toggle (`null`). |
+| `setYaw` / `setPitch` | `(rad: number) => void` | Sets player look yaw or clamped pitch (radians). |
+| `clearStun` | `() => void` | Immediately clears landing stun and limp. |
+| `setMovementConfig` | `(patch: Partial<MovementModifiers>) => void` | Full movement tuning: `speedScale`, `crouchSpeedScale`, `accelScale`, `frictionScale` (`< 1` = icy momentum), `airControlScale`, `airDragScale`, `autoBunnyHop`, `jumpKey`, `sprintKey`, `allowCrouch`, `bobScale`, `fovDynamicScale`, `invertMoveX`, `invertMoveZ`. |
+| `getMovementConfig` | `() => Readonly<MovementModifiers>` | Reads current movement modifier state. |
+| `resetMovement` | `() => void` | Restores all movement modifiers and defaults. |
+| `setSpeedMultiplier` | `(multiplier: number) => void` | Sets `flags.speedHack` (0.1–10). |
 | `setNoclip` | `(enabled: boolean) => void` | Sets `flags.noclip`. |
 | `setNoFallStun` | `(enabled: boolean) => void` | Sets `flags.noFallStun`. |
 | `setGodMode` | `(enabled: boolean) => void` | Sets `flags.godMode`. |
@@ -117,6 +134,173 @@ So `api` (type `ModScriptApi`) and `THREE` (Three.js module namespace) are alway
 | `setFov` | `(fov: number) => void` | Live-updates camera FOV (degrees). |
 | `setFlags` | `(patch: Partial<CheatsConfig>) => void` | Patches any combination of capability flags. |
 | `getFlags` | `() => Readonly<CheatsConfig>` | Reads current capability flags. |
+
+### `api.camera`
+
+All camera changes automatically reset to vanilla first-person defaults when the mod script stops (or when `api.camera.reset()` is called).
+
+| Method | Signature | Description |
+|---|---|---|
+| `getState` | `() => CameraModSnapshot` | Reads active mode, world position, yaw/pitch/roll, FOV, near/far, zoom, aspect, offset, and look flags. |
+| `setMode` | `(mode: 'first-person' \| 'third-person' \| 'freecam' \| 'fixed') => void` | Switches perspective. `freecam` freezes player movement and flies with WASD + Space/E (up) + Shift/Q/C (down). |
+| `setFov` / `setViewModelFov` | `(deg: number \| null) => void` | Overrides world camera FOV (10–150°) or held-item viewmodel FOV. Pass `null` to restore vanilla. |
+| `setNear` / `setFar` | `(dist: number \| null) => void` | Overrides near/far clipping planes. |
+| `setZoom` / `setAspect` | `(val: number \| null) => void` | Optical zoom multiplier (0.1–10) or aspect ratio override (cinematic/anamorphic). |
+| `setOffset` | `(x: number, y: number, z: number) => void` | Yaw-relative local camera offset (great for over-the-shoulder third-person). |
+| `setRoll` | `(rad: number) => void` | Camera roll / Dutch angle tilt (radians). |
+| `setRotation` / `addRotation` | `(yaw?, pitch?, roll?) => void` | Sets or increments look yaw/pitch and roll. |
+| `setPosition` | `(x: number, y: number, z: number) => void` | Places the camera at world coordinates (switches `'first-person'` to `'fixed'`). |
+| `lookAt` | `(x: number, y: number, z: number) => void` | Aims the active camera at world point `(x, y, z)`. |
+| `setThirdPersonDistance` | `(distance: number, collision?: boolean) => void` | Sets third-person pullback distance (0.3–25 m) and optional wall collision pullback (default `true`). |
+| `setFreecamSpeed` | `(speed: number) => void` | Sets freecam flight speed (m/s). |
+| `setShake` | `(intensity: number, durationSec?: number, freq?: number) => void` | Triggers decaying trauma camera shake (position + rotation). |
+| `setHideViewModel` | `(hide: boolean \| null) => void` | Forces held item hidden/visible (`null` = auto-hide outside first-person). |
+| `setBobScale` | `(scale: number) => void` | Scales head-bob, idle breathing, strafe roll, and landing dip (`0` = steadycam). |
+| `setFovDynamicScale` | `(scale: number) => void` | Scales walk/crouch/fall FOV shifts (`0` = locked FOV). |
+| `setSensitivity` | `(scale: number) => void` | Multiplies mouse look sensitivity (0–10). |
+| `setInvertX` / `setInvertY` | `(invert: boolean) => void` | Inverts horizontal or vertical mouse look. |
+| `lockLook` | `(locked: boolean) => void` | Locks mouse look input. |
+| `setMaxPitch` | `(rad: number \| null) => void` | Overrides vertical pitch clamp (radians). |
+| `configure` | `(patch: CameraModPatch) => void` | Patches multiple camera settings in one call. |
+| `reset` | `() => void` | Restores vanilla camera mode, optics, offsets, roll, shake, bob, and look settings. |
+
+```js
+// Example: Over-the-shoulder third-person + jump + sprint + shake on key
+api.camera.setMode('third-person');
+api.camera.setThirdPersonDistance(3.6, true);
+api.camera.setOffset(0.45, 0.35, 0);
+api.player.setJump(true, 7.2, true, 1); // Space jump + 1 air jump
+api.player.setSprint(true, 1.8);        // ShiftLeft sprint
+api.keys.onKey('KeyG', () => api.camera.setShake(0.9, 0.4, 28));
+```
+
+#### `MovementModifiers` Default & Clamp Reference
+
+| Field | Default | Clamp / Values | Effect |
+|---|---|---|---|
+| `frozen` | `false` | `boolean` | Freezes player horizontal/vertical motion and zeros velocity. |
+| `gravityScale` | `1` | `-5` – `10` | Multiplies `CONTROLLER_CONSTANTS.GRAVITY` (`0` = zero-g, `< 0` = reverse). |
+| `jumpEnabled` | `false` | `boolean` | Enables jumping on `jumpKey` (default `'Space'`). |
+| `jumpStrength` | `6.8` | `0` – `40` | Upward velocity (m/s) applied on jump. |
+| `airJumpEnabled` | `false` | `boolean` | Allows jumping while airborne. |
+| `maxAirJumps` | `1` | `0` – `20` (int) | Max consecutive air jumps before landing. |
+| `autoBunnyHop` | `false` | `boolean` | Holding `jumpKey` automatically jumps on landing. |
+| `jumpKey` | `'Space'` | `KeyboardEvent.code` | Key bound to jump (`'Space'` yields to active prop/door/vault/hide interacts first). |
+| `sprintEnabled` | `false` | `boolean` | Enables hold-to-sprint when not crouched. |
+| `sprintMultiplier` | `1.65` | `0.25` – `8` | Speed multiplier while holding `sprintKey`. |
+| `sprintKey` | `'ShiftLeft'` | `KeyboardEvent.code` | Key bound to sprint. |
+| `speedScale` | `1` | `0.05` – `15` | Extra multiplier stacked with `flags.speedHack`. |
+| `crouchSpeedScale` | `1` | `0.05` – `10` | Speed multiplier while crouched. |
+| `accelScale` | `1` | `0.02` – `20` | Ground acceleration multiplier (low = slippery start). |
+| `frictionScale` | `1` | `0` – `10` | Values `< 1` decelerate smoothly instead of instant stop (icy momentum). |
+| `airControlScale` | `1` | `0` – `20` | Mid-air steering acceleration multiplier. |
+| `airDragScale` | `1` | `0` – `20` | Mid-air velocity damping multiplier. |
+| `forceCrouch` | `null` | `boolean \| null` | Force crouch (`true`), force stand (`false`), or normal (`null`). |
+| `allowCrouch` | `true` | `boolean` | Enables/disables manual crouch toggling. |
+| `bobScale` | `1` | `0` – `5` | Scales head-bob, idle breath, strafe/air roll, and limp sway. |
+| `fovDynamicScale` | `1` | `0` – `5` | Scales walk/crouch/fall/limp FOV shifts (`0` = locked FOV). |
+| `invertMoveX` | `false` | `boolean` | Inverts left/right strafing input. |
+| `invertMoveZ` | `false` | `boolean` | Inverts forward/backward input. |
+
+#### `LookModifiers` & `CameraModPatch` Default & Clamp Reference
+
+| Field | Default | Clamp / Values | Effect |
+|---|---|---|---|
+| `mode` | `'first-person'` | `'first-person' \| 'third-person' \| 'freecam' \| 'fixed'` | Active camera perspective mode. |
+| `fov` | `null` (vanilla `65`) | `10` – `150` \| `null` | World camera vertical FOV (degrees). |
+| `viewModelFov` | `null` (vanilla `60`) | `10` – `150` \| `null` | Held-item viewmodel camera FOV (degrees). |
+| `near` | `null` (config default) | `0.01` – `20` \| `null` | Camera near clipping plane. |
+| `far` | `null` (config default) | `1` – `2000` \| `null` | Camera far clipping plane. |
+| `zoom` | `null` (`1`) | `0.1` – `10` \| `null` | Optical zoom factor. |
+| `aspect` | `null` (viewport) | `0.2` – `5` \| `null` | Aspect ratio override. |
+| `offsetX` / `offsetY` / `offsetZ` | `0` | `-20` – `20` | Yaw-relative local camera offset (meters). |
+| `roll` | `0` | `-π` – `π` | Dutch-angle roll tilt (radians). |
+| `thirdPersonDistance` | `3.6` | `0.3` – `25` | Pullback distance in `'third-person'` mode. |
+| `thirdPersonCollision` | `true` | `boolean` | Pulls camera forward to avoid clipping behind walls. |
+| `freecamSpeed` | `6.5` | `0.2` – `50` | Flight speed (m/s) in `'freecam'` mode. |
+| `hideViewModel` | `null` (auto) | `boolean \| null` | `null` hides held item outside `'first-person'`. |
+| `sensitivityScale` | `1` | `0` – `10` | Mouse look sensitivity multiplier. |
+| `invertX` / `invertY` | `false` | `boolean` | Inverts horizontal or vertical mouse look. |
+| `lockLook` | `false` | `boolean` | Blocks mouse look deltas. |
+| `maxPitchRad` | `null` (vanilla `76°`) | `0.05` – `0.495π` \| `null` | Vertical pitch clamp in radians. |
+| `turnRollScale` | `1` | `0` – `8` | Multiplier for subtle turn roll banking. |
+
+### `api.shaders`
+
+Full-screen multi-pass ping-pong GLSL post-processing, 16 built-in presets, custom `THREE.ShaderMaterial` creation (with auto-updated `uTime`, `uDelta`, and `uResolution`), mesh material overrides, and non-destructive `onBeforeCompile` patching. When no post-process passes are active, **zero** render targets are allocated and vanilla rendering runs untouched. All passes, created materials, swaps, and patches are **automatically removed and restored** when the mod script stops.
+
+Post-process passes automatically receive these built-in GLSL uniforms:
+- `uniform sampler2D tDiffuse;` — previous frame/pass color texture (includes scene, lighting, pickup glow, and held viewmodel)
+- `uniform vec2 uResolution;` — drawing buffer width & height in pixels
+- `uniform float uTime;` — elapsed seconds since engine start
+- `uniform float uDelta;` — current frame delta seconds
+- `uniform float uStrength;` — convenience blend/effect strength (default `1.0`)
+
+Default post-process vertex shader passes `varying vec2 vUv;`. Default object vertex shader (`DEFAULT_OBJECT_VERTEX_SHADER`) passes `vUv`, `vNormalWorld`, and `vPosWorld`.
+
+Supported uniform value types (`ShaderUniformInput`): `number`, `boolean` (`0`/`1`), `[x, y]`, `[x, y, z]`, `[x, y, z, w]`, `THREE.Color`, `THREE.Vector2/3/4`, `THREE.Matrix3/4`, `THREE.Texture`. Non-finite numbers safely fall back to `0`.
+
+| Method | Signature | Description |
+|---|---|---|
+| `listPresets` | `() => Readonly<Record<string, ShaderPresetDefinition>>` | Returns all 16 built-in post-process shader presets. |
+| `addPreset` | `(presetId: string, opts?: { id?, strength?, order?, enabled?, uniforms? }) => ShaderPassHandle` | Activates a built-in preset with optional strength/order/uniform overrides. |
+| `addPass` | `(spec: ShaderPassSpec) => ShaderPassHandle` | Compiles and chains a custom full-screen GLSL pass sorted by `order` (lower runs first). Returns `{ id, setEnabled, setUniform, setUniforms, setStrength, setOrder, remove }`. |
+| `removePass` | `(id: string) => boolean` | Removes and disposes a post-process pass by ID. |
+| `clearPasses` | `() => void` | Removes all post-process passes owned by this script. |
+| `setPassEnabled` | `(id: string, enabled: boolean) => boolean` | Toggles an active pass on/off without recompiling. |
+| `setPassUniform` | `(id: string, name: string, value: ShaderUniformInput) => boolean` | Updates a single uniform value live. |
+| `setPassUniforms` | `(id: string, uniforms: Record<string, ShaderUniformInput>) => boolean` | Updates multiple uniform values live. |
+| `getPasses` | `() => ShaderPassInfo[]` | Lists all active passes (`id`, `name`, `enabled`, `order`, `strength`, `uniformNames`). |
+| `createMaterial` | `(spec: ShaderMaterialSpec) => THREE.ShaderMaterial` | Creates a `THREE.ShaderMaterial` with auto-updated `uTime`, `uDelta`, and `uResolution`, auto-disposed on stop. |
+| `applyToMesh` | `(mesh: THREE.Mesh, matOrSpec: THREE.Material \| ShaderMaterialSpec) => () => void` | Replaces a mesh's material and returns an undo function (also auto-restored on stop). |
+| `applyToAllMeshes` | `(matOrSpec, filter?: (mesh: THREE.Mesh) => boolean) => () => void` | Overrides visible scene meshes (optionally filtered) and returns an undo function. |
+| `patchMaterial` | `(material: THREE.Material, patch: MaterialPatchSpec) => () => void` | Injects GLSL via `onBeforeCompile` (`key`, `vertexDefines`, `vertexPars`, `vertexMain`, `fragmentDefines`, `fragmentPars`, `fragmentMain`, `uniforms`). Automatically sets `customProgramCacheKey` and `needsUpdate = true`, and returns an undo function. |
+| `restoreMaterials` | `() => void` | Immediately restores all swapped/patched materials owned by this script. |
+| `clearAll` | `() => void` | Removes all script shader passes and restores all script materials. |
+
+#### Built-in Shader Presets (`SHADER_PRESETS`)
+
+| Preset ID | Name | Custom Uniforms (Defaults) |
+|---|---|---|
+| `vhs` | VHS Tape | `uNoise: 0.06`, `uScanline: 0.22`, `uAberration: 0.0035` |
+| `crt` | CRT Monitor | `uCurvature: 0.14`, `uScanline: 0.25` |
+| `nightvision` | Night Vision | `uGain: 2.2`, `uNoise: 0.09`, `uTint: [0.35, 1.0, 0.42]` |
+| `psx` | PS1 Retro | `uPixelSize: 3.0`, `uLevels: 12.0` (4x4 Bayer dither) |
+| `thermal` | Thermal Vision | `uContrast: 1.5` |
+| `noir` | Film Noir | `uContrast: 1.35`, `uGrain: 0.045` |
+| `chromatic` | Chromatic Aberration | `uAmount: 0.008` |
+| `glitch` | Digital Glitch | `uSpeed: 4.0`, `uAmount: 0.035` |
+| `pixelate` | Pixelate | `uPixelSize: 6.0` |
+| `bloom-tint` | Soft Bloom | `uThreshold: 0.45`, `uRadius: 3.0`, `uIntensity: 0.85` |
+| `drunk` | Drunk / Dizzy | `uSpeed: 2.2`, `uWarp: 0.012` |
+| `invert` | Invert Colors | *(uses `uStrength`)* |
+| `posterize` | Posterize | `uLevels: 5.0` |
+| `underwater` | Underwater | `uTint: [0.35, 0.78, 0.95]`, `uWave: 0.008` |
+| `sharpen` | Sharpen | `uAmount: 0.9` |
+| `edge` | Sobel Edge Outline | `uEdgeColor: [0.95, 0.25, 0.25]`, `uThreshold: 0.14`, `uBgMix: 0.18` |
+
+```js
+// Example: Chain PS1 dithering + custom pulsing vignette + wireframe mesh shader
+api.shaders.addPreset('psx', { order: 1, strength: 0.9, uniforms: { uPixelSize: 3.0, uLevels: 10.0 } });
+api.shaders.addPass({
+  id: 'pulse-vig',
+  order: 2,
+  uniforms: { uColor: [0.25, 0.0, 0.0] },
+  fragmentShader: \`
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform vec3 uColor;
+    varying vec2 vUv;
+    void main() {
+      vec4 base = texture2D(tDiffuse, vUv);
+      float d = length(vUv - 0.5);
+      float vig = smoothstep(0.85, 0.25, d);
+      float tint = (1.0 - vig) * (0.35 + 0.2 * sin(uTime * 3.0));
+      gl_FragColor = vec4(mix(base.rgb * vig, uColor, tint), base.a);
+    }
+  \`,
+});
+```
 
 ### `api.ai`
 
@@ -965,14 +1149,17 @@ For deeper mods compiled inside the repo, import from `./engine/modding`.
 ### Exports Overview
 
 - **Constants:** `CONTROLLER_CONSTANTS`, `DEFAULT_CONTROLLER_CONSTANTS`, `applyControllerConstants`, `resetControllerConstants`
+- **Camera, Look & Movement Modifiers:** `createDefaultMovementModifiers`, `createDefaultLookModifiers`, `applyMovementModifiersPatch`, `applyLookModifiersPatch` (types: `CameraMode`, `CameraModPatch`, `CameraModSnapshot`, `LookModifiers`, `MovementModifiers`)
+- **Shaders & Post-FX:** `SHADER_PRESETS`, `DEFAULT_POST_VERTEX_SHADER`, `DEFAULT_OBJECT_VERTEX_SHADER`, `createShaderPipeline`, `buildUniformsRecord`, `normalizeUniformValue` (types: `ShaderPipeline`, `ShaderPassSpec`, `ShaderPassHandle`, `ShaderPassInfo`, `ShaderMaterialSpec`, `MaterialPatchSpec`, `ShaderPresetDefinition`, `ShaderUniformInput`)
+- **Maps:** `BUILTIN_MAPS`, `getMap`, `listMaps`, `registerMap`, `unregisterMap`, `clearCustomMaps` (types: `MapDefinition`, `MapBlock`, `MapLight`)
 - **Scene Props:** `DEFAULT_SCENE_LAYOUT`, `getRegisteredScenePropTypes`, `registerSceneProp`, `spawnSceneProp`, `unregisterSceneProp`
-- **Config:** `cloneDefaultWorldConfig`, `mergeModConfig`, `hasAnyKey`, `DEFAULT_WORLD_CONFIG`, `DEFAULT_AI_CONFIG`, `DEFAULT_CHEATS_CONFIG`, `DEFAULT_FLASHLIGHT_CONFIG`, `DEFAULT_HUD_PROMPTS`, `DEFAULT_KEYBINDINGS`, `DEFAULT_LIGHTING_CONFIG`, `DEFAULT_PLAYER_SPAWN`, `DEFAULT_POST_FX_CONFIG`, `DEFAULT_RENDERER_CONFIG`
+- **Config:** `cloneDefaultWorldConfig`, `mergeModConfig`, `hasAnyKey`, `DEFAULT_WORLD_CONFIG`, `DEFAULT_AI_CONFIG`, `DEFAULT_CHEATS_CONFIG`, `DEFAULT_FLASHLIGHT_CONFIG`, `DEFAULT_HUD_PROMPTS`, `DEFAULT_KEYBINDINGS`, `DEFAULT_LIGHTING_CONFIG`, `DEFAULT_MAIN_MENU_CONFIG`, `DEFAULT_PLAYER_SPAWN`, `DEFAULT_POST_FX_CONFIG`, `DEFAULT_RENDERER_CONFIG`
 - **Events:** `createModEventBus`
 - **Helpers:** `defineMod`, `defineProp`, `registerSimpleBoxProp`, `createConstantsMod`, `createAiTunerMod`
 - **AI Traits & Factory:** `AI_PRESETS`, `AI_TRAIT_META`, `applyTraitsToAIOptions`, `getActiveTraitFlags`, `hasAnyTrait`, `defineEnemyAI`, `createEnemyAIMod`, `createEnemyAIFromBlueprint`, `buildEnemyMeshForBlueprint`, `mergeEnemyBlueprintOptions`, `resolveEnemyBlueprintOptions`
 - **Packs & Presets:** `BUILTIN_MOD_PACKS`, `VISUAL_PRESETS`, `POST_FX_PRESETS`, `buildModFromPack`, `validateModPack`, `CUSTOM_MODS_STORAGE_KEY`, `ENABLED_MODS_STORAGE_KEY`, `loadSavedCustomMods`, `saveCustomMods`, `loadEnabledModIds`, `saveEnabledModIds`
 - **Registry:** `registerMod`, `unregisterMod`, `getRegisteredMods`, `clearRegisteredMods`, `composeMods`
-- **Runtime Scripting:** `createModScriptHost`, `MOD_API_REFERENCE`, `BLANK_SCRIPT_TEMPLATE`, `USER_SCRIPTS_STORAGE_KEY`, `loadUserScripts`, `saveUserScripts`
+- **Runtime Scripting:** `createModScriptHost`, `MOD_API_REFERENCE`, `MOD_SCRIPT_TEMPLATES`, `BLANK_SCRIPT_TEMPLATE`, `USER_SCRIPTS_STORAGE_KEY`, `loadUserScripts`, `saveUserScripts`
 
 ### Built-in Scene Prop Types
 

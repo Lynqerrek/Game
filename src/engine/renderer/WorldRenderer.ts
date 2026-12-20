@@ -5,6 +5,13 @@ import {
   CONTROLLER_CONSTANTS,
 } from '../controller/constants';
 import type { DropImpactEvent } from '../controller/pickupDrop';
+import {
+  type CameraMode,
+  type CameraModPatch,
+  type CameraModSnapshot,
+  finiteClamp,
+  type MovementModifiers,
+} from '../controller/modOverrides';
 import { StealthController } from '../controller/StealthController';
 import { createDefaultControllerState } from '../controller/state';
 import {
@@ -38,6 +45,7 @@ import { ColliderBox, ControllerState } from '../types';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
 import { applySceneFog, setupSceneLighting, setupViewModelLighting } from './lighting';
 import { createPickupGlowPass } from './pickupGlowPass';
+import { createShaderPipeline, type ShaderPipeline } from './shaderPipeline';
 
 const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isPointerLocked',
@@ -169,6 +177,15 @@ export interface WorldEngineHandle {
   resetAllAIs: () => void;
   pingNoiseAtPlayer: (loudness?: number, radius?: number) => boolean;
   setCameraFov: (fov: number) => void;
+  getCameraState: () => CameraModSnapshot;
+  setCameraMod: (patch: CameraModPatch) => void;
+  setCameraPosition: (x: number, y: number, z: number) => void;
+  lookCameraAt: (x: number, y: number, z: number) => void;
+  triggerCameraShake: (intensity: number, durationSec?: number, freq?: number) => void;
+  resetCamera: () => void;
+  setMovementModifiers: (patch: Partial<MovementModifiers>) => void;
+  resetMovementModifiers: () => void;
+  shaders: ShaderPipeline;
   setCheats: (patch: Partial<CheatsConfig>) => void;
   getCheats: () => Readonly<CheatsConfig>;
   setFlashlight: (patch: Partial<FlashlightConfig>) => void;
@@ -257,6 +274,7 @@ export function createWorldEngine(
 
   const lighting = setupSceneLighting(scene, renderer, isSoftwareGl, config.lighting);
   const glowPass = createPickupGlowPass();
+  const shaderPipeline = createShaderPipeline(renderer, lastW, lastH);
 
   const camera = new THREE.PerspectiveCamera(
     CONTROLLER_CONSTANTS.FOV,
@@ -269,6 +287,39 @@ export function createWorldEngine(
   // Camera-mounted 3D flashlight (SpotLight + target + soft fill PointLight)
   const runtimeFlashlight: FlashlightConfig = { ...config.flashlight };
   const runtimeCheats: CheatsConfig = { ...config.cheats };
+  const camDefaultNear = rendererCfg.cameraNear;
+  const camDefaultFar = rendererCfg.cameraFar;
+  const camDefaultVmFov = CONTROLLER_CONSTANTS.VIEWMODEL_FOV;
+  const camMod = {
+    mode: 'first-person' as CameraMode,
+    fov: null as number | null,
+    viewModelFov: null as number | null,
+    near: null as number | null,
+    far: null as number | null,
+    zoom: null as number | null,
+    aspect: null as number | null,
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0,
+    roll: 0,
+    thirdPersonDistance: 3.6,
+    thirdPersonCollision: true,
+    freecamSpeed: 6.5,
+    hideViewModel: null as boolean | null,
+    detachedX: config.spawn.posX,
+    detachedY: config.spawn.feetY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT,
+    detachedZ: config.spawn.posZ,
+    detachedYaw: config.spawn.yaw,
+    detachedPitch: 0,
+    shakeIntensity: 0,
+    shakeDuration: 0,
+    shakeTimer: 0,
+    shakeFreq: 28,
+    shakeClock: 0,
+  };
+  const camFwdVec = new THREE.Vector3();
+  const camRightVec = new THREE.Vector3();
+  let freecamFrozePlayer = false;
   let savedLightingConfig: LightingConfig = {
     ...config.lighting,
     keyLight: { ...config.lighting.keyLight, position: [...config.lighting.keyLight.position] as [number, number, number] },
@@ -717,11 +768,12 @@ export function createWorldEngine(
     if (w === lastW && h === lastH) return;
     lastW = w;
     lastH = h;
-    const aspect = w / h;
+    const aspect = camMod.aspect ?? w / h;
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
-    viewModelCamera.aspect = aspect;
+    viewModelCamera.aspect = w / h;
     viewModelCamera.updateProjectionMatrix();
+    shaderPipeline.setSize(w, h);
     renderer.setSize(w, h);
   };
   const resizeObserver = new ResizeObserver(handleResize);
@@ -1316,8 +1368,167 @@ export function createWorldEngine(
     }
 
     const state = controller.update(dt);
-    const playerPose = controller.getPlayerPose();
     const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
+
+    // Apply opt-in camera modding rig (zero side-effects when at default vanilla state)
+    const camModActive =
+      camMod.mode !== 'first-person' ||
+      camMod.fov !== null ||
+      camMod.viewModelFov !== null ||
+      camMod.near !== null ||
+      camMod.far !== null ||
+      camMod.zoom !== null ||
+      camMod.aspect !== null ||
+      camMod.offsetX !== 0 ||
+      camMod.offsetY !== 0 ||
+      camMod.offsetZ !== 0 ||
+      camMod.roll !== 0 ||
+      camMod.shakeTimer > 0;
+    if (camModActive) {
+      let projDirty = false;
+      if (camMod.fov !== null && Math.abs(camera.fov - camMod.fov) > 0.005) {
+        camera.fov = camMod.fov;
+        projDirty = true;
+      }
+      if (camMod.near !== null && Math.abs(camera.near - camMod.near) > 1e-4) {
+        camera.near = camMod.near;
+        projDirty = true;
+      }
+      if (camMod.far !== null && Math.abs(camera.far - camMod.far) > 1e-3) {
+        camera.far = camMod.far;
+        projDirty = true;
+      }
+      if (camMod.zoom !== null && Math.abs(camera.zoom - camMod.zoom) > 1e-4) {
+        camera.zoom = camMod.zoom;
+        projDirty = true;
+      }
+      if (camMod.aspect !== null && Math.abs(camera.aspect - camMod.aspect) > 1e-4) {
+        camera.aspect = camMod.aspect;
+        projDirty = true;
+      }
+      if (projDirty) camera.updateProjectionMatrix();
+      if (camMod.viewModelFov !== null && Math.abs(viewModelCamera.fov - camMod.viewModelFov) > 0.005) {
+        viewModelCamera.fov = camMod.viewModelFov;
+        viewModelCamera.updateProjectionMatrix();
+      }
+
+      if (camMod.mode === 'freecam') {
+        const angles = controller.getLookAngles();
+        camMod.detachedYaw = angles.yaw;
+        camMod.detachedPitch = angles.pitch;
+        const held = controller.getHeldKeys();
+        const kb = config.keybindings;
+        let fIn = 0;
+        let rIn = 0;
+        let uIn = 0;
+        for (const k of kb.moveForward) if (held.has(k)) { fIn += 1; break; }
+        for (const k of kb.moveBackward) if (held.has(k)) { fIn -= 1; break; }
+        for (const k of kb.moveRight) if (held.has(k)) { rIn += 1; break; }
+        for (const k of kb.moveLeft) if (held.has(k)) { rIn -= 1; break; }
+        if (held.has('Space') || held.has('KeyE')) uIn += 1;
+        if (held.has('ShiftLeft') || held.has('KeyQ') || held.has('KeyC')) uIn -= 1;
+        const moveLen = Math.hypot(fIn, rIn, uIn);
+        if (moveLen > 1) {
+          fIn /= moveLen;
+          rIn /= moveLen;
+          uIn /= moveLen;
+        }
+        camera.rotation.set(angles.pitch, angles.yaw, 0, 'YXZ');
+        camera.getWorldDirection(camFwdVec);
+        camRightVec.set(Math.cos(angles.yaw), 0, -Math.sin(angles.yaw));
+        const stepDist = camMod.freecamSpeed * clampedDt;
+        camMod.detachedX += (camFwdVec.x * fIn + camRightVec.x * rIn) * stepDist;
+        camMod.detachedY += (camFwdVec.y * fIn + uIn) * stepDist;
+        camMod.detachedZ += (camFwdVec.z * fIn + camRightVec.z * rIn) * stepDist;
+        camera.position.set(camMod.detachedX, camMod.detachedY, camMod.detachedZ);
+        camera.rotation.set(angles.pitch, angles.yaw, camMod.roll, 'YXZ');
+      } else if (camMod.mode === 'fixed') {
+        camera.position.set(camMod.detachedX, camMod.detachedY, camMod.detachedZ);
+        camera.rotation.set(camMod.detachedPitch, camMod.detachedYaw, camMod.roll, 'YXZ');
+      } else if (camMod.mode === 'third-person') {
+        const baseYaw = camera.rotation.y;
+        const sinY = Math.sin(baseYaw);
+        const cosY = Math.cos(baseYaw);
+        const originX = camera.position.x + cosY * camMod.offsetX - sinY * camMod.offsetZ;
+        const originY = camera.position.y + camMod.offsetY;
+        const originZ = camera.position.z - sinY * camMod.offsetX - cosY * camMod.offsetZ;
+        camera.getWorldDirection(camFwdVec);
+        const bdx = -camFwdVec.x;
+        const bdy = -camFwdVec.y;
+        const bdz = -camFwdVec.z;
+        let pullDist = camMod.thirdPersonDistance;
+        if (camMod.thirdPersonCollision && pullDist > 0.05) {
+          const cols = built.colliders;
+          for (let i = 0; i < cols.length; i++) {
+            const c = cols[i];
+            if (c.disabled || c.maxY <= originY - 0.15 || c.minY >= originY + 0.15) continue;
+            let tmin = 0;
+            let tmax = pullDist;
+            if (Math.abs(bdx) < 1e-6) {
+              if (originX < c.minX || originX > c.maxX) continue;
+            } else {
+              const inv = 1 / bdx;
+              let t1 = (c.minX - originX) * inv;
+              let t2 = (c.maxX - originX) * inv;
+              if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+              if (t1 > tmin) tmin = t1;
+              if (t2 < tmax) tmax = t2;
+              if (tmin > tmax) continue;
+            }
+            if (Math.abs(bdy) < 1e-6) {
+              if (originY < c.minY || originY > c.maxY) continue;
+            } else {
+              const inv = 1 / bdy;
+              let t1 = (c.minY - originY) * inv;
+              let t2 = (c.maxY - originY) * inv;
+              if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+              if (t1 > tmin) tmin = t1;
+              if (t2 < tmax) tmax = t2;
+              if (tmin > tmax) continue;
+            }
+            if (Math.abs(bdz) < 1e-6) {
+              if (originZ < c.minZ || originZ > c.maxZ) continue;
+            } else {
+              const inv = 1 / bdz;
+              let t1 = (c.minZ - originZ) * inv;
+              let t2 = (c.maxZ - originZ) * inv;
+              if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+              if (t1 > tmin) tmin = t1;
+              if (t2 < tmax) tmax = t2;
+              if (tmin > tmax) continue;
+            }
+            if (tmin >= 0 && tmin < pullDist) {
+              pullDist = Math.max(0.25, tmin - 0.18);
+            }
+          }
+        }
+        camera.position.set(originX + bdx * pullDist, originY + bdy * pullDist, originZ + bdz * pullDist);
+        if (camMod.roll !== 0) camera.rotation.z += camMod.roll;
+      } else {
+        if (camMod.offsetX !== 0 || camMod.offsetY !== 0 || camMod.offsetZ !== 0) {
+          const sinY = Math.sin(camera.rotation.y);
+          const cosY = Math.cos(camera.rotation.y);
+          camera.position.x += cosY * camMod.offsetX - sinY * camMod.offsetZ;
+          camera.position.y += camMod.offsetY;
+          camera.position.z += -sinY * camMod.offsetX - cosY * camMod.offsetZ;
+        }
+        if (camMod.roll !== 0) camera.rotation.z += camMod.roll;
+      }
+
+      if (camMod.shakeTimer > 0) {
+        camMod.shakeTimer = Math.max(0, camMod.shakeTimer - clampedDt);
+        camMod.shakeClock += clampedDt * camMod.shakeFreq;
+        const decay = camMod.shakeDuration > 0 ? camMod.shakeTimer / camMod.shakeDuration : 0;
+        const mag = camMod.shakeIntensity * decay * decay;
+        camera.position.x += Math.sin(camMod.shakeClock * 1.13) * 0.08 * mag;
+        camera.position.y += Math.cos(camMod.shakeClock * 1.71) * 0.08 * mag;
+        camera.rotation.x += Math.sin(camMod.shakeClock * 2.07) * 0.035 * mag;
+        camera.rotation.y += Math.cos(camMod.shakeClock * 1.49) * 0.035 * mag;
+        camera.rotation.z += Math.sin(camMod.shakeClock * 1.91) * 0.045 * mag;
+      }
+    }
+
+    const playerPose = controller.getPlayerPose();
     if (dt > 0.0005) {
       const instFps = 1 / dt;
       fpsSmooth = fpsSmooth * 0.9 + instFps * 0.1;
@@ -2289,6 +2500,8 @@ export function createWorldEngine(
     prevRecoveryCount = recoveryCount;
 
     engineHooks?.onBeforeRender?.(dt, modContext);
+    shaderPipeline.tickMaterials(clampedDt);
+    const useShaderPass = shaderPipeline.beginSceneRender();
     renderer.clear();
     if (rendererCfg.pickupGlowEnabled && built.pickups.length > 0) {
       glowPass.hideProxySprites(built.pickups);
@@ -2298,11 +2511,18 @@ export function createWorldEngine(
     } else {
       renderer.render(scene, camera);
     }
-    if (controller.isViewModelVisible()) {
+    const showViewModel =
+      camMod.hideViewModel === null
+        ? camMod.mode === 'first-person' && controller.isViewModelVisible()
+        : !camMod.hideViewModel && controller.isViewModelVisible();
+    if (showViewModel) {
       viewModelCamera.quaternion.copy(camera.quaternion);
       viewModelCamera.updateMatrixWorld();
       renderer.clearDepth();
       renderer.render(viewModelScene, viewModelCamera);
+    }
+    if (useShaderPass) {
+      shaderPipeline.endAndPresent(clampedDt);
     }
     engineHooks?.onAfterRender?.(dt, modContext);
 
@@ -2624,10 +2844,233 @@ export function createWorldEngine(
     },
     setCameraFov: (fov: number) => {
       if (!Number.isFinite(fov)) return;
-      const clamped = Math.max(35, Math.min(120, fov));
+      const clamped = Math.max(10, Math.min(150, fov));
       CONTROLLER_CONSTANTS.FOV = clamped;
+      camMod.fov = clamped;
       camera.fov = clamped;
       camera.updateProjectionMatrix();
+    },
+    getCameraState: (): CameraModSnapshot => {
+      const mv = controller.getMovementModifiers();
+      const lk = controller.getLookModifiers();
+      return {
+        mode: camMod.mode,
+        x: camera.position.x,
+        y: camera.position.y,
+        z: camera.position.z,
+        yaw: camMod.mode === 'fixed' ? camMod.detachedYaw : camera.rotation.y,
+        pitch: camMod.mode === 'fixed' ? camMod.detachedPitch : camera.rotation.x,
+        roll: camMod.roll,
+        fov: camera.fov,
+        viewModelFov: viewModelCamera.fov,
+        near: camera.near,
+        far: camera.far,
+        zoom: camera.zoom,
+        aspect: camera.aspect,
+        offsetX: camMod.offsetX,
+        offsetY: camMod.offsetY,
+        offsetZ: camMod.offsetZ,
+        thirdPersonDistance: camMod.thirdPersonDistance,
+        thirdPersonCollision: camMod.thirdPersonCollision,
+        freecamSpeed: camMod.freecamSpeed,
+        shakeActive: camMod.shakeTimer > 0,
+        bobScale: mv.bobScale,
+        sensitivityScale: lk.sensitivityScale,
+        invertX: lk.invertX,
+        invertY: lk.invertY,
+        lockLook: lk.lockLook,
+      };
+    },
+    setCameraMod: (patch: CameraModPatch) => {
+      if (patch.mode !== undefined) {
+        const nextMode = patch.mode;
+        if (nextMode !== camMod.mode) {
+          if (nextMode === 'freecam' || nextMode === 'fixed') {
+            camMod.detachedX = camera.position.x;
+            camMod.detachedY = camera.position.y;
+            camMod.detachedZ = camera.position.z;
+            const angles = controller.getLookAngles();
+            camMod.detachedYaw = angles.yaw;
+            camMod.detachedPitch = angles.pitch;
+          }
+          if (nextMode === 'freecam') {
+            if (!controller.getMovementModifiers().frozen) {
+              controller.setMovementFrozen(true);
+              freecamFrozePlayer = true;
+            }
+          } else if (freecamFrozePlayer) {
+            controller.setMovementFrozen(false);
+            freecamFrozePlayer = false;
+          }
+          camMod.mode = nextMode;
+        }
+      }
+      if (patch.fov !== undefined) {
+        if (patch.fov === null) {
+          camMod.fov = null;
+        } else {
+          camMod.fov = finiteClamp(patch.fov, camera.fov, 10, 150);
+          camera.fov = camMod.fov;
+          camera.updateProjectionMatrix();
+        }
+      }
+      if (patch.viewModelFov !== undefined) {
+        if (patch.viewModelFov === null) {
+          camMod.viewModelFov = null;
+          viewModelCamera.fov = camDefaultVmFov;
+          viewModelCamera.updateProjectionMatrix();
+        } else {
+          camMod.viewModelFov = finiteClamp(patch.viewModelFov, viewModelCamera.fov, 10, 150);
+          viewModelCamera.fov = camMod.viewModelFov;
+          viewModelCamera.updateProjectionMatrix();
+        }
+      }
+      if (patch.near !== undefined) {
+        camMod.near = patch.near === null ? null : finiteClamp(patch.near, camera.near, 0.01, 20);
+        camera.near = camMod.near ?? camDefaultNear;
+        camera.updateProjectionMatrix();
+      }
+      if (patch.far !== undefined) {
+        camMod.far = patch.far === null ? null : finiteClamp(patch.far, camera.far, 1, 2000);
+        camera.far = camMod.far ?? camDefaultFar;
+        camera.updateProjectionMatrix();
+      }
+      if (patch.zoom !== undefined) {
+        camMod.zoom = patch.zoom === null ? null : finiteClamp(patch.zoom, camera.zoom, 0.1, 10);
+        camera.zoom = camMod.zoom ?? 1;
+        camera.updateProjectionMatrix();
+      }
+      if (patch.aspect !== undefined) {
+        camMod.aspect = patch.aspect === null ? null : finiteClamp(patch.aspect, lastW / lastH, 0.2, 5);
+        camera.aspect = camMod.aspect ?? lastW / lastH;
+        camera.updateProjectionMatrix();
+      }
+      if (patch.offsetX !== undefined) camMod.offsetX = finiteClamp(patch.offsetX, camMod.offsetX, -20, 20);
+      if (patch.offsetY !== undefined) camMod.offsetY = finiteClamp(patch.offsetY, camMod.offsetY, -20, 20);
+      if (patch.offsetZ !== undefined) camMod.offsetZ = finiteClamp(patch.offsetZ, camMod.offsetZ, -20, 20);
+      if (patch.roll !== undefined) camMod.roll = finiteClamp(patch.roll, camMod.roll, -Math.PI, Math.PI);
+      if (patch.thirdPersonDistance !== undefined) {
+        camMod.thirdPersonDistance = finiteClamp(patch.thirdPersonDistance, camMod.thirdPersonDistance, 0.3, 25);
+      }
+      if (patch.thirdPersonCollision !== undefined) {
+        camMod.thirdPersonCollision = Boolean(patch.thirdPersonCollision);
+      }
+      if (patch.freecamSpeed !== undefined) {
+        camMod.freecamSpeed = finiteClamp(patch.freecamSpeed, camMod.freecamSpeed, 0.2, 50);
+      }
+      if (patch.hideViewModel !== undefined) {
+        camMod.hideViewModel = patch.hideViewModel === null ? null : Boolean(patch.hideViewModel);
+      }
+      if (patch.bobScale !== undefined || patch.fovDynamicScale !== undefined) {
+        controller.setMovementModifiers({
+          ...(patch.bobScale !== undefined ? { bobScale: patch.bobScale } : {}),
+          ...(patch.fovDynamicScale !== undefined ? { fovDynamicScale: patch.fovDynamicScale } : {}),
+        });
+      }
+      if (
+        patch.sensitivityScale !== undefined ||
+        patch.invertX !== undefined ||
+        patch.invertY !== undefined ||
+        patch.lockLook !== undefined ||
+        patch.maxPitchRad !== undefined ||
+        patch.turnRollScale !== undefined
+      ) {
+        controller.setLookModifiers({
+          ...(patch.sensitivityScale !== undefined ? { sensitivityScale: patch.sensitivityScale } : {}),
+          ...(patch.invertX !== undefined ? { invertX: patch.invertX } : {}),
+          ...(patch.invertY !== undefined ? { invertY: patch.invertY } : {}),
+          ...(patch.lockLook !== undefined ? { lockLook: patch.lockLook } : {}),
+          ...(patch.maxPitchRad !== undefined ? { maxPitchRad: patch.maxPitchRad } : {}),
+          ...(patch.turnRollScale !== undefined ? { turnRollScale: patch.turnRollScale } : {}),
+        });
+      }
+    },
+    setCameraPosition: (x: number, y: number, z: number) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+      camMod.detachedX = x;
+      camMod.detachedY = y;
+      camMod.detachedZ = z;
+      if (camMod.mode === 'first-person') {
+        camMod.mode = 'fixed';
+      }
+      camera.position.set(x, y, z);
+    },
+    lookCameraAt: (x: number, y: number, z: number) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+      const ox = camMod.mode === 'fixed' || camMod.mode === 'freecam' ? camMod.detachedX : camera.position.x;
+      const oy = camMod.mode === 'fixed' || camMod.mode === 'freecam' ? camMod.detachedY : camera.position.y;
+      const oz = camMod.mode === 'fixed' || camMod.mode === 'freecam' ? camMod.detachedZ : camera.position.z;
+      const dx = x - ox;
+      const dy = y - oy;
+      const dz = z - oz;
+      const horiz = Math.hypot(dx, dz);
+      if (horiz < 1e-5 && Math.abs(dy) < 1e-5) return;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, Math.max(1e-5, horiz));
+      if (camMod.mode === 'fixed') {
+        camMod.detachedYaw = yaw;
+        camMod.detachedPitch = pitch;
+        camera.rotation.set(pitch, yaw, camMod.roll, 'YXZ');
+      } else {
+        controller.setLookAngles(yaw, pitch);
+      }
+    },
+    triggerCameraShake: (intensity: number, durationSec = 0.35, freq = 28) => {
+      if (!Number.isFinite(intensity) || intensity <= 0) {
+        camMod.shakeTimer = 0;
+        camMod.shakeIntensity = 0;
+        return;
+      }
+      camMod.shakeIntensity = Math.min(5, intensity);
+      camMod.shakeDuration = finiteClamp(durationSec, 0.35, 0.02, 30);
+      camMod.shakeTimer = camMod.shakeDuration;
+      camMod.shakeFreq = finiteClamp(freq, 28, 1, 120);
+    },
+    resetCamera: () => {
+      if (freecamFrozePlayer) {
+        controller.setMovementFrozen(false);
+        freecamFrozePlayer = false;
+      }
+      camMod.mode = 'first-person';
+      camMod.fov = null;
+      camMod.viewModelFov = null;
+      camMod.near = null;
+      camMod.far = null;
+      camMod.zoom = null;
+      camMod.aspect = null;
+      camMod.offsetX = 0;
+      camMod.offsetY = 0;
+      camMod.offsetZ = 0;
+      camMod.roll = 0;
+      camMod.thirdPersonDistance = 3.6;
+      camMod.thirdPersonCollision = true;
+      camMod.freecamSpeed = 6.5;
+      camMod.hideViewModel = null;
+      camMod.shakeIntensity = 0;
+      camMod.shakeDuration = 0;
+      camMod.shakeTimer = 0;
+      camMod.shakeFreq = 28;
+      CONTROLLER_CONSTANTS.FOV = prevConstants.FOV;
+      camera.fov = prevConstants.FOV;
+      camera.near = camDefaultNear;
+      camera.far = camDefaultFar;
+      camera.zoom = 1;
+      camera.aspect = lastW / lastH;
+      camera.updateProjectionMatrix();
+      viewModelCamera.fov = camDefaultVmFov;
+      viewModelCamera.aspect = lastW / lastH;
+      viewModelCamera.updateProjectionMatrix();
+      controller.resetLookModifiers();
+      controller.setMovementModifiers({ bobScale: 1, fovDynamicScale: 1 });
+    },
+    setMovementModifiers: (patch: Partial<MovementModifiers>) => {
+      controller.setMovementModifiers(patch);
+    },
+    resetMovementModifiers: () => {
+      controller.resetMovementModifiers();
+      CONTROLLER_CONSTANTS.GRAVITY = prevConstants.GRAVITY;
+      CONTROLLER_CONSTANTS.WALK_SPEED = prevConstants.WALK_SPEED;
+      CONTROLLER_CONSTANTS.CROUCH_SPEED = prevConstants.CROUCH_SPEED;
     },
     setCheats: (patch: Partial<CheatsConfig>) => {
       Object.assign(runtimeCheats, patch);
@@ -2700,6 +3143,7 @@ export function createWorldEngine(
     setOverlayPreviewActive: (active: boolean) => {
       runtimeTelemetryForced = active;
     },
+    shaders: shaderPipeline,
     dispose: () => {
       disposed = true;
       cancelScheduledDraw?.();
@@ -2720,6 +3164,7 @@ export function createWorldEngine(
       enemyMesh.dispose();
       for (let i = 0; i < extraEntries.length; i++) extraEntries[i].mesh.dispose();
       built.dispose();
+      shaderPipeline.dispose();
       glowPass.dispose();
       lighting.dispose();
       renderer.dispose();

@@ -643,9 +643,11 @@ export function applyTraitsToAIOptions(
   if (!traits || !hasAnyTrait(traits)) return base;
 
   const out: SimpleEnemyAIOptions = { ...base, traits: { ...traits } };
-  let speedMult = traits.speedMultiplier ?? 1;
-  let sightMult = traits.sightMultiplier ?? 1;
-  let hearingMult = traits.hearingMultiplier ?? (out.hearingMultiplier ?? 1);
+  const safeNonNeg = (v: number | undefined, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : fallback;
+  let speedMult = safeNonNeg(traits.speedMultiplier, 1);
+  let sightMult = safeNonNeg(traits.sightMultiplier, 1);
+  let hearingMult = safeNonNeg(traits.hearingMultiplier, safeNonNeg(out.hearingMultiplier, 1));
 
   if (traits.sleepy) speedMult *= 0.84;
   if (traits.relentless) speedMult *= 1.08;
@@ -682,7 +684,7 @@ export function applyTraitsToAIOptions(
   out.hearingMultiplier = hearingMult;
 
   if (traits.bloodhound || traits.senseRadius !== undefined) {
-    const r = traits.senseRadius ?? 2.4;
+    const r = safeNonNeg(traits.senseRadius, 2.4);
     out.senseRangeStand = Math.max(out.senseRangeStand ?? 0, r);
     out.senseRangeCrouch = Math.max(out.senseRangeCrouch ?? 0, r * 0.72);
   }

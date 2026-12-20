@@ -2,6 +2,26 @@ import * as THREE from 'three';
 import type { EnemyAIPresetId, EnemyTraits } from '../ai/traits';
 import type { EnemyAIController, EnemyAISnapshot, EnemyAIState, EnemyNoiseOptions, EnemyWaypoint, SimpleEnemyAIOptions } from '../ai/types';
 import type { ControllerConstants } from '../controller/constants';
+import type {
+  CameraMode,
+  CameraModPatch,
+  CameraModSnapshot,
+  MovementModifiers,
+} from '../controller/modOverrides';
+import {
+  buildUniformsRecord,
+  DEFAULT_OBJECT_VERTEX_SHADER,
+  normalizeUniformValue,
+  SHADER_PRESETS,
+  type MaterialPatchSpec,
+  type ShaderMaterialSpec,
+  type ShaderPassHandle,
+  type ShaderPassInfo,
+  type ShaderPassSpec,
+  type ShaderPipeline,
+  type ShaderPresetDefinition,
+  type ShaderUniformInput,
+} from '../renderer/shaderPipeline';
 import type { MapDefinition } from '../scene/maps';
 import type { ColliderBox, SceneDoor } from '../types';
 import type { CustomEnemyBlueprint } from './aiFactory';
@@ -70,8 +90,25 @@ export interface ModScriptApi {
   readonly player: {
     getPose: () => { posX: number; feetY: number; posZ: number; lookYaw: number; lookPitch: number; isCrouched: boolean };
     getVelocity: () => { vx: number; vy: number; vz: number };
+    isGrounded: () => boolean;
     teleport: (x: number, y: number, z: number, yaw?: number) => void;
+    setVelocity: (vx?: number, vy?: number, vz?: number) => void;
+    addVelocity: (dvx: number, dvy: number, dvz: number) => void;
+    impulse: (dx: number, dy: number, dz: number) => void;
+    jump: (strength?: number) => boolean;
     setSpeedMultiplier: (multiplier: number) => void;
+    setGravity: (gravity: number) => void;
+    setGravityScale: (scale: number) => void;
+    setJump: (enabled: boolean, strength?: number, airJump?: boolean, maxAirJumps?: number) => void;
+    setSprint: (enabled: boolean, multiplier?: number, keyCode?: string) => void;
+    setFrozen: (enabled: boolean) => void;
+    setCrouch: (crouched: boolean | null) => void;
+    setYaw: (yaw: number) => void;
+    setPitch: (pitch: number) => void;
+    clearStun: () => void;
+    setMovementConfig: (patch: Partial<MovementModifiers>) => void;
+    getMovementConfig: () => Readonly<MovementModifiers>;
+    resetMovement: () => void;
     setNoclip: (enabled: boolean) => void;
     setNoFallStun: (enabled: boolean) => void;
     setGodMode: (enabled: boolean) => void;
@@ -80,6 +117,58 @@ export interface ModScriptApi {
     setFov: (fov: number) => void;
     setFlags: (patch: Partial<CheatsConfig>) => void;
     getFlags: () => Readonly<CheatsConfig>;
+  };
+  readonly camera: {
+    getState: () => CameraModSnapshot;
+    setMode: (mode: CameraMode) => void;
+    setFov: (fov: number | null) => void;
+    setViewModelFov: (fov: number | null) => void;
+    setNear: (near: number | null) => void;
+    setFar: (far: number | null) => void;
+    setZoom: (zoom: number | null) => void;
+    setAspect: (aspect: number | null) => void;
+    setOffset: (x: number, y: number, z: number) => void;
+    setRotation: (yaw?: number, pitch?: number, roll?: number) => void;
+    addRotation: (dYaw: number, dPitch?: number, dRoll?: number) => void;
+    setRoll: (rad: number) => void;
+    setPosition: (x: number, y: number, z: number) => void;
+    lookAt: (x: number, y: number, z: number) => void;
+    setThirdPersonDistance: (distance: number, collision?: boolean) => void;
+    setFreecamSpeed: (speed: number) => void;
+    setShake: (intensity: number, durationSec?: number, freq?: number) => void;
+    setHideViewModel: (hide: boolean | null) => void;
+    setBobScale: (scale: number) => void;
+    setFovDynamicScale: (scale: number) => void;
+    setSensitivity: (scale: number) => void;
+    setInvertX: (invert: boolean) => void;
+    setInvertY: (invert: boolean) => void;
+    lockLook: (locked: boolean) => void;
+    setMaxPitch: (rad: number | null) => void;
+    configure: (patch: CameraModPatch) => void;
+    reset: () => void;
+  };
+  readonly shaders: {
+    listPresets: () => Readonly<Record<string, ShaderPresetDefinition>>;
+    addPreset: (
+      presetId: string,
+      options?: { id?: string; strength?: number; order?: number; enabled?: boolean; uniforms?: Record<string, ShaderUniformInput> },
+    ) => ShaderPassHandle;
+    addPass: (spec: ShaderPassSpec) => ShaderPassHandle;
+    removePass: (id: string) => boolean;
+    clearPasses: () => void;
+    setPassEnabled: (id: string, enabled: boolean) => boolean;
+    setPassUniform: (id: string, name: string, value: ShaderUniformInput) => boolean;
+    setPassUniforms: (id: string, uniforms: Record<string, ShaderUniformInput>) => boolean;
+    getPasses: () => ShaderPassInfo[];
+    createMaterial: (spec: ShaderMaterialSpec) => THREE.ShaderMaterial;
+    applyToMesh: (mesh: THREE.Mesh, materialOrSpec: THREE.Material | ShaderMaterialSpec) => () => void;
+    applyToAllMeshes: (
+      materialOrSpec: THREE.Material | ShaderMaterialSpec,
+      filter?: (mesh: THREE.Mesh) => boolean,
+    ) => () => void;
+    patchMaterial: (material: THREE.Material, patch: MaterialPatchSpec) => () => void;
+    restoreMaterials: () => void;
+    clearAll: () => void;
   };
   readonly ai: {
     list: () => RuntimeAiInfo[];
@@ -184,6 +273,15 @@ export interface ModEngineBridge {
   getPlayerVelocity: () => { vx: number; vy: number; vz: number };
   teleportPlayer: (x: number, y: number, z: number, yaw?: number) => void;
   setCameraFov: (fov: number) => void;
+  getCameraState?: () => CameraModSnapshot;
+  setCameraMod?: (patch: CameraModPatch) => void;
+  setCameraPosition?: (x: number, y: number, z: number) => void;
+  lookCameraAt?: (x: number, y: number, z: number) => void;
+  triggerCameraShake?: (intensity: number, durationSec?: number, freq?: number) => void;
+  resetCamera?: () => void;
+  setMovementModifiers?: (patch: Partial<MovementModifiers>) => void;
+  resetMovementModifiers?: () => void;
+  shaders?: ShaderPipeline;
   setFlags: (patch: Partial<CheatsConfig>) => void;
   getFlags: () => Readonly<CheatsConfig>;
   setLighting: (patch: ModConfigOverrides['lighting']) => void;
@@ -227,12 +325,40 @@ export const MOD_API_REFERENCE: readonly ModApiDocGroup[] = Object.freeze([
   {
     group: 'api.player',
     items: [
-      { sig: 'getPose() / getVelocity()', desc: 'Read live coordinates, yaw/pitch, crouch & velocity' },
-      { sig: 'teleport(x, y, z, yaw?)', desc: 'Move player immediately to any coordinates' },
-      { sig: 'setSpeedMultiplier(n)', desc: 'Scale movement speed (0.1 – 10)' },
-      { sig: 'setNoclip(bool) / setNoFallStun(bool)', desc: 'Toggle wall phasing / fall-stun immunity' },
-      { sig: 'setGodMode(bool) / setInvisible(bool) / setSilent(bool)', desc: 'Control damage, sight & noise flags' },
-      { sig: 'setFov(deg)', desc: 'Change camera field of view live' },
+      { sig: 'getPose() / getVelocity() / isGrounded()', desc: 'Read live coordinates, yaw/pitch, crouch, velocity & grounded' },
+      { sig: 'teleport(x, y, z, yaw?) / setYaw(y) / setPitch(p)', desc: 'Move player or aim look angles immediately' },
+      { sig: 'setVelocity(vx?,vy?,vz?) / addVelocity(dx,dy,dz) / jump(s?)', desc: 'Apply direct velocity, knockback impulses & jumping' },
+      { sig: 'setJump(on, str?, airJump?, maxAir?) / setSprint(on, mul?, key?)', desc: 'Enable jumping, double-jump, bunny-hop & sprinting' },
+      { sig: 'setGravityScale(s) / setGravity(g) / setMovementConfig(patch)', desc: 'Moon/zero/reverse gravity, ice friction, air control, invert WASD' },
+      { sig: 'setFrozen(bool) / setCrouch(bool|null) / clearStun()', desc: 'Freeze movement, force posture, or clear landing stun' },
+      { sig: 'setSpeedMultiplier(n) / resetMovement()', desc: 'Scale movement speed (0.1–10) or reset all movement mods' },
+      { sig: 'setNoclip(bool) / setNoFallStun(bool) / setGodMode(bool)', desc: 'Control phasing, fall-stun immunity & damage flags' },
+    ],
+  },
+  {
+    group: 'api.camera',
+    items: [
+      { sig: 'setMode("first-person"|"third-person"|"freecam"|"fixed")', desc: 'Switch camera perspective (auto-resets on stop)' },
+      { sig: 'setFov(deg) / setViewModelFov(deg) / setZoom(z) / setAspect(a)', desc: 'Live optics, fisheye/telephoto, letterboxing & viewmodel FOV' },
+      { sig: 'setNear(n) / setFar(f) / setHideViewModel(bool|null)', desc: 'Clipping planes and viewmodel visibility' },
+      { sig: 'setOffset(x,y,z) / setRoll(rad) / setRotation(y?,p?,r?)', desc: 'Over-the-shoulder offset, dutch angle tilt & rotation' },
+      { sig: 'setPosition(x,y,z) / lookAt(x,y,z)', desc: 'Security/cutscene fixed cameras or look-at tracking' },
+      { sig: 'setThirdPersonDistance(dist, col?) / setFreecamSpeed(mps)', desc: 'Orbit pullback distance/wall collision & freecam speed' },
+      { sig: 'setShake(intensity, dur?, freq?) / setBobScale(s)', desc: 'Decaying trauma camera shake & head-bob scaling' },
+      { sig: 'setSensitivity(s) / setInvertX/Y(b) / lockLook(b) / reset()', desc: 'Look feel, inversions, lock & full reset' },
+    ],
+  },
+  {
+    group: 'api.shaders',
+    items: [
+      { sig: 'listPresets() / addPreset(id, { strength, order, uniforms })', desc: 'Apply any of 16 built-in post-process shaders (vhs, crt, psx, nightvision, thermal, edge, ...)' },
+      { sig: 'addPass({ id?, fragmentShader, vertexShader?, uniforms?, order?, strength? })', desc: 'Chain custom full-screen GLSL post-processing passes (auto-removed on stop)' },
+      { sig: 'removePass(id) / clearPasses() / setPassEnabled(id, bool)', desc: 'Manage active post-processing passes live' },
+      { sig: 'setPassUniform(id, name, val) / setPassUniforms(id, map) / getPasses()', desc: 'Update GLSL uniforms in real time & inspect active passes' },
+      { sig: 'createMaterial({ fragmentShader, vertexShader?, uniforms?, ... })', desc: 'Create a THREE.ShaderMaterial with auto-updated uTime & uResolution' },
+      { sig: 'applyToMesh(mesh, matOrSpec) / applyToAllMeshes(matOrSpec, filter?)', desc: 'Override mesh materials (auto-restored on stop)' },
+      { sig: 'patchMaterial(material, { fragmentMain?, vertexMain?, uniforms?, ... })', desc: 'Inject GLSL into existing Three.js materials via onBeforeCompile' },
+      { sig: 'restoreMaterials() / clearAll()', desc: 'Restore modified materials or clear all script shaders' },
     ],
   },
   {
@@ -506,6 +632,137 @@ api.hud.setOverlays([
 ]);
 `,
   },
+  {
+    id: 'camera-movement-rig',
+    label: 'Camera & Movement Rig',
+    name: 'Camera & Movement Rig',
+    code: `// Camera & Movement starter — auto-resets everything when stopped!
+// Keys: [V] First/Third person, [B] Freecam, [G] Camera Shake, [H] Moon Gravity
+
+api.player.setJump(true, 7.2, true, 1); // Space to jump + 1 air jump
+api.player.setSprint(true, 1.85);      // ShiftLeft to sprint
+api.player.setNoFallStun(true);
+
+let mode = 'first-person';
+let moon = false;
+
+const panel = api.ui.panel({ title: 'Camera & Movement', width: 250, x: 16, y: 120 });
+panel.select('Camera Mode', [
+  { label: 'First Person', value: 'first-person' },
+  { label: 'Third Person', value: 'third-person' },
+  { label: 'Freecam (WASD/E/Q)', value: 'freecam' },
+], mode, (v) => {
+  mode = v;
+  api.camera.setMode(v);
+  if (v === 'third-person') {
+    api.camera.setThirdPersonDistance(3.6, true);
+    api.camera.setOffset(0.45, 0.35, 0);
+  } else {
+    api.camera.setOffset(0, 0, 0);
+  }
+});
+panel.slider('FOV', 35, 130, 65, 1, (v) => api.camera.setFov(v));
+panel.slider('Roll (deg)', -35, 35, 0, 1, (v) => api.camera.setRoll(v * Math.PI / 180));
+panel.slider('Head Bob', 0, 2, 1, 0.1, (v) => api.camera.setBobScale(v));
+panel.slider('Gravity', -0.5, 2.5, 1, 0.05, (v) => api.player.setGravityScale(v));
+panel.toggle('Moon Mode', false, (on) => {
+  moon = on;
+  api.player.setGravityScale(on ? 0.32 : 1);
+});
+panel.toggle('Ice Friction', false, (on) => {
+  api.player.setMovementConfig({ frictionScale: on ? 0.12 : 1, accelScale: on ? 0.25 : 1 });
+});
+panel.button('Shake Camera', () => api.camera.setShake(0.9, 0.45, 30), 'danger');
+panel.button('Reset All', () => { api.camera.reset(); api.player.resetMovement(); });
+
+api.keys.onKey('KeyV', () => {
+  mode = mode === 'first-person' ? 'third-person' : 'first-person';
+  api.camera.setMode(mode);
+  if (mode === 'third-person') api.camera.setOffset(0.45, 0.35, 0);
+  else api.camera.setOffset(0, 0, 0);
+  api.hud.notify('Camera: ' + mode);
+});
+api.keys.onKey('KeyB', () => {
+  mode = mode === 'freecam' ? 'first-person' : 'freecam';
+  api.camera.setMode(mode);
+  api.hud.notify('Camera: ' + mode);
+});
+api.keys.onKey('KeyG', () => api.camera.setShake(0.85, 0.4, 28));
+api.keys.onKey('KeyH', () => {
+  moon = !moon;
+  api.player.setGravityScale(moon ? 0.32 : 1);
+  api.hud.notify(moon ? 'Moon Gravity ON' : 'Normal Gravity');
+});
+`,
+  },
+  {
+    id: 'shader-lab',
+    label: 'Shader Lab (Post-FX & GLSL)',
+    name: 'Shader Lab',
+    code: `// Shader Lab starter — chain post-process presets or custom GLSL!
+// Everything auto-removes and restores original materials when stopped.
+
+let activeHandle = null;
+const panel = api.ui.panel({ title: 'Shader Lab', width: 255, x: 16, y: 120 });
+
+const presetNames = Object.keys(api.shaders.listPresets());
+let chosen = 'vhs';
+let strength = 1.0;
+
+panel.select('Preset', [{ label: 'None', value: 'none' }, ...presetNames.map((k) => ({ label: k, value: k }))], chosen, (v) => {
+  if (activeHandle) { activeHandle.remove(); activeHandle = null; }
+  chosen = v;
+  if (v !== 'none') {
+    activeHandle = api.shaders.addPreset(v, { id: 'lab-main', strength });
+  }
+});
+panel.slider('Strength', 0, 1.5, 1.0, 0.05, (v) => {
+  strength = v;
+  if (activeHandle) activeHandle.setStrength(v);
+});
+panel.toggle('Custom Vignette Pass', false, (on) => {
+  if (on) {
+    api.shaders.addPass({
+      id: 'lab-vig',
+      order: 100,
+      uniforms: { uPulse: 0.25 },
+      fragmentShader: \`
+        uniform sampler2D tDiffuse;
+        uniform float uTime;
+        uniform float uPulse;
+        varying vec2 vUv;
+        void main() {
+          vec4 c = texture2D(tDiffuse, vUv);
+          float d = length(vUv - 0.5);
+          float pulse = 1.0 + sin(uTime * 3.0) * uPulse * 0.2;
+          float vig = smoothstep(0.88 * pulse, 0.30, d);
+          gl_FragColor = vec4(c.rgb * vig, c.a);
+        }
+      \`,
+    });
+  } else {
+    api.shaders.removePass('lab-vig');
+  }
+});
+panel.button('Horror Wireframe On', () => {
+  api.shaders.applyToAllMeshes({
+    wireframe: true,
+    transparent: false,
+    fragmentShader: \`
+      uniform float uTime;
+      varying vec3 vPosWorld;
+      void main() {
+        float w = 0.5 + 0.5 * sin(vPosWorld.y * 6.0 - uTime * 3.0);
+        gl_FragColor = vec4(mix(vec3(0.05, 0.9, 0.45), vec3(0.95, 0.15, 0.2), w), 1.0);
+      }
+    \`,
+  });
+});
+panel.button('Restore Materials', () => api.shaders.restoreMaterials());
+
+activeHandle = api.shaders.addPreset(chosen, { id: 'lab-main', strength });
+`,
+  },
 ]);
 
 export const BLANK_SCRIPT_TEMPLATE = `// Write your own mod using \`api\` and \`THREE\`, or pick a Template above.
@@ -614,6 +871,62 @@ export function createModScriptHost(): ModScriptHost {
     const ownedTicks: Array<{ id: string; fn: (dt: number) => void }> = [];
     let boxSeq = 1;
     let aiSeq = 1;
+    let cameraTouched = false;
+    let movementTouched = false;
+    const ownedPassIds = new Set<string>();
+    const ownedMaterialUntracks: Array<() => void> = [];
+    const ownedCreatedMaterials: THREE.ShaderMaterial[] = [];
+    const savedMeshMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+    const savedPatchedMaterials = new Map<
+      THREE.Material,
+      {
+        onBeforeCompile: THREE.Material['onBeforeCompile'];
+        customProgramCacheKey: THREE.Material['customProgramCacheKey'];
+      }
+    >();
+    const resolveMaterial = (matOrSpec: THREE.Material | ShaderMaterialSpec): THREE.Material =>
+      matOrSpec instanceof THREE.Material ? matOrSpec : api.shaders.createMaterial(matOrSpec);
+    const restoreOwnedMaterials = () => {
+      savedMeshMaterials.forEach((orig, mesh) => {
+        mesh.material = orig;
+      });
+      savedMeshMaterials.clear();
+      savedPatchedMaterials.forEach((orig, mat) => {
+        mat.onBeforeCompile = orig.onBeforeCompile;
+        mat.customProgramCacheKey = orig.customProgramCacheKey;
+        mat.needsUpdate = true;
+      });
+      savedPatchedMaterials.clear();
+      while (ownedMaterialUntracks.length > 0) {
+        ownedMaterialUntracks.pop()?.();
+      }
+      while (ownedCreatedMaterials.length > 0) {
+        ownedCreatedMaterials.pop()?.dispose();
+      }
+    };
+    const clearOwnedPasses = () => {
+      if (activeBridge.shaders && ownedPassIds.size > 0) {
+        for (const id of Array.from(ownedPassIds)) {
+          activeBridge.shaders.removePass(id);
+        }
+      }
+      ownedPassIds.clear();
+    };
+    const ctrl = () =>
+      (activeBridge.getContext() as ModRuntimeContext & {
+        controller?: {
+          isGrounded?: () => boolean;
+          setVelocity?: (vx?: number, vy?: number, vz?: number) => void;
+          addVelocity?: (dvx: number, dvy: number, dvz: number) => void;
+          jump?: (strength?: number) => boolean;
+          clearStun?: () => void;
+          setLookAngles?: (yaw?: number, pitch?: number) => void;
+          getLookAngles?: () => { yaw: number; pitch: number };
+          getMovementModifiers?: () => Readonly<MovementModifiers>;
+          setForceCrouch?: (crouch: boolean | null) => void;
+          setMovementFrozen?: (frozen: boolean) => void;
+        };
+      }).controller;
 
     let store = scriptStores.get(scriptId);
     if (!store) {
@@ -649,16 +962,452 @@ export function createModScriptHost(): ModScriptHost {
       player: {
         getPose: () => activeBridge.getPlayerPose(),
         getVelocity: () => activeBridge.getPlayerVelocity(),
+        isGrounded: () => ctrl()?.isGrounded?.() ?? activeBridge.getContext().state?.isGrounded ?? true,
         teleport: (x, y, z, yaw) => activeBridge.teleportPlayer(x, y, z, yaw),
+        setVelocity: (vx, vy, vz) => {
+          const c = ctrl();
+          if (c?.setVelocity) {
+            c.setVelocity(vx, vy, vz);
+          } else {
+            const st = activeBridge.getContext().state;
+            if (st) {
+              if (typeof vx === 'number' && Number.isFinite(vx)) st.velX = vx;
+              if (typeof vy === 'number' && Number.isFinite(vy)) { st.velY = vy; if (vy > 0) st.isGrounded = false; }
+              if (typeof vz === 'number' && Number.isFinite(vz)) st.velZ = vz;
+            }
+          }
+        },
+        addVelocity: (dvx, dvy, dvz) => {
+          const c = ctrl();
+          if (c?.addVelocity) {
+            c.addVelocity(dvx, dvy, dvz);
+          } else {
+            const st = activeBridge.getContext().state;
+            if (st) {
+              if (Number.isFinite(dvx)) st.velX += dvx;
+              if (Number.isFinite(dvy)) { st.velY += dvy; if (dvy > 0) st.isGrounded = false; }
+              if (Number.isFinite(dvz)) st.velZ += dvz;
+            }
+          }
+        },
+        impulse: (dx, dy, dz) => {
+          api.player.addVelocity(dx, dy, dz);
+        },
+        jump: (strength) => ctrl()?.jump?.(strength) ?? false,
         setSpeedMultiplier: (m) => activeBridge.setFlags({ speedHack: m }),
+        setGravity: (g) => {
+          if (!Number.isFinite(g)) return;
+          movementTouched = true;
+          activeBridge.setConstants({ GRAVITY: g });
+        },
+        setGravityScale: (scale) => {
+          movementTouched = true;
+          activeBridge.setMovementModifiers?.({ gravityScale: scale });
+        },
+        setJump: (enabled, strength, airJump, maxAirJumps) => {
+          movementTouched = true;
+          activeBridge.setMovementModifiers?.({
+            jumpEnabled: Boolean(enabled),
+            ...(strength !== undefined ? { jumpStrength: strength } : {}),
+            ...(airJump !== undefined ? { airJumpEnabled: Boolean(airJump) } : {}),
+            ...(maxAirJumps !== undefined ? { maxAirJumps } : {}),
+          });
+        },
+        setSprint: (enabled, multiplier, keyCode) => {
+          movementTouched = true;
+          activeBridge.setMovementModifiers?.({
+            sprintEnabled: Boolean(enabled),
+            ...(multiplier !== undefined ? { sprintMultiplier: multiplier } : {}),
+            ...(keyCode !== undefined ? { sprintKey: keyCode } : {}),
+          });
+        },
+        setFrozen: (enabled) => {
+          movementTouched = true;
+          activeBridge.setMovementModifiers?.({ frozen: Boolean(enabled) });
+        },
+        setCrouch: (crouched) => {
+          movementTouched = true;
+          activeBridge.setMovementModifiers?.({ forceCrouch: crouched });
+        },
+        setYaw: (yaw) => {
+          if (!Number.isFinite(yaw)) return;
+          const c = ctrl();
+          if (c?.setLookAngles) c.setLookAngles(yaw, undefined);
+          else if (activeBridge.getContext().state) activeBridge.getContext().state.yaw = yaw;
+        },
+        setPitch: (pitch) => {
+          if (!Number.isFinite(pitch)) return;
+          const c = ctrl();
+          if (c?.setLookAngles) c.setLookAngles(undefined, pitch);
+          else if (activeBridge.getContext().state) activeBridge.getContext().state.pitch = pitch;
+        },
+        clearStun: () => ctrl()?.clearStun?.(),
+        setMovementConfig: (patch) => {
+          movementTouched = true;
+          activeBridge.setMovementModifiers?.(patch);
+        },
+        getMovementConfig: () =>
+          ctrl()?.getMovementModifiers?.() ?? ({
+            frozen: false,
+            gravityScale: 1,
+            jumpEnabled: false,
+            jumpStrength: 6.8,
+            airJumpEnabled: false,
+            maxAirJumps: 1,
+            autoBunnyHop: false,
+            jumpKey: 'Space',
+            sprintEnabled: false,
+            sprintMultiplier: 1.65,
+            sprintKey: 'ShiftLeft',
+            speedScale: 1,
+            crouchSpeedScale: 1,
+            accelScale: 1,
+            frictionScale: 1,
+            airControlScale: 1,
+            airDragScale: 1,
+            forceCrouch: null,
+            allowCrouch: true,
+            bobScale: 1,
+            fovDynamicScale: 1,
+            invertMoveX: false,
+            invertMoveZ: false,
+          } as const),
+        resetMovement: () => {
+          activeBridge.resetMovementModifiers?.();
+        },
         setNoclip: (on) => activeBridge.setFlags({ noclip: on }),
         setNoFallStun: (on) => activeBridge.setFlags({ noFallStun: on }),
         setGodMode: (on) => activeBridge.setFlags({ godMode: on }),
         setInvisible: (on) => activeBridge.setFlags({ invisible: on }),
         setSilent: (on) => activeBridge.setFlags({ silent: on }),
-        setFov: (fov) => activeBridge.setCameraFov(fov),
+        setFov: (fov) => {
+          cameraTouched = true;
+          activeBridge.setCameraFov(fov);
+        },
         setFlags: (patch) => activeBridge.setFlags(patch),
         getFlags: () => activeBridge.getFlags(),
+      },
+      camera: {
+        getState: () =>
+          activeBridge.getCameraState?.() ?? {
+            mode: 'first-person',
+            x: ctx.camera.position.x,
+            y: ctx.camera.position.y,
+            z: ctx.camera.position.z,
+            yaw: ctx.camera.rotation.y,
+            pitch: ctx.camera.rotation.x,
+            roll: ctx.camera.rotation.z,
+            fov: ctx.camera.fov,
+            viewModelFov: ctx.viewModelCamera.fov,
+            near: ctx.camera.near,
+            far: ctx.camera.far,
+            zoom: ctx.camera.zoom,
+            aspect: ctx.camera.aspect,
+            offsetX: 0,
+            offsetY: 0,
+            offsetZ: 0,
+            thirdPersonDistance: 3.6,
+            thirdPersonCollision: true,
+            freecamSpeed: 6.5,
+            shakeActive: false,
+            bobScale: 1,
+            sensitivityScale: 1,
+            invertX: false,
+            invertY: false,
+            lockLook: false,
+          },
+        setMode: (mode) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ mode });
+        },
+        setFov: (fov) => {
+          cameraTouched = true;
+          if (fov !== null && activeBridge.setCameraMod) activeBridge.setCameraMod({ fov });
+          else if (fov !== null) activeBridge.setCameraFov(fov);
+          else activeBridge.setCameraMod?.({ fov: null });
+        },
+        setViewModelFov: (fov) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ viewModelFov: fov });
+        },
+        setNear: (near) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ near });
+        },
+        setFar: (far) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ far });
+        },
+        setZoom: (zoom) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ zoom });
+        },
+        setAspect: (aspect) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ aspect });
+        },
+        setOffset: (x, y, z) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ offsetX: x, offsetY: y, offsetZ: z });
+        },
+        setRotation: (yaw, pitch, roll) => {
+          cameraTouched = true;
+          if (yaw !== undefined || pitch !== undefined) {
+            const c = ctrl();
+            if (c?.setLookAngles) c.setLookAngles(yaw, pitch);
+            else if (ctx.state) {
+              if (yaw !== undefined && Number.isFinite(yaw)) ctx.state.yaw = yaw;
+              if (pitch !== undefined && Number.isFinite(pitch)) ctx.state.pitch = pitch;
+            }
+          }
+          if (roll !== undefined) {
+            activeBridge.setCameraMod?.({ roll });
+          }
+        },
+        addRotation: (dYaw, dPitch = 0, dRoll = 0) => {
+          cameraTouched = true;
+          const pose = activeBridge.getPlayerPose();
+          const nextYaw = pose.lookYaw + (Number.isFinite(dYaw) ? dYaw : 0);
+          const nextPitch = pose.lookPitch + (Number.isFinite(dPitch) ? dPitch : 0);
+          const curRoll = activeBridge.getCameraState?.().roll ?? 0;
+          api.camera.setRotation(nextYaw, nextPitch, dRoll !== 0 ? curRoll + dRoll : undefined);
+        },
+        setRoll: (rad) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ roll: rad });
+        },
+        setPosition: (x, y, z) => {
+          cameraTouched = true;
+          activeBridge.setCameraPosition?.(x, y, z);
+        },
+        lookAt: (x, y, z) => {
+          cameraTouched = true;
+          activeBridge.lookCameraAt?.(x, y, z);
+        },
+        setThirdPersonDistance: (distance, collision) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({
+            thirdPersonDistance: distance,
+            ...(collision !== undefined ? { thirdPersonCollision: collision } : {}),
+          });
+        },
+        setFreecamSpeed: (speed) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ freecamSpeed: speed });
+        },
+        setShake: (intensity, durationSec, freq) => {
+          cameraTouched = true;
+          activeBridge.triggerCameraShake?.(intensity, durationSec, freq);
+        },
+        setHideViewModel: (hide) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ hideViewModel: hide });
+        },
+        setBobScale: (scale) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ bobScale: scale });
+        },
+        setFovDynamicScale: (scale) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ fovDynamicScale: scale });
+        },
+        setSensitivity: (scale) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ sensitivityScale: scale });
+        },
+        setInvertX: (invert) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ invertX: invert });
+        },
+        setInvertY: (invert) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ invertY: invert });
+        },
+        lockLook: (locked) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ lockLook: locked });
+        },
+        setMaxPitch: (rad) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.({ maxPitchRad: rad });
+        },
+        configure: (patch) => {
+          cameraTouched = true;
+          activeBridge.setCameraMod?.(patch);
+        },
+        reset: () => {
+          activeBridge.resetCamera?.();
+        },
+      },
+      shaders: {
+        listPresets: () => SHADER_PRESETS,
+        addPreset: (presetId, opts = {}) => {
+          const preset = SHADER_PRESETS[presetId];
+          if (!preset) {
+            throw new Error(`Unknown shader preset "${presetId}". Available: ${Object.keys(SHADER_PRESETS).join(', ')}`);
+          }
+          return api.shaders.addPass({
+            id: opts.id ?? `${scriptId}:preset:${presetId}`,
+            name: preset.name,
+            fragmentShader: preset.fragmentShader,
+            strength: opts.strength ?? preset.strength ?? 1,
+            order: opts.order ?? 0,
+            enabled: opts.enabled,
+            uniforms: { ...(preset.uniforms ?? {}), ...(opts.uniforms ?? {}) },
+          });
+        },
+        addPass: (spec) => {
+          if (!activeBridge.shaders) {
+            throw new Error('Shader pipeline is unavailable.');
+          }
+          const handle = activeBridge.shaders.addPass(spec);
+          ownedPassIds.add(handle.id);
+          return {
+            ...handle,
+            remove: () => {
+              ownedPassIds.delete(handle.id);
+              handle.remove();
+            },
+          };
+        },
+        removePass: (id) => {
+          ownedPassIds.delete(id);
+          return activeBridge.shaders?.removePass(id) ?? false;
+        },
+        clearPasses: () => clearOwnedPasses(),
+        setPassEnabled: (id, enabled) => activeBridge.shaders?.setPassEnabled(id, enabled) ?? false,
+        setPassUniform: (id, name, value) => activeBridge.shaders?.setPassUniform(id, name, value) ?? false,
+        setPassUniforms: (id, uniforms) => activeBridge.shaders?.setPassUniforms(id, uniforms) ?? false,
+        getPasses: () => activeBridge.shaders?.getPasses() ?? [],
+        createMaterial: (spec) => {
+          const uniforms = buildUniformsRecord(spec.uniforms, false, 1, 1, 1);
+          if (!uniforms.uTime) uniforms.uTime = { value: 0 };
+          if (!uniforms.uDelta) uniforms.uDelta = { value: 0 };
+          if (!uniforms.uResolution) uniforms.uResolution = { value: new THREE.Vector2(1, 1) };
+          const mat = new THREE.ShaderMaterial({
+            vertexShader: spec.vertexShader ?? DEFAULT_OBJECT_VERTEX_SHADER,
+            fragmentShader: spec.fragmentShader,
+            uniforms,
+            transparent: spec.transparent ?? false,
+            blending: spec.blending ?? THREE.NormalBlending,
+            side: spec.side ?? THREE.FrontSide,
+            depthWrite: spec.depthWrite ?? true,
+            depthTest: spec.depthTest ?? true,
+            wireframe: spec.wireframe ?? false,
+            fog: spec.fog ?? false,
+          });
+          ownedCreatedMaterials.push(mat);
+          if (activeBridge.shaders) {
+            ownedMaterialUntracks.push(activeBridge.shaders.trackMaterial(mat));
+          }
+          return mat;
+        },
+        applyToMesh: (mesh, materialOrSpec) => {
+          if (!(mesh instanceof THREE.Mesh)) return () => {};
+          if (!savedMeshMaterials.has(mesh)) {
+            savedMeshMaterials.set(mesh, mesh.material);
+          }
+          const mat = resolveMaterial(materialOrSpec);
+          mesh.material = mat;
+          return () => {
+            const orig = savedMeshMaterials.get(mesh);
+            if (orig !== undefined) {
+              mesh.material = orig;
+              savedMeshMaterials.delete(mesh);
+            }
+          };
+        },
+        applyToAllMeshes: (materialOrSpec, filter) => {
+          const scene = ctx.scene;
+          if (!scene) return () => {};
+          const mat = resolveMaterial(materialOrSpec);
+          const touched: THREE.Mesh[] = [];
+          scene.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh)) return;
+            if (!obj.visible) return;
+            if (filter && !filter(obj)) return;
+            if (!savedMeshMaterials.has(obj)) {
+              savedMeshMaterials.set(obj, obj.material);
+            }
+            obj.material = mat;
+            touched.push(obj);
+          });
+          return () => {
+            for (let i = 0; i < touched.length; i++) {
+              const m = touched[i];
+              const orig = savedMeshMaterials.get(m);
+              if (orig !== undefined) {
+                m.material = orig;
+                savedMeshMaterials.delete(m);
+              }
+            }
+          };
+        },
+        patchMaterial: (material, patch) => {
+          if (!material) return () => {};
+          if (!savedPatchedMaterials.has(material)) {
+            savedPatchedMaterials.set(material, {
+              onBeforeCompile: material.onBeforeCompile,
+              customProgramCacheKey: material.customProgramCacheKey,
+            });
+          }
+          const prevCompile = savedPatchedMaterials.get(material)!.onBeforeCompile;
+          const patchKey = patch.key ?? `${scriptId}:patch:${savedPatchedMaterials.size}`;
+          material.onBeforeCompile = (shader, renderer) => {
+            prevCompile?.(shader, renderer);
+            if (patch.uniforms) {
+              for (const k of Object.keys(patch.uniforms)) {
+                shader.uniforms[k] = { value: normalizeUniformValue(patch.uniforms[k]) };
+              }
+            }
+            if (patch.vertexDefines) {
+              shader.vertexShader = `${patch.vertexDefines}\n${shader.vertexShader}`;
+            }
+            if (patch.vertexPars) {
+              shader.vertexShader = shader.vertexShader.replace(
+                '#include <common>',
+                `#include <common>\n${patch.vertexPars}`,
+              );
+            }
+            if (patch.vertexMain) {
+              shader.vertexShader = shader.vertexShader.replace(
+                '#include <begin_vertex>',
+                `#include <begin_vertex>\n${patch.vertexMain}`,
+              );
+            }
+            if (patch.fragmentDefines) {
+              shader.fragmentShader = `${patch.fragmentDefines}\n${shader.fragmentShader}`;
+            }
+            if (patch.fragmentPars) {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <common>',
+                `#include <common>\n${patch.fragmentPars}`,
+              );
+            }
+            if (patch.fragmentMain) {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <dithering_fragment>',
+                `${patch.fragmentMain}\n#include <dithering_fragment>`,
+              );
+            }
+          };
+          material.customProgramCacheKey = () => patchKey;
+          material.needsUpdate = true;
+          return () => {
+            const orig = savedPatchedMaterials.get(material);
+            if (orig) {
+              material.onBeforeCompile = orig.onBeforeCompile;
+              material.customProgramCacheKey = orig.customProgramCacheKey;
+              material.needsUpdate = true;
+              savedPatchedMaterials.delete(material);
+            }
+          };
+        },
+        restoreMaterials: () => restoreOwnedMaterials(),
+        clearAll: () => {
+          clearOwnedPasses();
+          restoreOwnedMaterials();
+        },
       },
       ai: {
         list: () => {
@@ -963,6 +1712,16 @@ export function createModScriptHost(): ModScriptHost {
         bridge.setOverlays(current.filter((o) => !ownedOverlayIds.has(o.id)));
         ownedOverlayIds.clear();
       }
+      if (cameraTouched) {
+        activeBridge.resetCamera?.();
+        cameraTouched = false;
+      }
+      if (movementTouched) {
+        activeBridge.resetMovementModifiers?.();
+        movementTouched = false;
+      }
+      clearOwnedPasses();
+      restoreOwnedMaterials();
     };
 
     return { api, cleanup };

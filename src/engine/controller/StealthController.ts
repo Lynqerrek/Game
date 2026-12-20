@@ -35,6 +35,14 @@ import { LadderHandler } from './ladder';
 import { stepFreeLocomotion } from './locomotion';
 import { LockerHandler } from './locker';
 import { RaySyncState } from './math';
+import {
+  applyLookModifiersPatch,
+  applyMovementModifiersPatch,
+  createDefaultLookModifiers,
+  createDefaultMovementModifiers,
+  type LookModifiers,
+  type MovementModifiers,
+} from './modOverrides';
 import { PickupHandler } from './pickup';
 import type { DropImpactEvent } from './pickupDrop';
 import {
@@ -83,6 +91,10 @@ export class StealthController {
     speedHack: number;
     noFallStun: boolean;
   };
+  private readonly moveMods: MovementModifiers = createDefaultMovementModifiers();
+  private readonly lookMods: LookModifiers = createDefaultLookModifiers();
+  private airJumpsUsed = 0;
+  private jumpKeyWasDown = false;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -158,6 +170,8 @@ export class StealthController {
       domElement,
       {
         canToggleCrouch: () =>
+          this.moveMods.allowCrouch &&
+          this.moveMods.forceCrouch === null &&
           !sys.vault.isVaulting &&
           !sys.ladder.isClimbing &&
           !sys.stun.isStunned &&
@@ -171,10 +185,24 @@ export class StealthController {
         canInteract: () => !isAnyScriptedActionAnimating(sys),
         onInteract: (trigger) => {
           if (this.hooks?.onInteract?.(trigger, this.modContext) === true) return;
+          const prevDoorRev = sys.door.revision;
+          const prevHasHeld = sys.pickup.heldItem !== null;
           routeInteractTrigger(trigger, this.camera, this.raycaster, this.state, sys, refs);
+          if (
+            trigger === 'space' &&
+            this.moveMods.jumpEnabled &&
+            this.moveMods.jumpKey === 'Space' &&
+            !this.moveMods.frozen &&
+            !isAnyScriptedActionAnimating(sys) &&
+            !isInsideAnyHidingSpot(sys) &&
+            sys.door.revision === prevDoorRev &&
+            (sys.pickup.heldItem !== null) === prevHasHeld
+          ) {
+            this.jump();
+          }
         },
-        canLook: () => !sys.stun.isStunned,
-        onLookDelta: (dx, dy) => routeLookDelta(dx, dy, this.state, sys),
+        canLook: () => !sys.stun.isStunned && !this.lookMods.lockLook,
+        onLookDelta: (dx, dy) => routeLookDelta(dx, dy, this.state, sys, this.lookMods),
         canDrop: () => !isAnyScriptedActionAnimating(sys) && !isInsideAnyHidingSpot(sys),
         onDrop: () => {
           sys.pickup.tryDrop(this.state, this.colliders);
@@ -229,6 +257,123 @@ export class StealthController {
 
   public getCheats(): Readonly<{ noclip: boolean; speedHack: number; noFallStun: boolean }> {
     return this.runtimeCheats;
+  }
+
+  public getMovementModifiers(): Readonly<MovementModifiers> {
+    return { ...this.moveMods };
+  }
+
+  public setMovementModifiers(patch: Partial<MovementModifiers>): void {
+    applyMovementModifiersPatch(this.moveMods, patch);
+    if (patch.forceCrouch === true) {
+      this.state.wantCrouch = true;
+    } else if (patch.forceCrouch === false) {
+      this.state.wantCrouch = false;
+    }
+  }
+
+  public resetMovementModifiers(): void {
+    Object.assign(this.moveMods, createDefaultMovementModifiers());
+    this.airJumpsUsed = 0;
+  }
+
+  public getLookModifiers(): Readonly<LookModifiers> {
+    return { ...this.lookMods };
+  }
+
+  public setLookModifiers(patch: Partial<LookModifiers>): void {
+    applyLookModifiersPatch(this.lookMods, patch);
+  }
+
+  public resetLookModifiers(): void {
+    Object.assign(this.lookMods, createDefaultLookModifiers());
+  }
+
+  public getLookAngles(): { yaw: number; pitch: number } {
+    return { yaw: this.state.yaw, pitch: this.state.pitch };
+  }
+
+  public setLookAngles(yaw?: number, pitch?: number): void {
+    const maxPitch = this.lookMods.maxPitchRad ?? CONTROLLER_CONSTANTS.MAX_PITCH;
+    if (typeof yaw === 'number' && Number.isFinite(yaw)) {
+      this.state.yaw = yaw;
+    }
+    if (typeof pitch === 'number' && Number.isFinite(pitch)) {
+      this.state.pitch = THREE.MathUtils.clamp(pitch, -maxPitch, maxPitch);
+    }
+    routeCameraSync(this.camera, this.state, this.systems);
+  }
+
+  public setVelocity(vx?: number, vy?: number, vz?: number): void {
+    if (typeof vx === 'number' && Number.isFinite(vx)) this.state.velX = vx;
+    if (typeof vy === 'number' && Number.isFinite(vy)) {
+      this.state.velY = Math.max(CONTROLLER_CONSTANTS.TERMINAL_FALL_SPEED, Math.min(40, vy));
+      if (vy > 0) this.state.isGrounded = false;
+    }
+    if (typeof vz === 'number' && Number.isFinite(vz)) this.state.velZ = vz;
+  }
+
+  public addVelocity(dvx: number, dvy: number, dvz: number): void {
+    if (Number.isFinite(dvx)) this.state.velX += dvx;
+    if (Number.isFinite(dvy)) {
+      this.state.velY = Math.max(
+        CONTROLLER_CONSTANTS.TERMINAL_FALL_SPEED,
+        Math.min(40, this.state.velY + dvy),
+      );
+      if (dvy > 0) this.state.isGrounded = false;
+    }
+    if (Number.isFinite(dvz)) this.state.velZ += dvz;
+  }
+
+  public isGrounded(): boolean {
+    return this.state.isGrounded;
+  }
+
+  public getHeldKeys(): ReadonlySet<string> {
+    return this.input.keys;
+  }
+
+  public jump(strength?: number): boolean {
+    if (
+      this.moveMods.frozen ||
+      isAnyScriptedActionAnimating(this.systems) ||
+      isInsideAnyHidingSpot(this.systems)
+    ) {
+      return false;
+    }
+    const power =
+      typeof strength === 'number' && Number.isFinite(strength)
+        ? Math.max(0, Math.min(40, strength))
+        : this.moveMods.jumpStrength;
+    if (this.state.isGrounded) {
+      this.state.velY = power;
+      this.state.isGrounded = false;
+      this.state.fallPeakY = this.state.feetY;
+      this.airJumpsUsed = 0;
+      return true;
+    }
+    if (this.moveMods.airJumpEnabled && this.airJumpsUsed < this.moveMods.maxAirJumps) {
+      this.state.velY = power;
+      this.state.fallPeakY = this.state.feetY;
+      this.airJumpsUsed++;
+      return true;
+    }
+    return false;
+  }
+
+  public setForceCrouch(crouch: boolean | null): void {
+    this.moveMods.forceCrouch = crouch;
+    if (crouch === true) this.state.wantCrouch = true;
+    else if (crouch === false) this.state.wantCrouch = false;
+  }
+
+  public setMovementFrozen(frozen: boolean): void {
+    this.moveMods.frozen = Boolean(frozen);
+    if (frozen) {
+      this.state.velX = 0;
+      this.state.velY = 0;
+      this.state.velZ = 0;
+    }
   }
 
   public teleportTo(x: number, y: number, z: number, yaw?: number): void {
@@ -951,6 +1096,19 @@ export class StealthController {
       return this.finishUpdate(dt, ps, true);
     }
 
+    if (s.isGrounded) this.airJumpsUsed = 0;
+    if (this.moveMods.jumpEnabled && !this.moveMods.frozen) {
+      const jumpDown = this.input.keys.has(this.moveMods.jumpKey);
+      if (this.moveMods.autoBunnyHop && jumpDown && s.isGrounded) {
+        this.jump();
+      } else if (this.moveMods.jumpKey !== 'Space' && jumpDown && !this.jumpKeyWasDown) {
+        this.jump();
+      }
+      this.jumpKeyWasDown = jumpDown;
+    } else {
+      this.jumpKeyWasDown = false;
+    }
+
     const effectiveCrouch = stepFreeLocomotion(
       dt,
       s,
@@ -963,6 +1121,7 @@ export class StealthController {
       sys.stun,
       this.config.keybindings,
       this.runtimeCheats,
+      this.moveMods,
     );
 
     sys.pickup.recordSafeAnchor(s, this.colliders);

@@ -19,6 +19,7 @@ import { InteractTrigger } from './input';
 import { LadderHandler } from './ladder';
 import { LockerHandler } from './locker';
 import { applyCameraZoom, RaySyncState, syncCameraPose } from './math';
+import type { LookModifiers } from './modOverrides';
 import { PickupHandler } from './pickup';
 import { PlayerMotionState } from './state';
 import { StunHandler } from './stun';
@@ -145,10 +146,13 @@ export function routeLookDelta(
   rawDy: number,
   state: PlayerMotionState,
   sys: ControllerSystems,
+  lookMods?: LookModifiers,
 ): void {
   if (!Number.isFinite(rawDx) || !Number.isFinite(rawDy)) return;
-  const dx = rawDx;
-  const dy = rawDy;
+  if (lookMods?.lockLook) return;
+  const sensScale = lookMods ? lookMods.sensitivityScale : 1;
+  const dx = rawDx * (lookMods?.invertX ? -sensScale : sensScale);
+  const dy = rawDy * (lookMods?.invertY ? -sensScale : sensScale);
 
   if (sys.locker.phase === 'hidden' && sys.locker.activeLocker) {
     sys.locker.applyHiddenLookDelta(dx, dy, state);
@@ -193,13 +197,19 @@ export function routeLookDelta(
   const sens =
     CONTROLLER_CONSTANTS.MOUSE_SENS *
     THREE.MathUtils.lerp(1, CONTROLLER_CONSTANTS.SQUINT_LOOK_SENS_SCALE, state.squintAlpha);
+  const maxPitch = lookMods?.maxPitchRad ?? CONTROLLER_CONSTANTS.MAX_PITCH;
   state.yaw -= dx * sens;
   state.pitch = THREE.MathUtils.clamp(
     state.pitch - dy * sens,
-    -CONTROLLER_CONSTANTS.MAX_PITCH,
-    CONTROLLER_CONSTANTS.MAX_PITCH,
+    -maxPitch,
+    maxPitch,
   );
-  state.turnRollTarget = THREE.MathUtils.clamp(state.turnRollTarget - dx * 0.00022, -0.026, 0.026);
+  const turnRollScale = lookMods ? lookMods.turnRollScale : 1;
+  state.turnRollTarget = THREE.MathUtils.clamp(
+    state.turnRollTarget - dx * 0.00022 * turnRollScale,
+    -0.026 * Math.max(1, turnRollScale),
+    0.026 * Math.max(1, turnRollScale),
+  );
 }
 
 export function routeCameraSync(

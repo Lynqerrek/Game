@@ -27,11 +27,35 @@ export function stepVerticalMotion(
   s: PlayerMotionState,
   nearbyColliders: ColliderBox[],
   stun: StunHandler,
+  gravityScale = 1,
 ): void {
   const wasGrounded = s.isGrounded;
   const preLandVelY = s.velY;
   const groundY = probeGroundY(s, nearbyColliders);
   const dropGap = s.feetY - groundY;
+  const effectiveGravity = CONTROLLER_CONSTANTS.GRAVITY * gravityScale;
+
+  if (s.velY > 0 || (gravityScale < 0 && dropGap <= 0.004)) {
+    if (wasGrounded) {
+      s.fallPeakY = s.feetY;
+    } else {
+      s.fallPeakY = Math.max(s.fallPeakY, s.feetY);
+    }
+    s.velY = Math.max(
+      CONTROLLER_CONSTANTS.TERMINAL_FALL_SPEED,
+      Math.min(40, s.velY - effectiveGravity * dt),
+    );
+    s.feetY += s.velY * dt;
+    if (s.feetY <= groundY) {
+      s.feetY = groundY;
+      s.velY = 0;
+      s.isGrounded = true;
+      s.fallPeakY = groundY;
+    } else {
+      s.isGrounded = false;
+    }
+    return;
+  }
 
   if (wasGrounded && dropGap > 0.002 && dropGap <= CONTROLLER_CONSTANTS.STEP_OFFSET) {
     s.feetY = groundY;
@@ -52,7 +76,7 @@ export function stepVerticalMotion(
     }
     s.velY = Math.max(
       CONTROLLER_CONSTANTS.TERMINAL_FALL_SPEED,
-      s.velY - CONTROLLER_CONSTANTS.GRAVITY * dt,
+      Math.min(40, s.velY - effectiveGravity * dt),
     );
     s.feetY += s.velY * dt;
     if (s.feetY <= groundY) {

@@ -97,19 +97,19 @@ export function routeInteractTrigger(
   const canAct = trigger === 'space' || trigger === 'e' || trigger === 'f';
 
   if (sys.locker.phase === 'hidden') {
-    if (canExitHiding) sys.locker.tryExit(state);
+    if (canExitHiding) sys.locker.tryExit(state, refs.colliders);
     return;
   }
   if (sys.cabinet.phase === 'hidden') {
-    if (canExitHiding) sys.cabinet.tryExit(state);
+    if (canExitHiding) sys.cabinet.tryExit(state, refs.colliders);
     return;
   }
   if (sys.bed.phase === 'hidden') {
-    if (canExitHiding) sys.bed.tryExit(state);
+    if (canExitHiding) sys.bed.tryExit(state, refs.colliders);
     return;
   }
   if (sys.chest.phase === 'hidden') {
-    if (canExitHiding) sys.chest.tryExit(state);
+    if (canExitHiding) sys.chest.tryExit(state, refs.colliders);
     return;
   }
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HidingLocker } from '../types';
+import { ColliderBox, HidingLocker } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { evalHermiteField } from './curves';
 import {
@@ -7,6 +7,7 @@ import {
   applyClampedHideLook,
   applyHideSplitYaw,
   applyPanicHideMotion,
+  canExitHidingTo,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -146,13 +147,17 @@ export class LockerHandler {
     return true;
   }
 
-  public tryExit(state: PlayerMotionState): boolean {
+  public tryExit(state: PlayerMotionState, colliders?: ColliderBox[]): boolean {
     if (this.phase !== 'hidden' || !this.activeLocker) return false;
     const l = this.activeLocker;
+    const a = this.anchors;
+    const floorBaseY = l.floorY > 0.1 ? l.floorY - 0.04 : 0;
+    if (!canExitHidingTo(a.frontX, floorBaseY, a.frontZ, colliders, l.doorCollider)) {
+      return false;
+    }
 
     randomizeAnimVariation(this.animVar, 0.12, 0.05, 2.0, 0.024);
 
-    const a = this.anchors;
     a.startYaw = state.yaw;
     a.outYaw = state.yaw + wrapAngleDiff(l.outYaw, state.yaw);
     a.startPitch = state.pitch;

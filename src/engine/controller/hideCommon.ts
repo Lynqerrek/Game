@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { ColliderBox } from '../types';
+import { circleIntersectsAABBSq, collectNearbyColliders } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { createHermiteCursor, HermiteCursor, prepareHermiteCursor, TimedFrame } from './curves';
 import { AnimVariation, CameraOffsetPose, clearPoseOffsets, commitPoseLook, dampPoseActionLook, wrapAngleDiff } from './math';
@@ -7,6 +9,37 @@ import {
   resetMotionCameraOffsets,
   settleStandingState,
 } from './state';
+
+const exitCheckNearby: ColliderBox[] = [];
+
+/**
+ * Returns true if a standing player capsule fits cleanly at (x, floorY, z)
+ * without overlapping any wall, prop, or closed door collider.
+ */
+export function canExitHidingTo(
+  x: number,
+  floorY: number,
+  z: number,
+  colliders?: ColliderBox[],
+  ignoreCollider?: ColliderBox,
+): boolean {
+  if (!colliders || colliders.length === 0) return true;
+  const r = CONTROLLER_CONSTANTS.RADIUS;
+  const rSq = r * r;
+  collectNearbyColliders(x - r - 0.05, x + r + 0.05, z - r - 0.05, z + r + 0.05, colliders, exitCheckNearby);
+  const minY = floorY + CONTROLLER_CONSTANTS.STEP_OFFSET;
+  const maxY = floorY + CONTROLLER_CONSTANTS.STAND_HEIGHT;
+  for (let i = 0; i < exitCheckNearby.length; i++) {
+    const b = exitCheckNearby[i];
+    if (b === ignoreCollider || b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) {
+      continue;
+    }
+    if (circleIntersectsAABBSq(x, z, rSq, b)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export type HidePhase = 'none' | 'entering' | 'hidden' | 'exiting';
 

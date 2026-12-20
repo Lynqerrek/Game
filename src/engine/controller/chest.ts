@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HidingChest } from '../types';
+import { ColliderBox, HidingChest } from '../types';
 import {
   CHEST_ENTER_TURN_ROLL,
   CHEST_EXIT_TURN_ROLL,
@@ -16,6 +16,7 @@ import {
   applyClampedHideLook,
   applyHideSplitYaw,
   applyPanicHideMotion,
+  canExitHidingTo,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -161,18 +162,23 @@ export class ChestHandler {
     return true;
   }
 
-  public tryExit(state: PlayerMotionState): boolean {
+  public tryExit(state: PlayerMotionState, colliders?: ColliderBox[]): boolean {
     if (this.phase !== 'hidden' || !this.activeChest) return false;
     const c = this.activeChest;
+    const a = this.anchors;
+    const frontX = c.centerX + c.outX * c.frontAnchorDist;
+    const frontZ = c.centerZ + c.outZ * c.frontAnchorDist;
+    if (!canExitHidingTo(frontX, c.floorY, frontZ, colliders, c.lidCollider)) {
+      return false;
+    }
 
     randomizeAnimVariation(this.animVar, 0.15, 0.05, 2.2, 0.022);
 
-    const a = this.anchors;
     a.startYaw = state.yaw;
     a.outYaw = state.yaw + wrapAngleDiff(c.outYaw, state.yaw);
     a.startPitch = state.pitch;
-    a.frontX = c.centerX + c.outX * c.frontAnchorDist;
-    a.frontZ = c.centerZ + c.outZ * c.frontAnchorDist;
+    a.frontX = frontX;
+    a.frontZ = frontZ;
 
     const lowEye = c.floorY + c.insideFloorY + CONTROLLER_CONSTANTS.CHEST_INSIDE_EYE_HEIGHT;
     const originY = lowEye + state.bobOffset;

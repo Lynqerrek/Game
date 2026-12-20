@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HidingCabinet } from '../types';
+import { ColliderBox, HidingCabinet } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import {
   CABINET_ENTER_TURN_ROLL,
@@ -19,6 +19,7 @@ import {
   applyClampedHideLook,
   applyHideSplitYaw,
   applyPanicHideMotion,
+  canExitHidingTo,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -157,13 +158,17 @@ export class CabinetHandler {
     return true;
   }
 
-  public tryExit(state: PlayerMotionState): boolean {
+  public tryExit(state: PlayerMotionState, colliders?: ColliderBox[]): boolean {
     if (this.phase !== 'hidden' || !this.activeCabinet) return false;
     const c = this.activeCabinet;
+    const a = this.anchors;
+    const baseFloorY = c.floorY > 0.1 ? c.floorY - 0.06 : 0;
+    if (!canExitHidingTo(a.frontX, baseFloorY, a.frontZ, colliders, c.doorCollider)) {
+      return false;
+    }
 
     randomizeAnimVariation(this.animVar, 0.14, 0.05, 2.0, 0.02);
 
-    const a = this.anchors;
     a.startYaw = state.yaw;
     a.outYaw = state.yaw + wrapAngleDiff(c.outYaw, state.yaw);
     a.startPitch = state.pitch;

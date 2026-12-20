@@ -17,6 +17,7 @@ import {
   applyClampedHideLook,
   applyHideSplitYaw,
   applyPanicHideMotion,
+  canExitHidingTo,
   computeHideEnterPathX,
   computeHideEnterPathZ,
   createHideAnchors,
@@ -160,13 +161,26 @@ export class BedHandler {
     return true;
   }
 
-  public tryExit(state: PlayerMotionState): boolean {
+  public tryExit(state: PlayerMotionState, colliders?: ColliderBox[]): boolean {
     if (this.phase !== 'hidden' || !this.activeBed) return false;
     const b = this.activeBed;
+    const a = this.anchors;
+
+    if (colliders && !canExitHidingTo(a.frontX, b.floorY, a.frontZ, colliders)) {
+      const oppSide = -this.sideSign;
+      const oppX = b.centerX + b.sideX * (oppSide * b.frontOffset) + b.fwdX * this.localZ;
+      const oppZ = b.centerZ + b.sideZ * (oppSide * b.frontOffset) + b.fwdZ * this.localZ;
+      if (canExitHidingTo(oppX, b.floorY, oppZ, colliders)) {
+        this.sideSign = oppSide;
+        a.frontX = oppX;
+        a.frontZ = oppZ;
+      } else {
+        return false;
+      }
+    }
 
     randomizeAnimVariation(this.animVar, 0.14, 0.05, 2.0, 0.016);
 
-    const a = this.anchors;
     const targetOutYaw = b.rotY + (
       (a.frontX - b.centerX) * b.sideX + (a.frontZ - b.centerZ) * b.sideZ >= 0
         ? -Math.PI * 0.5

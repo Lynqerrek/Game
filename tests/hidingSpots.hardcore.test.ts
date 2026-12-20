@@ -552,4 +552,149 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
       rig.dispose();
     }
   });
+
+  it('blocks exiting into walls and flips bed exits to the open opposite side', () => {
+    const rig = createFullSceneRig();
+    try {
+      const waitFrames = (maxFrames: number, done: (ps: ReturnType<typeof rig.step>) => boolean) => {
+        let ps = rig.step(1, 1 / 60);
+        for (let i = 0; i < maxFrames && !done(ps); i++) {
+          ps = rig.step(1, 1 / 60);
+        }
+        return ps;
+      };
+      const makeWallAt = (x: number, y: number, z: number) => ({
+        minX: x - 0.5,
+        maxX: x + 0.5,
+        minY: y,
+        maxY: y + 2.5,
+        minZ: z - 0.5,
+        maxZ: z + 0.5,
+      });
+
+      // 1. Bed: entered side blocked + real wing wall on opposite side -> stays hidden;
+      //    after sliding past the wing wall, exits cleanly onto the clear opposite side
+      const bed = rig.built.beds[0];
+      const plusSideX = bed.centerX + bed.sideX * bed.frontOffset;
+
+      rig.teleport(
+        bed.centerX + bed.sideX * (bed.halfW + 0.7),
+        0,
+        bed.centerZ + bed.sideZ * (bed.halfW + 0.7),
+        Math.PI * 0.5,
+        -0.45,
+      );
+      assert.equal(rig.step(2, 1 / 60).canHide, true);
+      rig.tapKey('KeyE');
+      let ps = waitFrames(160, (s) => !s.isBedAnimating);
+      assert.equal(ps.isBedHiding, true);
+
+      // Block the entire +X side of the bed; at z=2.3 the -X side is blocked by the real wing wall
+      const blockPlus = {
+        minX: plusSideX - 0.5,
+        maxX: plusSideX + 0.5,
+        minY: bed.floorY,
+        maxY: bed.floorY + 2.5,
+        minZ: bed.centerZ - bed.halfL - 0.5,
+        maxZ: bed.centerZ + bed.halfL + 0.5,
+      };
+      rig.built.colliders.push(blockPlus);
+      rig.tapKey('KeyE');
+      ps = rig.step(5, 1 / 60);
+      assert.equal(ps.isBedHiding, true, 'Bed must refuse exit when both sides are blocked');
+      assert.equal(ps.isBedAnimating, false);
+
+      // Slide past the flanking wing wall toward +Z where the -X side is open
+      rig.keyDown('KeyA');
+      rig.step(90, 1 / 60);
+      rig.keyUp('KeyA');
+      rig.tapKey('KeyE');
+      ps = waitFrames(160, (s) => !s.isBedAnimating && !s.isHiding);
+      if (ps.isBedHiding) {
+        // In case KeyA slid toward -Z instead of +Z depending on facing yaw, slide the other way
+        rig.keyDown('KeyD');
+        rig.step(180, 1 / 60);
+        rig.keyUp('KeyD');
+        rig.tapKey('KeyE');
+        ps = waitFrames(160, (s) => !s.isBedAnimating && !s.isHiding);
+      }
+      assert.equal(ps.isBedHiding, false, 'Bed should exit onto clear opposite side');
+      assert.ok(
+        rig.state.posX < bed.centerX - bed.halfW,
+        `Should flip to clear -X side, exited at x=${rig.state.posX}`,
+      );
+      rig.built.colliders.splice(rig.built.colliders.indexOf(blockPlus), 1);
+
+      // 2. Locker: blocked front exit -> stays hidden until cleared
+      const locker = rig.built.lockers[0];
+      rig.teleport(
+        locker.centerX + locker.outX * 1.4,
+        0,
+        locker.centerZ + locker.outZ * 1.4,
+        locker.intoYaw,
+        0,
+      );
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      ps = waitFrames(150, (s) => !s.isLockerAnimating);
+      assert.equal(ps.isHiding, true);
+      const lockerFrontX = locker.centerX + locker.outX * locker.frontAnchorDist;
+      const lockerFrontZ = locker.centerZ + locker.outZ * locker.frontAnchorDist;
+      const lockerBlock = makeWallAt(lockerFrontX, 0, lockerFrontZ);
+      rig.built.colliders.push(lockerBlock);
+      rig.tapKey('KeyE');
+      ps = rig.step(5, 1 / 60);
+      assert.equal(ps.isHiding, true, 'Locker must refuse exit when front is blocked');
+      rig.built.colliders.splice(rig.built.colliders.indexOf(lockerBlock), 1);
+      rig.tapKey('KeyE');
+      ps = waitFrames(150, (s) => !s.isLockerAnimating && !s.isHiding);
+      assert.equal(ps.isHiding, false);
+
+      // 3. Cabinet: blocked front exit -> stays hidden until cleared
+      const cab = rig.built.cabinets[0];
+      rig.teleport(cab.centerX + cab.outX * 1.4, 0, cab.centerZ + cab.outZ * 1.4, cab.intoYaw, -0.4);
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      ps = waitFrames(160, (s) => !s.isCabinetAnimating);
+      assert.equal(ps.isHiding, true);
+      const cabFrontX = cab.centerX + cab.outX * cab.frontAnchorDist;
+      const cabFrontZ = cab.centerZ + cab.outZ * cab.frontAnchorDist;
+      const cabBlock = makeWallAt(cabFrontX, 0, cabFrontZ);
+      rig.built.colliders.push(cabBlock);
+      rig.tapKey('KeyE');
+      ps = rig.step(5, 1 / 60);
+      assert.equal(ps.isHiding, true, 'Cabinet must refuse exit when front is blocked');
+      rig.built.colliders.splice(rig.built.colliders.indexOf(cabBlock), 1);
+      rig.tapKey('KeyE');
+      ps = waitFrames(160, (s) => !s.isCabinetAnimating && !s.isHiding);
+      assert.equal(ps.isHiding, false);
+
+      // 4. Chest: blocked front exit -> stays hidden until cleared
+      const chest = rig.built.chests[0];
+      rig.teleport(
+        chest.centerX + chest.outX * chest.frontAnchorDist,
+        0,
+        chest.centerZ + chest.outZ * chest.frontAnchorDist,
+        chest.intoYaw,
+        -0.55,
+      );
+      rig.step(2, 1 / 60);
+      rig.tapKey('KeyE');
+      ps = waitFrames(160, (s) => !s.isChestAnimating);
+      assert.equal(ps.isChestHiding, true);
+      const chestFrontX = chest.centerX + chest.outX * chest.frontAnchorDist;
+      const chestFrontZ = chest.centerZ + chest.outZ * chest.frontAnchorDist;
+      const chestBlock = makeWallAt(chestFrontX, chest.floorY, chestFrontZ);
+      rig.built.colliders.push(chestBlock);
+      rig.tapKey('KeyE');
+      ps = rig.step(5, 1 / 60);
+      assert.equal(ps.isChestHiding, true, 'Chest must refuse exit when front is blocked');
+      rig.built.colliders.splice(rig.built.colliders.indexOf(chestBlock), 1);
+      rig.tapKey('KeyE');
+      ps = waitFrames(160, (s) => !s.isChestAnimating && !s.isHiding);
+      assert.equal(ps.isChestHiding, false);
+    } finally {
+      rig.dispose();
+    }
+  });
 });

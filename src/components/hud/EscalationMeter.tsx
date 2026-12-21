@@ -67,13 +67,13 @@ const SEGMENTS: readonly TierSegment[] = [
 ];
 
 // Wide tape scrolled horizontally inside the viewport so only the active tier + neighbor edge(s) appear.
-const TAPE_SCALE = 2.6;
-const TAPE_WIDTH_PCT = TAPE_SCALE * 100; // 260%
-const MAX_SHIFT_TAPE_PCT = ((TAPE_SCALE - 1) / TAPE_SCALE) * 100; // ~61.538% of tape width
+const TAPE_SCALE = 2.8;
+const TAPE_WIDTH_PCT = TAPE_SCALE * 100; // 280%
+const MAX_SHIFT_TAPE_PCT = ((TAPE_SCALE - 1) / TAPE_SCALE) * 100; // ~64.286% of tape width
 
 // Major ticks aligned cleanly to segment boundaries (0%, 25%, 55%, 80%, 100% of tape)
-const MAJOR_TICKS = new Set([0, 10, 22, 32, 40]);
-const TOTAL_TICKS = 41;
+const MAJOR_TICKS = new Set([0, 15, 33, 48, 60]);
+const TOTAL_TICKS = 61;
 
 function resolveStatus(
   enabled: boolean,
@@ -330,12 +330,12 @@ export const EscalationMeter = memo(function EscalationMeter({
 
   return (
     <div
-      className="font-bitcount pointer-events-none fixed top-[min(2vh,1.7vw)] left-1/2 z-20 w-[clamp(260px,28.5vw,384px)] -translate-x-1/2 select-none"
+      className="font-bitcount pointer-events-none fixed top-[min(2vh,1.7vw)] left-1/2 z-20 w-[clamp(290px,31.5vw,430px)] -translate-x-1/2 select-none"
       aria-label={`Enemy escalation ${tier}`}
     >
       {/* Top alert status box */}
       <div
-        className={`flex items-center gap-2.5 rounded-[3px] border bg-black/86 px-3.5 py-[6px] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
+        className={`flex items-center gap-3.5 rounded-[3px] border bg-black/86 px-4 py-[8px] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
         style={{
           boxShadow: status.alertActive ? 'inset 0 0 14px rgba(255, 66, 82, 0.16)' : 'none',
         }}
@@ -358,7 +358,7 @@ export const EscalationMeter = memo(function EscalationMeter({
         </svg>
         <span
           ref={statusTextRef}
-          className={`text-[clamp(16px,2.25vh,22px)] font-normal leading-none tracking-[0.14em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
+          className={`text-[clamp(16px,2.25vh,22px)] font-normal leading-none tracking-[0.26em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
           style={{
             color: status.color,
             textShadow: status.glow !== 'none' ? `0 0 3px ${status.color}66` : undefined,
@@ -382,7 +382,7 @@ export const EscalationMeter = memo(function EscalationMeter({
           }}
         >
           {/* Ruler tick track locked to tape coordinates */}
-          <div className="relative h-[21px] w-full bg-gradient-to-b from-black/62 to-black/78">
+          <div className="relative h-[22px] w-full bg-gradient-to-b from-black/62 to-black/78">
             <div
               ref={needleRef}
               className="absolute bottom-[5px] z-10 -translate-x-1/2"
@@ -448,6 +448,7 @@ export const EscalationMeter = memo(function EscalationMeter({
 
             {Array.from({ length: TOTAL_TICKS }, (_, idx) => {
               const isMajor = MAJOR_TICKS.has(idx);
+              const isMid = !isMajor && idx % 3 === 0;
               const leftPct = (idx / (TOTAL_TICKS - 1)) * 100;
               return (
                 <span
@@ -455,11 +456,13 @@ export const EscalationMeter = memo(function EscalationMeter({
                   className="absolute bottom-[1px] -translate-x-1/2"
                   style={{
                     left: `${leftPct}%`,
-                    width: isMajor ? '2px' : '1px',
-                    height: isMajor ? '6px' : '2.5px',
+                    width: isMajor ? '3.5px' : isMid ? '2.5px' : '2px',
+                    height: isMajor ? '9px' : isMid ? '6px' : '3.5px',
                     backgroundColor: isMajor
-                      ? 'rgba(241, 245, 249, 0.95)'
-                      : 'rgba(180, 198, 214, 0.52)',
+                      ? 'rgba(241, 245, 249, 0.96)'
+                      : isMid
+                        ? 'rgba(205, 220, 232, 0.72)'
+                        : 'rgba(180, 198, 214, 0.5)',
                   }}
                   aria-hidden="true"
                 />
@@ -475,7 +478,7 @@ export const EscalationMeter = memo(function EscalationMeter({
                 <div
                   key={seg.id}
                   style={{ width: `${seg.widthPct}%` }}
-                  className={`relative flex h-[31px] items-center justify-center overflow-hidden rounded-[3px] border text-[clamp(13px,1.88vh,18px)] font-normal leading-none tracking-[0.06em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative flex h-[34px] items-center justify-center overflow-hidden rounded-[3px] border pl-[0.36em] text-[clamp(13px,1.88vh,18px)] font-normal leading-none tracking-[0.36em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isActive
                       ? `${seg.activeBorder} ${seg.activeBg} ${seg.activeText} ${seg.activeGlow}`
                       : 'border-[#2d333b] bg-black/82 text-[#596471]'

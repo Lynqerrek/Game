@@ -672,8 +672,8 @@ export function applyTraitsToAIOptions(
     out.sightRangeStand = 0;
     out.sightRangeCrouch = 0;
   } else if (sightMult !== 1) {
-    out.sightRangeStand = (out.sightRangeStand ?? 12.2) * sightMult;
-    out.sightRangeCrouch = (out.sightRangeCrouch ?? 6.8) * sightMult;
+    out.sightRangeStand = (out.sightRangeStand ?? 19.5) * sightMult;
+    out.sightRangeCrouch = (out.sightRangeCrouch ?? 10.5) * sightMult;
   }
 
   if (traits.deaf) {
@@ -747,8 +747,8 @@ export function applyTraitsToAIOptions(
     out.sightRangeCrouch = 0;
   }
   if (traits.nightVision) {
-    out.sightRangeStand = (out.sightRangeStand ?? 12.2) * 1.45;
-    out.sightRangeCrouch = (out.sightRangeCrouch ?? 6.8) * 1.65;
+    out.sightRangeStand = (out.sightRangeStand ?? 19.5) * 1.45;
+    out.sightRangeCrouch = (out.sightRangeCrouch ?? 10.5) * 1.65;
   }
   if (traits.echoHunter) {
     out.searchDuration = Math.max(out.searchDuration ?? 3.2, 6.4);

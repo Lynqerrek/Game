@@ -40,46 +40,46 @@ function buildSwingTrack(
   if (variant === 'overhead') {
     return [
       { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-      { t: 0.16, px: -0.22 * s, py: 1.42, pz: 0.16, rx: -1.18, ry: -0.14 * s, rz: -0.22 * s },
-      { t: 0.34, px: 0, py: 1.72, pz: 0.10, rx: -1.94, ry: 0, rz: 0 },
-      { t: 0.46, px: 0, py: 0.90, pz: 0.72, rx: 1.28, ry: 0, rz: 0 },
-      { t: 0.62, px: -0.06 * s, py: 0.80, pz: 0.68, rx: 1.46, ry: -0.04 * s, rz: -0.08 * s },
-      { t: 1.05, px: -0.26 * s, py: 0.88, pz: 0.34, rx: 0.72, ry: -0.10 * s, rz: -0.18 * s },
-      { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+      { t: 0.16, px: -0.30 * s, py: 1.38, pz: 0.12, rx: -0.55, ry: -0.06 * s, rz: 0.24 * s },
+      { t: 0.34, px: -0.08 * s, py: 1.66, pz: 0.02, rx: -1.10, ry: 0, rz: 0.05 * s },
+      { t: 0.46, px: -0.04 * s, py: 1.02, pz: 0.66, rx: 1.38, ry: 0, rz: -0.02 * s },
+      { t: 0.62, px: -0.08 * s, py: 0.88, pz: 0.62, rx: 1.56, ry: 0.04 * s, rz: 0.06 * s },
+      { t: 1.05, px: -0.32 * s, py: 0.92, pz: 0.26, rx: 1.02, ry: 0.08 * s, rz: 0.16 * s },
+      { t: 1.48, px: -0.37, py: 0.90, pz: 0.14, rx: 0.82, ry: 0.06, rz: 0.18 },
     ];
   }
   if (variant === 'uppercut') {
     return [
       { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-      { t: 0.14, px: -0.36 * s, py: 0.72, pz: 0.16, rx: 0.92, ry: -0.20 * s, rz: -0.52 * s },
-      { t: 0.30, px: -0.40 * s, py: 0.50, pz: 0.18, rx: 1.66, ry: -0.32 * s, rz: -0.82 * s },
-      { t: 0.42, px: 0.20 * s, py: 1.52, pz: 0.64, rx: -0.96, ry: 0.58 * s, rz: 0.58 * s },
-      { t: 0.60, px: 0.30 * s, py: 1.62, pz: 0.52, rx: -1.16, ry: 0.68 * s, rz: 0.68 * s },
-      { t: 1.05, px: -0.08 * s, py: 1.18, pz: 0.28, rx: -0.12, ry: 0.14 * s, rz: 0.06 * s },
-      { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+      { t: 0.14, px: -0.40 * s, py: 0.78, pz: 0.12, rx: 1.12, ry: -0.08 * s, rz: 0.42 * s },
+      { t: 0.30, px: -0.44 * s, py: 0.58, pz: 0.18, rx: 1.64, ry: -0.14 * s, rz: 0.56 * s },
+      { t: 0.42, px: 0.16 * s, py: 1.42, pz: 0.60, rx: -0.46, ry: 0.34 * s, rz: -0.42 * s },
+      { t: 0.60, px: 0.24 * s, py: 1.50, pz: 0.48, rx: -0.68, ry: 0.40 * s, rz: -0.48 * s },
+      { t: 1.05, px: -0.18 * s, py: 1.12, pz: 0.28, rx: 0.38, ry: 0.12 * s, rz: 0.10 * s },
+      { t: 1.48, px: -0.37, py: 0.90, pz: 0.14, rx: 0.82, ry: 0.06, rz: 0.18 },
     ];
   }
   if (variant === 'rush') {
     return [
       { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-      { t: 0.18, px: -0.30 * s, py: 0.98, pz: -0.12, rx: 1.18, ry: -0.14 * s, rz: -0.16 * s },
-      { t: 0.30, px: -0.06 * s, py: 1.06, pz: 0.60, rx: 1.44, ry: 0.06 * s, rz: -0.12 * s },
-      { t: 0.46, px: -0.24 * s, py: 1.16, pz: 0.38, rx: 0.32, ry: -0.36 * s, rz: -0.52 * s },
-      { t: 0.74, px: -0.46 * s, py: 1.38, pz: 0.06, rx: -1.36, ry: -0.94 * s, rz: -1.16 * s },
-      { t: 0.88, px: 0.36 * s, py: 1.08, pz: 0.62, rx: 1.12, ry: 0.84 * s, rz: 1.04 * s },
-      { t: 1.08, px: 0.42 * s, py: 1.02, pz: 0.56, rx: 1.24, ry: 0.92 * s, rz: 1.10 * s },
-      { t: 1.50, px: -0.08 * s, py: 0.96, pz: 0.28, rx: 0.56, ry: 0.22 * s, rz: 0.20 * s },
-      { t: 1.88, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+      { t: 0.18, px: -0.38 * s, py: 1.00, pz: -0.04, rx: 0.96, ry: -0.10 * s, rz: 0.28 * s },
+      { t: 0.30, px: -0.14 * s, py: 1.06, pz: 0.58, rx: 1.46, ry: 0.08 * s, rz: -0.06 * s },
+      { t: 0.46, px: -0.36 * s, py: 1.14, pz: 0.30, rx: 0.52, ry: -0.08 * s, rz: 0.36 * s },
+      { t: 0.74, px: -0.46 * s, py: 1.22, pz: -0.04, rx: -0.35, ry: -0.18 * s, rz: 0.58 * s },
+      { t: 0.88, px: 0.18 * s, py: 1.10, pz: 0.56, rx: 1.18, ry: 0.42 * s, rz: -0.52 * s },
+      { t: 1.08, px: 0.24 * s, py: 1.04, pz: 0.50, rx: 1.28, ry: 0.48 * s, rz: -0.56 * s },
+      { t: 1.50, px: -0.16 * s, py: 0.96, pz: 0.28, rx: 0.92, ry: 0.16 * s, rz: 0.06 * s },
+      { t: 1.88, px: -0.37, py: 0.90, pz: 0.14, rx: 0.82, ry: 0.06, rz: 0.18 },
     ];
   }
   return [
     { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-    { t: 0.15, px: -0.42 * s, py: 1.24, pz: 0.10, rx: -1.04, ry: -0.62 * s, rz: -0.84 * s },
-    { t: 0.30, px: -0.48 * s, py: 1.38, pz: 0.04, rx: -1.42, ry: -0.96 * s, rz: -1.18 * s },
-    { t: 0.42, px: 0.36 * s, py: 1.10, pz: 0.62, rx: 1.08, ry: 0.82 * s, rz: 1.00 * s },
-    { t: 0.58, px: 0.42 * s, py: 1.04, pz: 0.56, rx: 1.22, ry: 0.92 * s, rz: 1.08 * s },
-    { t: 1.02, px: -0.06 * s, py: 0.98, pz: 0.30, rx: 0.58, ry: 0.22 * s, rz: 0.18 * s },
-    { t: 1.44, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+    { t: 0.15, px: -0.42 * s, py: 1.14, pz: 0.04, rx: 0.04, ry: -0.12 * s, rz: 0.42 * s },
+    { t: 0.30, px: -0.46 * s, py: 1.22, pz: -0.04, rx: -0.35, ry: -0.18 * s, rz: 0.58 * s },
+    { t: 0.42, px: 0.18 * s, py: 1.12, pz: 0.56, rx: 1.18, ry: 0.42 * s, rz: -0.52 * s },
+    { t: 0.58, px: 0.24 * s, py: 1.04, pz: 0.50, rx: 1.28, ry: 0.48 * s, rz: -0.56 * s },
+    { t: 1.02, px: -0.16 * s, py: 0.96, pz: 0.28, rx: 0.92, ry: 0.16 * s, rz: 0.06 * s },
+    { t: 1.44, px: -0.37, py: 0.90, pz: 0.14, rx: 0.82, ry: 0.06, rz: 0.18 },
   ];
 }
 
@@ -91,7 +91,8 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   const pivot = new THREE.Group();
   pivot.name = 'EnemyWeaponPivot';
   pivot.rotation.order = 'YXZ';
-  pivot.position.set(-0.34, 0.96, 0.14);
+  pivot.position.set(-0.37, 0.90, 0.14);
+  pivot.rotation.set(0.82, 0.06, 0.18);
   pivot.matrixAutoUpdate = false;
   pivot.updateMatrix();
 
@@ -153,8 +154,8 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
 
   let isSwinging = false;
   let lastSwingVariant: string | null = null;
-  const swingStartPos = { x: -0.34, y: 0.96, z: 0.14 };
-  const swingStartRot = { x: 0.22, y: -0.06, z: -0.26 };
+  const swingStartPos = { x: -0.37, y: 0.90, z: 0.14 };
+  const swingStartRot = { x: 0.82, y: 0.06, z: 0.18 };
   let cachedTrackKey = '';
   let cachedTrack: WeaponKf[] = [];
 
@@ -240,43 +241,44 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
         : 0;
     const handShake = dg > 0.01 ? Math.sin(tremorPhase * 8.3) * 0.012 * dg : 0;
 
-    let px = -0.34;
-    let py = 0.94;
-    let pz = 0.12;
-    let rx = 0.22 + sway * 0.6;
-    let ry = -0.06;
-    let rz = -0.26 + sway * 0.3;
+    // Natural right-handed carry: +rx tips forward toward +Z, +rz leans outward (-X) clear of capsule
+    let px = -0.37;
+    let py = 0.88;
+    let pz = 0.14;
+    let rx = 0.86 + sway * 0.5;
+    let ry = 0.06;
+    let rz = 0.20 + sway * 0.22;
     if (mood === 'chase') {
-      px = -0.33;
-      py = 1.04;
-      pz = 0.12;
-      rx = -0.62 + sway * 0.5 + twitch;
-      ry = -0.26;
-      rz = -0.44 + sway * 0.4;
+      // Menacing forward-cocked ready stance beside right shoulder, clearly angled forward & outward
+      px = -0.39;
+      py = 0.96;
+      pz = 0.16;
+      rx = 0.62 + sway * 0.4 + twitch;
+      ry = 0.10;
+      rz = 0.26 + sway * 0.24;
     } else if (mood === 'search') {
-      px = -0.34;
-      py = 0.99;
-      pz = 0.14;
-      rx = -0.18 + sway * 0.4;
-      ry = -0.14;
-      rz = -0.34 + sway * 0.35;
+      px = -0.37;
+      py = 0.92;
+      pz = 0.18;
+      rx = 0.72 + sway * 0.35;
+      ry = 0.10;
+      rz = 0.22 + sway * 0.20;
     } else if (mood === 'idle') {
-      px = -0.35;
-      py = 0.88;
-      pz = 0.10;
-      rx = 0.32;
+      px = -0.37;
+      py = 0.84;
+      pz = 0.08;
+      rx = 0.42;
       ry = 0.0;
-      rz = -0.18;
+      rz = 0.18;
     }
 
     if (isActive && (ag > 0.005 || dg > 0.005)) {
-      px += handShake + ag * 0.02 + dg * 0.03;
-      py += ag * 0.08 + dg * 0.12 + Math.abs(spasm) * 0.25;
-      pz += ag * 0.04 + dg * 0.07;
-      rx -= ag * 0.34 + dg * 0.42 + agTwitch;
-      rx += spasm;
-      ry -= ag * 0.10 + dg * 0.12;
-      rz -= ag * 0.10 + dg * 0.16 + spasm * 0.65;
+      px += handShake - ag * 0.015 - dg * 0.025;
+      py += ag * 0.03 + dg * 0.05 + Math.abs(spasm) * 0.12;
+      pz += ag * 0.02 + dg * 0.04;
+      rx += ag * 0.06 + dg * 0.10 + agTwitch * 0.55 + spasm * 0.85;
+      ry += ag * 0.03 + dg * 0.05;
+      rz += ag * 0.07 + dg * 0.12 + spasm * 0.50;
     }
     let dirty = false;
     if (
@@ -319,14 +321,14 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
     const e = p * p * (3 - 2 * p);
     const tug = Math.sin(e * Math.PI) * 0.06;
     pivot.position.set(
-      THREE.MathUtils.lerp(swingStartPos.x, -0.39, e),
-      THREE.MathUtils.lerp(swingStartPos.y, 0.86, e) + tug * 0.5,
-      THREE.MathUtils.lerp(swingStartPos.z, -0.02, e) - tug,
+      THREE.MathUtils.lerp(swingStartPos.x, -0.41, e),
+      THREE.MathUtils.lerp(swingStartPos.y, 0.88, e) + tug * 0.5,
+      THREE.MathUtils.lerp(swingStartPos.z, 0.02, e) - tug,
     );
     pivot.rotation.set(
-      THREE.MathUtils.lerp(swingStartRot.x, 0.52, e) + tug * 0.8,
-      THREE.MathUtils.lerp(swingStartRot.y, -0.18, e),
-      THREE.MathUtils.lerp(swingStartRot.z, -0.36, e),
+      THREE.MathUtils.lerp(swingStartRot.x, 0.45, e) + tug * 0.8,
+      THREE.MathUtils.lerp(swingStartRot.y, 0.06, e),
+      THREE.MathUtils.lerp(swingStartRot.z, 0.22, e),
     );
     pivot.updateMatrix();
   };

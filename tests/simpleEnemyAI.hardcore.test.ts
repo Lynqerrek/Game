@@ -1028,23 +1028,23 @@ describe('Simple Enemy AI', () => {
     assert.equal(detectPlayer(0, 0, 0, 0, frontStand, [], [], cfg, out, 0, 0.95).visible, false);
     assert.equal(detectPlayer(0, 0, 0, 0, frontStand, [], [], cfg, out, 0, 0.0).visible, true);
 
-    // Looking UP hurts low crouch detection (misses crouched player at 5.0m) while helping spot high balcony targets (13.5m > 12.2m)
-    const lowCrouch5m = { posX: 0, feetY: 0, posZ: 5.0, isCrouched: true, isHidden: false };
-    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch5m, [], [], cfg, out, 0, 0).visible, true);
-    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch5m, [], [], cfg, out, -0.30, 0).visible, false);
+    // Looking UP hurts low crouch detection (misses crouched player at 7.5m) while helping spot high balcony targets (21.5m > 19.5m)
+    const lowCrouch75m = { posX: 0, feetY: 0, posZ: 7.5, isCrouched: true, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch75m, [], [], cfg, out, 0, 0).visible, true);
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch75m, [], [], cfg, out, -0.30, 0).visible, false);
 
-    const highStand135 = { posX: 0, feetY: 3.36, posZ: 13.5, isCrouched: false, isHidden: false };
-    assert.equal(detectPlayer(0, 0, 0, 0, highStand135, [], [], cfg, out, 0, 0).visible, false);
-    assert.equal(detectPlayer(0, 0, 0, 0, highStand135, [], [], cfg, out, -0.30, 0).visible, true);
+    const highStand215 = { posX: 0, feetY: 3.36, posZ: 21.5, isCrouched: false, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand215, [], [], cfg, out, 0, 0).visible, false);
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand215, [], [], cfg, out, -0.30, 0).visible, true);
 
-    // Looking DOWN helps catch a crouched player farther (7.8m > 6.8m) while hurting high balcony sight
-    const lowCrouch78 = { posX: 0, feetY: 0, posZ: 7.8, isCrouched: true, isHidden: false };
-    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch78, [], [], cfg, out, 0, 0).visible, false);
-    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch78, [], [], cfg, out, 0.30, 0).visible, true);
+    // Looking DOWN helps catch a crouched player farther (11.8m > 10.5m) while hurting high balcony sight
+    const lowCrouch118 = { posX: 0, feetY: 0, posZ: 11.8, isCrouched: true, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch118, [], [], cfg, out, 0, 0).visible, false);
+    assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch118, [], [], cfg, out, 0.30, 0).visible, true);
 
-    const highStand9 = { posX: 0, feetY: 3.36, posZ: 9.0, isCrouched: false, isHidden: false };
-    assert.equal(detectPlayer(0, 0, 0, 0, highStand9, [], [], cfg, out, 0, 0).visible, true);
-    assert.equal(detectPlayer(0, 0, 0, 0, highStand9, [], [], cfg, out, 0.30, 0).visible, false);
+    const highStand13 = { posX: 0, feetY: 3.36, posZ: 13.0, isCrouched: false, isHidden: false };
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand13, [], [], cfg, out, 0, 0).visible, true);
+    assert.equal(detectPlayer(0, 0, 0, 0, highStand13, [], [], cfg, out, 0.30, 0).visible, false);
 
     // Spottable during hiding entry animation, vaulting, and ladder climbing
     const rig = createFullSceneRig();

@@ -190,9 +190,9 @@ export class EnemyEscalationSystem {
     return {
       level: l,
       tier,
-      patrolSpeedMult: 1 + alertT * 0.12 + agitatedT * 0.16 + derangedT * 0.14, // 1.00 -> 1.42
-      searchSpeedMult: 1 + alertT * 0.10 + agitatedT * 0.16 + derangedT * 0.14, // 1.00 -> 1.40
-      chaseSpeedMult: 1 + agitatedT * 0.055 + derangedT * 0.055, // 1.00 -> 1.11 (2.03 -> 2.25 > 2.13 walk)
+      patrolSpeedMult: 1 + alertT * 0.25 + agitatedT * 0.82 + derangedT * 0.35, // 1.00 -> 2.42 (2.20 m/s at 0.80)
+      searchSpeedMult: 1 + alertT * 0.12 + agitatedT * 0.22 + derangedT * 0.26, // 1.00 -> 1.60 (sub-spot 2.20 m/s at 0.80)
+      chaseSpeedMult: 1 + agitatedT * 0.075 + derangedT * 0.125, // 1.00 -> 1.20 (2.20 m/s at 0.80)
       turnRateMult: 1 + alertT * 0.14 + agitatedT * 0.20 + derangedT * 0.22, // 1.00 -> 1.56
       pauseMult: Math.max(0.18, 1 - alertT * 0.24 - agitatedT * 0.32 - derangedT * 0.26), // 1.00 -> 0.18
       awarenessRateMult: 1 + alertT * 0.25 + agitatedT * 0.38 + derangedT * 0.42, // 1.00 -> 2.05

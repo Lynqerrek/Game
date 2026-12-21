@@ -447,11 +447,11 @@ describe('Hardcore Eye System & Dynamic FOV Suite', () => {
       `Direct eye contact should accelerate suspicion (stare=${stareAware.toFixed(3)}, away=${awayAware.toFixed(3)})`,
     );
 
-    // Beyond 10m, eye-contact boost must NOT apply
+    // Beyond 16m, eye-contact boost must NOT apply
     const farAwayAI = createFixedAI();
     const farStareAI = createFixedAI();
-    const fpx = 8.4;
-    const fpz = 6.8; // dist ~10.8m > 10m
+    const fpx = 13.4;
+    const fpz = 10.6; // dist ~17.1m > 16m
     const farToEnemy = Math.atan2(-fpx, -fpz);
     let farAway = 0;
     let farStare = 0;

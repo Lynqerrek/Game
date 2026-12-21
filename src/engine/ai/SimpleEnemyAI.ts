@@ -111,7 +111,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     hasCornerLookAhead: false,
     cornerX: 0,
     cornerZ: 0,
-    sightRangeStand: 12.2,
+    sightRangeStand: 19.5,
     leftBlocked: false,
     rightBlocked: false,
     awareness: 0,
@@ -1682,11 +1682,14 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.config.arenaMax,
     );
     const escMods = this.escalation.getModifiers();
+    const rawChaseSpeed =
+      this.config.chaseSpeed * this.chaseGoalScratch.speedMult * backstabMult * escMods.chaseSpeedMult;
+    const chaseSpeed = escMods.tier === 'paranoid' ? Math.max(2.2, rawChaseSpeed) : rawChaseSpeed;
     const reachedEdge = this.followPathTo(
       this.chaseGoalScratch.goalX,
       this.chaseGoalScratch.goalZ,
       targetY,
-      this.config.chaseSpeed * this.chaseGoalScratch.speedMult * backstabMult * escMods.chaseSpeedMult,
+      chaseSpeed,
       this.config.turnRateChase * Math.min(1.45, escMods.turnRateMult),
       this.config.navRepathChase,
       dt,
@@ -1718,11 +1721,13 @@ export class SimpleEnemyAI implements EnemyAIController {
       const dyAbs = Math.abs(this.lastKnownY - this.y);
       // Require vertical arrival within one 0.24m riser so she finishes stepping onto target stairs
       if ((distSq > 0.45 * 0.45 || dyAbs > 0.18) && this.stuckTimer < 2.2) {
+        const rawSearchSpeed = this.config.searchSpeed * backstabMult * escMods.searchSpeedMult;
+        const searchSpeed = escMods.tier === 'paranoid' ? Math.max(2.2, rawSearchSpeed) : rawSearchSpeed;
         const reachedEdge = this.followPathTo(
           this.lastKnownX,
           this.lastKnownZ,
           this.lastKnownY,
-          this.config.searchSpeed * backstabMult * escMods.searchSpeedMult,
+          searchSpeed,
           this.config.turnRateSearch * escMods.turnRateMult,
           this.config.navRepathSearch,
           dt,
@@ -1786,11 +1791,13 @@ export class SimpleEnemyAI implements EnemyAIController {
         const sdx = this.searchSubGoal.x - this.x;
         const sdz = this.searchSubGoal.z - this.z;
         if (sdx * sdx + sdz * sdz > 0.45 * 0.45 && this.stuckTimer < 0.9 && this.searchSubPauseTimer === 0) {
+          const rawSubSpeed = this.config.searchSpeed * 0.92 * backstabMult * escMods.searchSpeedMult;
+          const subSpeed = escMods.tier === 'paranoid' ? Math.max(2.2, rawSubSpeed) : rawSubSpeed;
           const reached = this.followPathTo(
             this.searchSubGoal.x,
             this.searchSubGoal.z,
             this.lastKnownY,
-            this.config.searchSpeed * 0.92 * backstabMult * escMods.searchSpeedMult,
+            subSpeed,
             this.config.turnRateSearch * escMods.turnRateMult,
             this.config.navRepathSearch,
             dt,
@@ -2025,11 +2032,14 @@ export class SimpleEnemyAI implements EnemyAIController {
       escMods.patrolErraticAmp > 0
         ? 1 + escMods.patrolErraticAmp * Math.sin(this.elapsed * 3.6 + 0.7 * Math.sin(this.elapsed * 1.9))
         : 1;
+    const rawPatrolSpeed =
+      this.config.patrolSpeed * baseErraticMult * escalationSurge * backstabMult * escMods.patrolSpeedMult;
+    const patrolSpeed = escMods.tier === 'paranoid' ? Math.max(2.2, rawPatrolSpeed) : rawPatrolSpeed;
     this.followPathTo(
       wp.x,
       wp.z,
       wpY,
-      this.config.patrolSpeed * baseErraticMult * escalationSurge * backstabMult * escMods.patrolSpeedMult,
+      patrolSpeed,
       this.config.turnRatePatrol * escMods.turnRateMult,
       this.config.navRepathPatrol,
       dt,

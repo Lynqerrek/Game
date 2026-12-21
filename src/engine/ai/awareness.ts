@@ -38,9 +38,9 @@ export function evaluateVisibleAwareness(
   const exposure = vision.exposureFraction ?? 1;
   const dist = vision.distance;
 
-  // Eye-contact reaction: if the player stares straight back into her eyes from <= 10m
+  // Eye-contact reaction: if the player stares straight back into her eyes from <= 16m
   let eyeContactBoost = 1.0;
-  if (Number.isFinite(player.lookYaw) && dist > 0.2 && dist <= 10.0) {
+  if (Number.isFinite(player.lookYaw) && dist > 0.2 && dist <= 16.0) {
     const toEnemyYaw = Math.atan2(enemyX - player.posX, enemyZ - player.posZ);
     let diff = toEnemyYaw - (player.lookYaw as number);
     while (diff > Math.PI) diff -= Math.PI * 2;
@@ -61,14 +61,14 @@ export function evaluateVisibleAwareness(
   const searchLock =
     state === 'search' &&
     exposure >= 0.72 &&
-    ((!player.isCrouched && dist <= 6.2) ||
-      (player.isCrouched && dist <= 3.8) ||
-      (angleRad <= 0.45 && dist <= (player.isCrouched ? 5.2 : 8.8)));
+    ((!player.isCrouched && dist <= 8.5) ||
+      (player.isCrouched && dist <= 4.8) ||
+      (angleRad <= 0.45 && dist <= (player.isCrouched ? 8.5 : 15.5)));
   const highExposureLock =
     exposure >= 0.85 &&
-    ((!player.isCrouched && dist <= 4.6) ||
-      (player.isCrouched && dist <= 2.9) ||
-      (awareness === 0 && angleRad <= 0.42 && dist <= (player.isCrouched ? 4.8 : 8.6)));
+    ((!player.isCrouched && dist <= 6.2) ||
+      (player.isCrouched && dist <= 3.6) ||
+      (awareness === 0 && angleRad <= 0.42 && dist <= (player.isCrouched ? 8.0 : 15.0)));
   const isCloseOrFovea =
     instantTrait ||
     state === 'chase' ||
@@ -88,7 +88,7 @@ export function evaluateVisibleAwareness(
   const maxSight = player.isCrouched
     ? Math.max(1, config.sightRangeCrouch)
     : Math.max(1, config.sightRangeStand);
-  const distNorm = clamp(1.15 - dist / maxSight, 0.25, 1.15);
+  const distNorm = clamp(1.18 - dist / maxSight, 0.42, 1.18);
   const angleFactor = 0.20 + fovea * 0.45 + fovea * fovea * 0.85;
   const postureFactor = player.isCrouched ? 0.56 : 1.0;
   const exposureFactor = 0.34 + 0.66 * clamp(exposure, 0, 1);

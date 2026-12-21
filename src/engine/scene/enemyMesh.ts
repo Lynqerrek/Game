@@ -356,7 +356,7 @@ export function buildEnemyMesh(
 
   // Smooth gradient FOV cone aligned with +Z forward (rotates with eyeYawOffset!)
   const halfAngle = fovOptions.fovHalfAngleRad ?? 1.08;
-  const sightRange = fovOptions.sightRange ?? 12.2;
+  const sightRange = fovOptions.sightRange ?? 19.5;
   const fov = createEnemyFovCone(halfAngle, sightRange, FOV_COLOR_PATROL);
   const fovCone = fov.mesh;
   const fovMaterial = fov.material;
@@ -879,14 +879,14 @@ export function buildEnemyMesh(
     eyesGroup.rotation.set(0, 0, 0);
     eyesGroup.updateMatrix();
     weapon.pivot.position.set(
-      THREE.MathUtils.lerp(-0.34, -0.36, e),
-      THREE.MathUtils.lerp(0.96, 0.14, e),
-      THREE.MathUtils.lerp(0.14, 0.20, e),
+      THREE.MathUtils.lerp(-0.37, -0.39, e),
+      THREE.MathUtils.lerp(0.92, 0.16, e),
+      THREE.MathUtils.lerp(0.14, 0.22, e),
     );
     weapon.pivot.rotation.set(
-      THREE.MathUtils.lerp(-0.18, 1.48, e),
-      THREE.MathUtils.lerp(-0.14, -0.22, e),
-      THREE.MathUtils.lerp(-0.32, -0.08, e),
+      THREE.MathUtils.lerp(0.52, 1.48, e),
+      THREE.MathUtils.lerp(0.08, 0.04, e),
+      THREE.MathUtils.lerp(0.20, 0.12, e),
     );
     weapon.pivot.updateMatrix();
   };

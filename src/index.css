@@ -112,6 +112,26 @@
   animation: esc-trend-left 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+@keyframes esc-trend-up {
+  0% { opacity: 0.35; transform: translateY(2px); }
+  50% { opacity: 1; transform: translateY(-2px); }
+  100% { opacity: 0.35; transform: translateY(2px); }
+}
+
+@keyframes esc-trend-down {
+  0% { opacity: 0.35; transform: translateY(-2px); }
+  50% { opacity: 1; transform: translateY(2px); }
+  100% { opacity: 0.35; transform: translateY(-2px); }
+}
+
+.esc-trend-up {
+  animation: esc-trend-up 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.esc-trend-down {
+  animation: esc-trend-down 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @keyframes esc-alert-breathe {
   0%, 100% { opacity: 0.82; }
   50% { opacity: 1; }

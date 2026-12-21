@@ -16,10 +16,7 @@ interface TierSegment {
   id: 'calm' | 'suspicious' | 'hunting' | 'paranoid';
   label: string;
   widthPct: number;
-  activeBorder: string;
   activeText: string;
-  activeBg: string;
-  activeGlow: string;
   markerColor: string;
 }
 
@@ -28,117 +25,99 @@ const SEGMENTS: readonly TierSegment[] = [
     id: 'calm',
     label: 'Calm',
     widthPct: 25,
-    activeBorder: 'border-[#2f9d57]',
-    activeText: 'text-[#39ff7f]',
-    activeBg: 'bg-[#04180c]/88',
-    activeGlow: '[text-shadow:0_0_3px_rgba(57,255,127,0.35)] shadow-[inset_0_0_10px_rgba(57,255,127,0.12)]',
-    markerColor: '#39ff7f',
+    activeText: 'text-white/95',
+    markerColor: 'rgba(248, 250, 252, 0.94)',
   },
   {
     id: 'suspicious',
     label: 'Alert',
     widthPct: 30,
-    activeBorder: 'border-[#a68323]',
-    activeText: 'text-[#ffd24c]',
-    activeBg: 'bg-[#1a1303]/90',
-    activeGlow: '[text-shadow:0_0_3px_rgba(255,210,76,0.35)] shadow-[inset_0_0_10px_rgba(255,210,76,0.12)]',
-    markerColor: '#ffd24c',
+    activeText: 'text-[#f3ecd8]',
+    markerColor: 'rgba(243, 236, 216, 0.94)',
   },
   {
     id: 'hunting',
     label: 'Hunt',
     widthPct: 25,
-    activeBorder: 'border-[#b85a1c]',
-    activeText: 'text-[#ff8330]',
-    activeBg: 'bg-[#1d0c04]/90',
-    activeGlow: '[text-shadow:0_0_3px_rgba(255,131,48,0.38)] shadow-[inset_0_0_10px_rgba(255,131,48,0.14)]',
-    markerColor: '#ff8330',
+    activeText: 'text-[#f2d3c4]',
+    markerColor: 'rgba(242, 211, 196, 0.95)',
   },
   {
     id: 'paranoid',
     label: 'Max',
     widthPct: 20,
-    activeBorder: 'border-[#aa2c36]',
-    activeText: 'text-[#ff4151]',
-    activeBg: 'bg-[#1b0507]/90',
-    activeGlow: '[text-shadow:0_0_4px_rgba(255,65,81,0.42)] shadow-[inset_0_0_12px_rgba(255,65,81,0.16)]',
-    markerColor: '#ff4151',
+    activeText: 'text-[#f4baba]',
+    markerColor: 'rgba(244, 186, 186, 0.96)',
   },
 ];
 
-// Wide tape scrolled horizontally inside the viewport so only the active tier + neighbor edge(s) appear.
-const TAPE_SCALE = 2.8;
-const TAPE_WIDTH_PCT = TAPE_SCALE * 100; // 280%
-const MAX_SHIFT_TAPE_PCT = ((TAPE_SCALE - 1) / TAPE_SCALE) * 100; // ~64.286% of tape width
+const VERTICAL_SEGMENTS: readonly TierSegment[] = [...SEGMENTS].reverse();
 
-// Major ticks aligned cleanly to segment boundaries (0%, 25%, 55%, 80%, 100% of tape)
-const MAJOR_TICKS = new Set([0, 15, 33, 48, 60]);
-const TOTAL_TICKS = 61;
+// Minimal hairline ticks aligned to segment boundaries (0%, 25%, 55%, 80%, 100%) + gentle midpoints
+const TICKS: readonly { pct: number; major: boolean }[] = [
+  { pct: 0, major: true },
+  { pct: 12.5, major: false },
+  { pct: 25, major: true },
+  { pct: 40, major: false },
+  { pct: 55, major: true },
+  { pct: 67.5, major: false },
+  { pct: 80, major: true },
+  { pct: 90, major: false },
+  { pct: 100, major: true },
+];
+
+const SHADOW_TEXT = '[text-shadow:0_1px_4px_rgba(0,0,0,0.95),0_0_9px_rgba(0,0,0,0.68)]';
 
 function resolveStatus(
   enabled: boolean,
   state: EnemyAIState,
   tier: string,
-): { label: string; color: string; border: string; glow: string; alertActive: boolean } {
+): { label: string; color: string; alertActive: boolean } {
   if (!enabled) {
     return {
-      label: 'OFFLINE',
-      color: '#6e7b8a',
-      border: 'border-[#2f3944]',
-      glow: 'none',
+      label: 'Offline',
+      color: 'rgba(226, 232, 240, 0.42)',
       alertActive: false,
     };
   }
   if (state === 'chase') {
     return {
-      label: 'DETECTED',
-      color: '#ff4252',
-      border: 'border-[#8f2930]',
-      glow: '0 0 8px rgba(255, 66, 82, 0.55)',
+      label: 'Detected',
+      color: '#f4baba',
       alertActive: true,
     };
   }
   if (state === 'search') {
     return {
-      label: 'SEARCHING',
-      color: '#ffae2b',
-      border: 'border-[#8a6121]',
-      glow: '0 0 7px rgba(255, 174, 43, 0.45)',
+      label: 'Searching',
+      color: '#f3ecd8',
       alertActive: true,
     };
   }
   if (tier === 'paranoid') {
     return {
-      label: 'PARANOID',
-      color: '#ff4252',
-      border: 'border-[#7c272e]',
-      glow: '0 0 6px rgba(255, 66, 82, 0.45)',
+      label: 'Paranoid',
+      color: '#f4baba',
       alertActive: true,
     };
   }
   if (tier === 'hunting') {
     return {
-      label: 'HOSTILE',
-      color: '#ff8533',
-      border: 'border-[#87441c]',
-      glow: '0 0 6px rgba(255, 133, 51, 0.4)',
+      label: 'Hostile',
+      color: '#f2d3c4',
       alertActive: true,
     };
   }
   if (tier === 'suspicious') {
     return {
-      label: 'SUSPICIOUS',
-      color: '#ffd24c',
-      border: 'border-[#755f20]',
-      glow: '0 0 5px rgba(255, 210, 76, 0.35)',
+      label: 'Suspicious',
+      color: '#f3ecd8',
       alertActive: false,
     };
   }
   return {
-    label: 'UNDETECTED',
-    color: '#39ff7f',
-    border: 'border-[#205936]',
-    glow: '0 0 5px rgba(57, 255, 127, 0.3)',
+    label: 'Undetected',
+    color: 'rgba(248, 250, 252, 0.92)',
     alertActive: false,
   };
 }
@@ -154,11 +133,11 @@ export const EscalationMeter = memo(function EscalationMeter({
   const clamped = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
   const status = resolveStatus(enabled, state, tier);
   const needleColor = status.alertActive
-    ? '#ff4252'
-    : (SEGMENTS.find((s) => s.id === tier)?.markerColor ?? '#39ff7f');
+    ? status.color
+    : (SEGMENTS.find((s) => s.id === tier)?.markerColor ?? 'rgba(248, 250, 252, 0.94)');
 
-  // Imperative refs for variable-speed burst-and-brake animation, slight blur, and directional arrows
-  const tapeRef = useRef<HTMLDivElement | null>(null);
+  // Imperative refs for variable-speed burst-and-brake animation and directional arrows
+  const fillRef = useRef<HTMLDivElement | null>(null);
   const needleRef = useRef<HTMLDivElement | null>(null);
   const statusTextRef = useRef<HTMLSpanElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -198,7 +177,6 @@ export const EscalationMeter = memo(function EscalationMeter({
         !movingUp &&
         (vel < -0.006 || t.cooling || t.delta < 0);
 
-      // Control outer wrapper visibility & opacity so inner keyframe animation never leaks a hidden arrow.
       if (upArrowRef.current) {
         upArrowRef.current.style.opacity = movingUp ? '1' : '0';
         upArrowRef.current.style.visibility = movingUp ? 'visible' : 'hidden';
@@ -209,24 +187,13 @@ export const EscalationMeter = memo(function EscalationMeter({
       }
     };
 
-    const applyVisuals = (val: number, tapeBlurPx: number, textBlurPx: number, vel: number) => {
-      const shiftPct = -(val * MAX_SHIFT_TAPE_PCT);
+    const applyVisuals = (val: number, vel: number) => {
       const pct = val * 100;
-      if (tapeRef.current) {
-        tapeRef.current.style.transform = `translateX(${shiftPct}%)`;
+      if (fillRef.current) {
+        fillRef.current.style.height = `${pct}%`;
       }
       if (needleRef.current) {
-        needleRef.current.style.left = `clamp(2cqw, ${pct}%, calc(100% - 2cqw))`;
-      }
-      if (viewportRef.current) {
-        const active = tapeBlurPx > 0.04;
-        viewportRef.current.style.willChange = active ? 'filter' : '';
-        viewportRef.current.style.filter = active ? `blur(${tapeBlurPx.toFixed(2)}px)` : '';
-      }
-      if (statusTextRef.current) {
-        const active = textBlurPx > 0.04;
-        statusTextRef.current.style.willChange = active ? 'filter' : '';
-        statusTextRef.current.style.filter = active ? `blur(${textBlurPx.toFixed(2)}px)` : '';
+        needleRef.current.style.bottom = `${pct}%`;
       }
       applyArrows(vel, val);
     };
@@ -258,7 +225,6 @@ export const EscalationMeter = memo(function EscalationMeter({
       const dist = Math.abs(diff);
       const isRising = diff > 0;
 
-      // Variable speed: accelerates into the move, surges faster on bigger jumps, then brakes to a stop.
       anim.accelPhase = Math.min(1, anim.accelPhase + dt * (isRising ? 3.8 : 2.2));
       const rampUp = 0.42 + 0.58 * (anim.accelPhase * anim.accelPhase);
 
@@ -287,11 +253,7 @@ export const EscalationMeter = memo(function EscalationMeter({
       anim.blurPulse *= Math.exp(-dt * 8.8);
       if (anim.blurPulse < 0.03) anim.blurPulse = 0;
 
-      const speedBlur = Math.min(0.65, Math.abs(anim.velocity) * 1.25);
-      const tapeBlur = Math.min(0.75, Math.max(speedBlur, anim.blurPulse * 0.55));
-      const textBlur = 0;
-
-      applyVisuals(anim.displayLevel, tapeBlur, textBlur, anim.velocity);
+      applyVisuals(anim.displayLevel, anim.velocity);
 
       const settled =
         anim.displayLevel === anim.targetLevel && anim.velocity === 0 && anim.blurPulse === 0;
@@ -299,7 +261,7 @@ export const EscalationMeter = memo(function EscalationMeter({
         anim.running = false;
         anim.lastFrameMs = 0;
         anim.rafId = 0;
-        applyVisuals(anim.targetLevel, 0, 0, 0);
+        applyVisuals(anim.targetLevel, 0);
         return;
       }
       anim.rafId = requestAnimationFrame(tick);
@@ -323,180 +285,198 @@ export const EscalationMeter = memo(function EscalationMeter({
     };
   }, []);
 
-  const initialShiftPct = -(clamped * MAX_SHIFT_TAPE_PCT);
   const initialPct = clamped * 100;
   const initialRising = enabled && delta > 0 && clamped < 0.995;
   const initialFalling = enabled && !initialRising && (cooling || delta < 0) && clamped > 0.005;
 
   return (
     <div
-      className="font-tactical @container pointer-events-none fixed left-[calc(2.2vh_-_min(27vh,22vw)*0.06)] top-[calc(2.2vh+min(27vh,22vw)+0.6vh)] z-20 w-[calc(min(27vh,22vw)*0.62)] select-none"
+      className="font-fell-sc @container pointer-events-none fixed left-[calc(2.2vh_-_min(27vh,22vw)*0.06)] top-[calc(2.2vh+min(27vh,22vw)+1.1vh)] z-20 flex w-[calc(min(27vh,22vw)*0.62)] flex-col select-none"
       aria-label={`Enemy escalation ${tier}`}
     >
-      {/* Top alert status box */}
-      <div
-        className={`flex items-center justify-center gap-[4cqw] rounded-[2cqw] border bg-black/92 px-[3.5cqw] py-[3cqw] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
-        style={{
-          boxShadow: status.alertActive ? 'inset 0 0 8px rgba(255, 66, 82, 0.2)' : 'none',
-        }}
-      >
-        <svg
-          width="11"
-          height="10"
-          viewBox="0 0 22 20"
-          className={`h-[9.5cqw] w-[10.5cqw] shrink-0 transition-[filter,transform] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
-          style={{ filter: status.glow !== 'none' ? `drop-shadow(${status.glow})` : undefined }}
-          aria-hidden="true"
-        >
-          <path
-            d="M7 1H15V6L21 12L14 19H8L1 12L7 6V1Z"
-            fill={status.color}
-            className="transition-colors duration-300"
-          />
-          <rect x="9.8" y="3.8" width="2.4" height="7.6" fill="#050608" />
-          <rect x="9.8" y="13.2" width="2.4" height="2.6" fill="#050608" />
-        </svg>
+      {/* Minimal bare status label with faint hairline underline */}
+      <div className="flex items-center justify-center gap-[3.5cqw] border-b border-white/20 pb-[2.8cqw] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+        {status.alertActive && (
+          <svg
+            viewBox="0 0 10 18"
+            className="esc-alert-breathe h-[9cqw] w-[5cqw] shrink-0"
+            style={{ color: status.color }}
+            aria-hidden="true"
+          >
+            <polygon points="5,0.5 7,1.5 6.2,11.5 3.8,11.5 3,1.5" fill="currentColor" />
+            <circle cx="5" cy="15.2" r="1.6" fill="currentColor" />
+          </svg>
+        )}
         <span
           ref={statusTextRef}
-          className={`whitespace-nowrap text-[9.5cqw] font-bold leading-none tracking-[0.04em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
-          style={{
-            color: status.color,
-            textShadow: status.glow !== 'none' ? `0 0 2px ${status.color}88` : undefined,
-          }}
+          className={`whitespace-nowrap text-[10.5cqw] leading-none tracking-[0.12em] transition-colors duration-300 ${SHADOW_TEXT} ${
+            status.alertActive ? 'esc-alert-breathe' : ''
+          }`}
+          style={{ color: status.color }}
         >
           {status.label}
         </span>
       </div>
 
-      {/* Horizontally scrolling ruler + sliding marker + tier tape viewport */}
+      {/* Minimal vertical hairline gauge + bare floating tier labels */}
       <div
         ref={viewportRef}
-        className="relative mt-[1.5cqw] overflow-hidden rounded-[2cqw]"
+        className="mt-[4.5cqw] flex h-[126cqw] w-full items-stretch justify-center gap-[6cqw]"
       >
-        <div
-          ref={tapeRef}
-          className="will-change-transform"
-          style={{
-            width: `${TAPE_WIDTH_PCT}%`,
-            transform: `translateX(${initialShiftPct}%)`,
-          }}
-        >
-          {/* Ruler tick track locked to tape coordinates */}
-          <div className="relative h-[8.5cqw] w-full bg-gradient-to-b from-black/80 to-black/92">
+        {/* Left delicate hairline axis */}
+        <div className="relative w-[16cqw] shrink-0">
+          {/* Thin faded vertical rail */}
+          <div
+            className="absolute inset-y-0 left-1/2 w-[1.1cqw] -translate-x-1/2 bg-white/22 shadow-[0_0_5px_rgba(0,0,0,0.9)]"
+            aria-hidden="true"
+          >
+            {/* Rising bone-white level line */}
             <div
-              ref={needleRef}
-              className="absolute bottom-[1.4cqw] z-10 -translate-x-1/2"
-              style={{ left: `clamp(2cqw, ${initialPct}%, calc(100% - 2cqw))` }}
-            >
-              <div className="relative flex flex-col items-center">
-                {/* Outer wrapper gates visibility/opacity independently of inner keyframe animation */}
-                <div
-                  ref={upArrowRef}
-                  className="absolute left-[4.2cqw] bottom-[0.8cqw] flex items-center transition-opacity duration-150"
-                  style={{
-                    color: needleColor,
-                    opacity: initialRising ? 1 : 0,
-                    visibility: initialRising ? 'visible' : 'hidden',
-                  }}
-                  aria-hidden="true"
-                >
-                  <svg viewBox="0 0 14 10" className="esc-trend-right h-[5.8cqw] w-[7.2cqw]">
-                    <polygon points="0,1 5.5,5 0,9" fill="currentColor" />
-                    <polygon points="6.5,1 12,5 6.5,9" fill="currentColor" />
-                  </svg>
-                </div>
-                <div
-                  ref={downArrowRef}
-                  className="absolute right-[4.2cqw] bottom-[0.8cqw] flex items-center transition-opacity duration-150"
-                  style={{
-                    color: '#8ab8d4',
-                    opacity: initialFalling ? 1 : 0,
-                    visibility: initialFalling ? 'visible' : 'hidden',
-                  }}
-                  aria-hidden="true"
-                >
-                  <svg viewBox="0 0 14 10" className="esc-trend-left h-[5.8cqw] w-[7.2cqw]">
-                    <polygon points="14,1 8.5,5 14,9" fill="currentColor" />
-                    <polygon points="7.5,1 2,5 7.5,9" fill="currentColor" />
-                  </svg>
-                </div>
+              ref={fillRef}
+              className="absolute inset-x-0 bottom-0 transition-colors duration-300"
+              style={{
+                height: `${initialPct}%`,
+                backgroundColor: needleColor,
+                boxShadow: '0 0 4px rgba(0,0,0,0.7)',
+              }}
+            />
+          </div>
+
+          {/* Spare hairline tick marks */}
+          {TICKS.map((t) => (
+            <span
+              key={t.pct}
+              className="absolute left-1/2 -translate-x-1/2 translate-y-1/2 shadow-[0_0_3px_rgba(0,0,0,0.9)]"
+              style={{
+                bottom: `${t.pct}%`,
+                height: t.major ? '0.9cqw' : '0.6cqw',
+                width: t.major ? '6cqw' : '3cqw',
+                backgroundColor: t.major
+                  ? 'rgba(248, 250, 252, 0.62)'
+                  : 'rgba(248, 250, 252, 0.28)',
+              }}
+              aria-hidden="true"
+            />
+          ))}
+
+          {/* Sliding minimal needle + subtle directional chevrons */}
+          <div
+            ref={needleRef}
+            className="absolute left-1/2 z-10 -translate-x-1/2 translate-y-1/2"
+            style={{ bottom: `${initialPct}%` }}
+          >
+            <div className="relative flex items-center justify-center">
+              <div
+                ref={upArrowRef}
+                className="absolute right-[calc(100%+2.5cqw)] bottom-[0.6cqw] flex items-center transition-opacity duration-150"
+                style={{
+                  color: needleColor,
+                  opacity: initialRising ? 1 : 0,
+                  visibility: initialRising ? 'visible' : 'hidden',
+                }}
+                aria-hidden="true"
+              >
                 <svg
-                  viewBox="0 0 6 13"
-                  className="h-[6.5cqw] w-[3.6cqw]"
-                  style={{
-                    filter: `drop-shadow(0 0 3px ${needleColor})`,
-                  }}
-                  aria-hidden="true"
+                  viewBox="0 0 10 14"
+                  className="esc-trend-up h-[6.5cqw] w-[4.8cqw] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
                 >
-                  <polygon
-                    points="1,0 5,0 4.2,8.5 1.8,8.5"
-                    fill={needleColor}
-                    className="transition-colors duration-300"
+                  <polyline
+                    points="1.5,5.5 5,2 8.5,5.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
-                  <rect
-                    x="1.8"
-                    y="10"
-                    width="2.4"
-                    height="2.4"
-                    fill={needleColor}
-                    className="transition-colors duration-300"
+                  <polyline
+                    points="1.5,11 5,7.5 8.5,11"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
                 </svg>
               </div>
-            </div>
+              <div
+                ref={downArrowRef}
+                className="absolute right-[calc(100%+2.5cqw)] top-[0.6cqw] flex items-center transition-opacity duration-150"
+                style={{
+                  color: 'rgba(226, 232, 240, 0.78)',
+                  opacity: initialFalling ? 1 : 0,
+                  visibility: initialFalling ? 'visible' : 'hidden',
+                }}
+                aria-hidden="true"
+              >
+                <svg
+                  viewBox="0 0 10 14"
+                  className="esc-trend-down h-[6.5cqw] w-[4.8cqw] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
+                >
+                  <polyline
+                    points="1.5,3 5,6.5 8.5,3"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <polyline
+                    points="1.5,8.5 5,12 8.5,8.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
 
-            {Array.from({ length: TOTAL_TICKS }, (_, idx) => {
-              const isMajor = MAJOR_TICKS.has(idx);
-              const isMid = !isMajor && idx % 3 === 0;
-              const leftPct = (idx / (TOTAL_TICKS - 1)) * 100;
-              return (
+              {/* Minimal diamond-tip marker pointing toward tier labels */}
+              <svg
+                viewBox="0 0 14 8"
+                className="h-[4.8cqw] w-[9.5cqw] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                aria-hidden="true"
+              >
+                <polygon
+                  points="1,4 4.5,1 13,4 4.5,7"
+                  fill={needleColor}
+                  className="transition-colors duration-300"
+                />
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        {/* Right bare floating serif tier labels aligned to hairline brackets */}
+        <div className="flex flex-1 flex-col">
+          {VERTICAL_SEGMENTS.map((seg) => {
+            const isActive = enabled && seg.id === tier;
+            return (
+              <div
+                key={seg.id}
+                style={{ flexGrow: seg.widthPct, flexBasis: 0 }}
+                className="flex items-center gap-[3.5cqw]"
+              >
                 <span
-                  key={idx}
-                  className="absolute bottom-[0.8cqw] -translate-x-1/2"
+                  className="h-[0.9cqw] w-[4.5cqw] shrink-0 transition-[opacity,transform,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-[0_0_3px_rgba(0,0,0,0.9)]"
                   style={{
-                    left: `${leftPct}%`,
-                    width: isMajor ? '1.6cqw' : isMid ? '1.1cqw' : '0.75cqw',
-                    height: isMajor ? '4cqw' : isMid ? '2.5cqw' : '1.4cqw',
-                    backgroundColor: isMajor
-                      ? 'rgba(248, 250, 252, 0.98)'
-                      : isMid
-                        ? 'rgba(220, 232, 242, 0.8)'
-                        : 'rgba(190, 208, 224, 0.56)',
+                    backgroundColor: seg.markerColor,
+                    opacity: isActive ? 0.92 : 0,
+                    transform: isActive ? 'scaleX(1)' : 'scaleX(0.25)',
+                    transformOrigin: 'left center',
                   }}
                   aria-hidden="true"
                 />
-              );
-            })}
-          </div>
-
-          {/* Scrolling segmented tier strip — shows active tier + peeking neighbor edge(s) */}
-          <div className="flex w-full gap-[1cqw] pt-[0.8cqw]">
-            {SEGMENTS.map((seg) => {
-              const isActive = enabled && seg.id === tier;
-              return (
-                <div
-                  key={seg.id}
-                  style={{ width: `${seg.widthPct}%` }}
-                  className={`relative flex h-[13.5cqw] items-center justify-center overflow-hidden rounded-[2cqw] border pl-[0.08em] text-[8.8cqw] font-bold uppercase leading-none tracking-[0.08em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isActive
-                      ? `${seg.activeBorder} ${seg.activeBg} ${seg.activeText} ${seg.activeGlow}`
-                      : 'border-[#38414d] bg-black/90 text-[#8694a3]'
+                <span
+                  className={`text-[10.8cqw] leading-none tracking-[0.14em] transition-[color,opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${SHADOW_TEXT} ${
+                    isActive ? `${seg.activeText} opacity-100 translate-x-[0.8cqw]` : 'text-white/35'
                   }`}
                 >
-                  <span
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.4cqw] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                    style={{
-                      backgroundColor: seg.markerColor,
-                      opacity: isActive ? 0.9 : 0,
-                      transform: isActive ? 'scaleX(1)' : 'scaleX(0.3)',
-                    }}
-                    aria-hidden="true"
-                  />
                   {seg.label}
-                </div>
-              );
-            })}
-          </div>
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

@@ -45,6 +45,7 @@ export default function App() {
     canDoorClose: false,
     isDoorAnimating: false,
     isSquinting: false,
+    isUsingGamepad: false,
   });
 
   useEffect(() => {
@@ -95,12 +96,72 @@ export default function App() {
   useEffect(() => {
     if (aiState.caughtPhase !== 'down') return;
     const onRetryKey = (e: KeyboardEvent) => {
+      setState((prev) => (prev.isUsingGamepad ? { ...prev, isUsingGamepad: false } : prev));
       if (e.code === 'Enter' || e.code === 'KeyR') {
         handleRetry();
       }
     };
+    const onPointerDown = () => {
+      setState((prev) => (prev.isUsingGamepad ? { ...prev, isUsingGamepad: false } : prev));
+    };
     window.addEventListener('keydown', onRetryKey);
-    return () => window.removeEventListener('keydown', onRetryKey);
+    window.addEventListener('pointerdown', onPointerDown);
+
+    let rafId = 0;
+    let prevA = true;
+    let prevStart = true;
+    let initialized = false;
+    const pollRetryPad = () => {
+      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null;
+      let aDown = false;
+      let startDown = false;
+      let anyActivity = false;
+      if (pads) {
+        for (let i = 0; i < pads.length; i++) {
+          const pad = pads[i];
+          if (!pad || !pad.connected) continue;
+          if (pad.buttons[0]?.pressed) aDown = true;
+          if (pad.buttons[9]?.pressed) startDown = true;
+          if (!anyActivity) {
+            for (let b = 0; b < pad.buttons.length; b++) {
+              if (pad.buttons[b]?.pressed) {
+                anyActivity = true;
+                break;
+              }
+            }
+          }
+          if (!anyActivity) {
+            for (let a = 0; a < pad.axes.length; a++) {
+              if (Math.abs(pad.axes[a] ?? 0) > 0.25) {
+                anyActivity = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (anyActivity) {
+        setState((prev) => (prev.isUsingGamepad ? prev : { ...prev, isUsingGamepad: true }));
+      }
+      if (!initialized) {
+        prevA = aDown;
+        prevStart = startDown;
+        initialized = true;
+      } else if ((aDown && !prevA) || (startDown && !prevStart)) {
+        handleRetry();
+        return;
+      }
+      prevA = aDown;
+      prevStart = startDown;
+      rafId = requestAnimationFrame(pollRetryPad);
+    };
+    rafId = requestAnimationFrame(pollRetryPad);
+
+    return () => {
+      window.removeEventListener('keydown', onRetryKey);
+      window.removeEventListener('pointerdown', onPointerDown);
+      cancelAnimationFrame(rafId);
+    };
   }, [aiState.caughtPhase, handleRetry]);
 
   const aiLabel = !aiState.enabled
@@ -225,7 +286,7 @@ export default function App() {
             onClick={handleRetry}
             className="font-fell-sc cursor-pointer border border-red-200/50 bg-[#180608]/90 px-9 py-3 text-[clamp(14px,2.2vw,24px)] tracking-widest text-red-50 transition-colors duration-150 hover:border-red-100 hover:bg-[#2c0b10] focus:outline-none"
           >
-            Restart [R]
+            {state.isUsingGamepad ? 'Restart [A / Start]' : 'Restart [R]'}
           </button>
         </div>
       )}

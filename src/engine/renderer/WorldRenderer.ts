@@ -49,6 +49,7 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'canDoorClose',
   'isDoorAnimating',
   'isSquinting',
+  'isUsingGamepad',
 ];
 
 export type CaughtPhase = 'none' | 'hit' | 'fall' | 'down';

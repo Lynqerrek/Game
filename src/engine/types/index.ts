@@ -175,4 +175,5 @@ export interface ControllerState {
   canDoorClose: boolean;
   isDoorAnimating: boolean;
   isSquinting: boolean;
+  isUsingGamepad?: boolean;
 }

@@ -131,6 +131,7 @@ export function createDefaultControllerState(): ControllerState {
     canDoorClose: false,
     isDoorAnimating: false,
     isSquinting: false,
+    isUsingGamepad: false,
   };
 }
 

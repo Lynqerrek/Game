@@ -178,6 +178,7 @@ export class StealthController {
     ps.canDoorClose = false;
     ps.isDoorAnimating = this.systems.door.isAnyAnimating;
     ps.isSquinting = this.state.wantSquint;
+    ps.isUsingGamepad = this.input.isUsingGamepad;
     return ps;
   }
 
@@ -789,7 +790,11 @@ export class StealthController {
     const sys = this.systems;
     const refs = this.refs;
 
-    s.wantSquint = !isAnyScriptedActionAnimating(sys) && this.input.isRightMouseDown;
+    this.input.poll(dt);
+
+    s.wantSquint =
+      !isAnyScriptedActionAnimating(sys) &&
+      (this.input.isRightMouseDown || this.input.isGamepadSquinting);
     if (dt > 0) {
       s.squintAlpha = THREE.MathUtils.damp(
         s.squintAlpha,
@@ -816,6 +821,7 @@ export class StealthController {
         sys,
         ps,
         DEFAULT_KEYBINDINGS,
+        this.input.moveX,
       )
     ) {
       routeCameraSync(this.camera, s, sys);
@@ -833,6 +839,8 @@ export class StealthController {
       sys.door,
       sys.stun,
       DEFAULT_KEYBINDINGS,
+      this.input.moveX,
+      this.input.moveZ,
     );
 
     sys.pickup.recordSafeAnchor(s, this.colliders);

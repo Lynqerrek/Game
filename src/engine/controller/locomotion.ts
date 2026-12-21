@@ -80,6 +80,8 @@ export function stepFreeLocomotion(
   door: DoorHandler,
   stun: StunHandler,
   bindings: KeybindingsConfig = DEFAULT_KEYBINDINGS,
+  moveX = 0,
+  moveZ = 0,
 ): boolean {
   const d15 = 1 - Math.exp(-15 * dt);
   const d16 = 1 - Math.exp(-16 * dt);
@@ -119,10 +121,12 @@ export function stepFreeLocomotion(
 
   let inZ =
     (hasAnyKey(keys, bindings.moveForward) ? 1 : 0) -
-    (hasAnyKey(keys, bindings.moveBackward) ? 1 : 0);
+    (hasAnyKey(keys, bindings.moveBackward) ? 1 : 0) +
+    moveZ;
   let inX =
     (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
-    (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
+    (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0) +
+    moveX;
 
   const lenSq = inX * inX + inZ * inZ;
   if (lenSq > 1) {

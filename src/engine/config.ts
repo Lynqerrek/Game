@@ -125,6 +125,17 @@ export const DEFAULT_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
   drop: 'Q to drop',
 });
 
+export const DEFAULT_GAMEPAD_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
+  pickup: 'A / X / RT · Pickup',
+  vault: 'A / X / RT · Vault',
+  doorOpen: 'A / X / RT · Open',
+  doorClose: 'A / X / RT · Close',
+  climb: 'A / X / RT · Climb',
+  hide: 'A / X / Y / RT · Hide',
+  exitHide: 'A / X / Y / RT · Exit',
+  drop: 'LB / RB to drop',
+});
+
 export interface DefaultAiConfig {
   enabled: boolean;
   ghostMode: boolean;

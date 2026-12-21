@@ -1,5 +1,9 @@
 import { memo } from 'react';
-import { DEFAULT_HUD_PROMPTS, HudPromptConfig } from '../../engine/config';
+import {
+  DEFAULT_GAMEPAD_HUD_PROMPTS,
+  DEFAULT_HUD_PROMPTS,
+  HudPromptConfig,
+} from '../../engine/config';
 import { ControllerState } from '../../engine/types';
 
 interface ReticleOverlayProps {
@@ -28,7 +32,7 @@ function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null 
 }
 
 export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOverlayProps) {
-  const resolvedPrompts = DEFAULT_HUD_PROMPTS;
+  const resolvedPrompts = state.isUsingGamepad ? DEFAULT_GAMEPAD_HUD_PROMPTS : DEFAULT_HUD_PROMPTS;
   const centerPrompt = getCenterPrompt(state, resolvedPrompts);
   const showExitPrompt =
     state.isHiding &&

@@ -30,6 +30,8 @@ PRESERVE THESE CORE FEEL & DESIGN PRINCIPLES:
    - `Space` is used for movement/traversal and hiding actions (vaulting, climbing ladders, entering/exiting hiding spots).
    - Left-click can trigger any available action (doors, vaulting, climbing ladders, hiding/exiting, pickups).
    - Do NOT bind `E` (`KeyE`) to interact with everything.
+   - Controller/Gamepad Support Rule: Whenever you add new gameplay actions, mechanics, interactions, or screens/overlays, always add corresponding Gamepad/Controller support in `src/engine/controller/gamepad.ts` (and `src/App.tsx` for UI screens like Restart) and corresponding controller captions in `DEFAULT_GAMEPAD_HUD_PROMPTS` (`src/engine/config.ts`) so prompts automatically switch when a controller is used.
+   - Do NOT add controller/gamepad bindings for the AI toggle (`K`) or Ghost toggle (`G`) — keep those keyboard/mouse-only.
 
 6. Pre-Commit Glitch-Free & CI Rule (MUST PASS BEFORE COMMITTING):
    - Always make sure there are NO glitches, regressions, or broken states so commits and GitHub CI pass cleanly:

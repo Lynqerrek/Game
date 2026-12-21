@@ -15,6 +15,7 @@ export function stepActiveScriptedState(
   sys: ControllerSystems,
   ps: ControllerState,
   bindings: KeybindingsConfig = DEFAULT_KEYBINDINGS,
+  moveX = 0,
 ): boolean {
   if (sys.locker.isAnimating()) {
     const entering = sys.locker.phase === 'entering';
@@ -60,9 +61,15 @@ export function stepActiveScriptedState(
   }
 
   if (sys.bed.phase === 'hidden') {
-    const bedInX =
-      (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
-      (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0);
+    const bedInX = Math.max(
+      -1,
+      Math.min(
+        1,
+        (hasAnyKey(keys, bindings.moveRight) ? 1 : 0) -
+          (hasAnyKey(keys, bindings.moveLeft) ? 1 : 0) +
+          moveX,
+      ),
+    );
     collectNearbyColliders(
       state.posX - 1.6,
       state.posX + 1.6,

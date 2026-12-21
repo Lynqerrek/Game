@@ -1,4 +1,5 @@
 import { DEFAULT_KEYBINDINGS, KeybindingsConfig } from '../config';
+import { GamepadInputHandler } from './gamepad';
 
 export type InteractTrigger = 'space' | 'e' | 'f' | 'w' | 'r';
 
@@ -18,9 +19,20 @@ export class ControllerInputHandler {
   public readonly keys = new Set<string>();
   public isPointerLocked = false;
   public isRightMouseDown = false;
+  public isUsingGamepad = false;
+  public get moveX(): number {
+    return this.gamepad.moveX;
+  }
+  public get moveZ(): number {
+    return this.gamepad.moveZ;
+  }
+  public get isGamepadSquinting(): boolean {
+    return this.gamepad.isSquinting;
+  }
 
   private readonly domElement: HTMLElement;
   private readonly callbacks: InputCallbacks;
+  private readonly gamepad: GamepadInputHandler;
   private bindings: KeybindingsConfig;
   private isDragging = false;
   private lastDragX = 0;
@@ -47,6 +59,7 @@ export class ControllerInputHandler {
   ) {
     this.domElement = domElement;
     this.callbacks = callbacks;
+    this.gamepad = new GamepadInputHandler(callbacks);
     this.bindings = { ...DEFAULT_KEYBINDINGS, ...bindings };
 
     this.boundKeyDown = this.onKeyDown.bind(this);
@@ -111,11 +124,19 @@ export class ControllerInputHandler {
     window.removeEventListener('pointercancel', this.boundPointerCancel);
   }
 
+  public poll(dt: number): void {
+    this.gamepad.poll(dt);
+    if (this.gamepad.hadActivity) {
+      this.isUsingGamepad = true;
+    }
+  }
+
   private onBlur(): void {
     this.keys.clear();
     this.isRightMouseDown = false;
     this.isDragging = false;
     this.activePointerId = null;
+    this.gamepad.reset();
   }
 
   private onPointerLockChange(): void {
@@ -137,6 +158,7 @@ export class ControllerInputHandler {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
+    this.isUsingGamepad = false;
     this.keys.add(e.code);
     if (
       this.bindings.crouch.includes(e.code) &&
@@ -161,10 +183,14 @@ export class ControllerInputHandler {
 
   private onMouseMove(e: MouseEvent): void {
     if (!this.isPointerLocked || !this.callbacks.canLook()) return;
+    if (e.movementX !== 0 || e.movementY !== 0) {
+      this.isUsingGamepad = false;
+    }
     this.callbacks.onLookDelta(e.movementX, e.movementY);
   }
 
   private onPointerDown(e: PointerEvent): void {
+    this.isUsingGamepad = false;
     if (e.button === 2) {
       this.isRightMouseDown = true;
       return;

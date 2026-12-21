@@ -2337,6 +2337,9 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.snapshot.distanceToPlayer = distanceToPlayer;
     this.snapshot.escalationLevel = this.escalation.getLevel();
     this.snapshot.escalationTier = this.escalation.getTier();
+    this.snapshot.escalationQuietProgress = this.escalation.getQuietHoldProgress();
+    this.snapshot.escalationQuietRemainingSec = this.escalation.getQuietHoldRemainingSec();
+    this.snapshot.escalationCooling = this.escalation.isCoolingDown();
     if (this.hasActiveTraits) {
       this.snapshot.id = this.id;
       this.snapshot.frozen = this.isFrozenByGaze;

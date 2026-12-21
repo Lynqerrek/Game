@@ -17,8 +17,8 @@ interface CachedPickupVisuals {
   phaseOffset: number;
 }
 
-const MAX_RT_W = 320;
-const MAX_RT_H = 180;
+const MAX_RT_W = 240;
+const MAX_RT_H = 135;
 const BLUR_SPREAD = 0.85;
 
 export interface PickupGlowPassHandle {
@@ -31,6 +31,7 @@ export interface PickupGlowPassHandle {
     pickups: PickupItem[],
     sceneDynamic?: boolean,
     precomputedFrustum?: THREE.Frustum,
+    precomputedProjScreenMat?: THREE.Matrix4,
   ) => void;
   dispose: () => void;
 }
@@ -59,7 +60,6 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   const startTimeMs = performance.now();
   const sizeScratch = new THREE.Vector2();
   const worldPosScratch = new THREE.Vector3();
-  const viewPosScratch = new THREE.Vector3();
   const prevClearColor = new THREE.Color();
   const projScreenMat = new THREE.Matrix4();
   const frustum = new THREE.Frustum();
@@ -83,7 +83,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
   // Cached scene non-occluders & occluders to avoid full scene.traverse() every frame
   let cachedSceneRef: THREE.Scene | null = null;
-  let cachedSceneChildCount = -1;
+  let cachedSceneOccluderRootCount = -1;
   let cachedPickupsCount = -1;
   const cachedNonOccluders: THREE.Object3D[] = [];
   const cachedOccluders: CachedOccluder[] = [];
@@ -155,8 +155,8 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   let pickupSeed = 0;
 
   const ensureTargets = (w: number, h: number) => {
-    const targetW = Math.max(128, Math.min(MAX_RT_W, Math.round(w * 0.45)));
-    const targetH = Math.max(72, Math.min(MAX_RT_H, Math.round(h * 0.45)));
+    const targetW = Math.max(96, Math.min(MAX_RT_W, Math.round(w * 0.32)));
+    const targetH = Math.max(54, Math.min(MAX_RT_H, Math.round(h * 0.32)));
     if (
       maskRT &&
       blurRT &&
@@ -286,15 +286,23 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   };
 
   const refreshNonOccluders = (scene: THREE.Scene, pickupCount: number) => {
+    // Count only occluder-eligible root children so spawning/fading bear traps & smoke never busts the cache.
+    let occluderRootCount = 0;
+    const children = scene.children;
+    for (let i = 0; i < children.length; i++) {
+      if (!children[i].userData?.noGlowOcclude) {
+        occluderRootCount++;
+      }
+    }
     if (
       cachedSceneRef === scene &&
-      cachedSceneChildCount === scene.children.length &&
+      cachedSceneOccluderRootCount === occluderRootCount &&
       cachedPickupsCount === pickupCount
     ) {
       return;
     }
     cachedSceneRef = scene;
-    cachedSceneChildCount = scene.children.length;
+    cachedSceneOccluderRootCount = occluderRootCount;
     cachedPickupsCount = pickupCount;
     cachedNonOccluders.length = 0;
     cachedOccluders.length = 0;
@@ -456,16 +464,23 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     pickups: PickupItem[],
     sceneDynamic = false,
     precomputedFrustum?: THREE.Frustum,
+    precomputedProjScreenMat?: THREE.Matrix4,
   ) => {
     if (pickups.length === 0) return;
 
-    // Reuse caller frustum when available, otherwise build once for O(1) per-pickup culling
+    // Reuse caller frustum & projScreen matrix when available (zero redundant Matrix4 multiplies)
+    let activeProjScreenMat: THREE.Matrix4;
+    if (precomputedProjScreenMat) {
+      activeProjScreenMat = precomputedProjScreenMat;
+    } else {
+      projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      activeProjScreenMat = projScreenMat;
+    }
     let activeFrustum: THREE.Frustum;
     if (precomputedFrustum) {
       activeFrustum = precomputedFrustum;
     } else {
-      projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      frustum.setFromProjectionMatrix(projScreenMat);
+      frustum.setFromProjectionMatrix(activeProjScreenMat);
       activeFrustum = frustum;
     }
 
@@ -491,7 +506,9 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       const op = spriteMat ? spriteMat.opacity : 0.5;
       if (op <= 0.01) continue;
 
-      item.mesh.updateMatrixWorld();
+      if (item.mesh.matrixAutoUpdate || item.mesh.matrixWorldNeedsUpdate) {
+        item.mesh.updateMatrixWorld();
+      }
       worldPosScratch.copy(visuals.localCenter).applyMatrix4(item.mesh.matrixWorld);
       const distSq = camera.position.distanceToSquared(worldPosScratch);
       if (distSq >= maxFadeDistSq) continue;
@@ -523,8 +540,13 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       let maxNdcY = -Infinity;
       let anyInClip = false;
 
-      // Project all 8 corners ONCE per visible pickup, feeding Pass 1 depth cull, Pass 5 front-depth, and Pass 6 star anchors
+      // Project all 8 corners ONCE using precomputed viewProj (and inline view-Z dot) — 2x faster than .project(camera)
       const { localCenter, localHalf } = visuals;
+      const vme = camera.matrixWorldInverse.elements;
+      const v2 = vme[2];
+      const v6 = vme[6];
+      const v10 = vme[10];
+      const v14 = vme[14];
       for (let xi = 0; xi <= 1; xi++) {
         const lx = localCenter.x + (xi ? localHalf.x : -localHalf.x);
         for (let yi = 0; yi <= 1; yi++) {
@@ -532,8 +554,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
           for (let zi = 0; zi <= 1; zi++) {
             const lz = localCenter.z + (zi ? localHalf.z : -localHalf.z);
             cornerScratch.set(lx, ly, lz).applyMatrix4(item.mesh.matrixWorld);
-            viewPosScratch.copy(cornerScratch).applyMatrix4(camera.matrixWorldInverse);
-            const rawD = -viewPosScratch.z;
+            const rawD = -(v2 * cornerScratch.x + v6 * cornerScratch.y + v10 * cornerScratch.z + v14);
             if (rawD <= camera.near) {
               anyBehindNear = true;
             }
@@ -541,8 +562,8 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
             if (d < minFrontDist) minFrontDist = d;
             if (d > maxPickupBackDist) maxPickupBackDist = d;
 
-            projCorner.copy(cornerScratch).project(camera);
             if (rawD <= camera.near) continue;
+            projCorner.copy(cornerScratch).applyMatrix4(activeProjScreenMat);
             const nx = projCorner.x;
             const ny = projCorner.y;
             const cnx = nx < -1 ? -1 : nx > 1 ? 1 : nx;
@@ -620,7 +641,9 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       const proxies = rec.visuals.proxies;
       for (let p = 0; p < proxies.length; p++) {
         const pr = proxies[p];
-        pr.source.updateMatrixWorld();
+        if (pr.source.matrixAutoUpdate || pr.source.matrixWorldNeedsUpdate) {
+          pr.source.updateMatrixWorld();
+        }
         pr.proxy.matrix.copy(pr.source.matrixWorld);
         pr.proxy.matrixWorld.copy(pr.source.matrixWorld);
         pr.proxy.matrixWorldNeedsUpdate = false;
@@ -682,7 +705,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       Number.isFinite(unionMinNdcX) &&
       Number.isFinite(unionMaxNdcX)
     ) {
-      const rtPad = 24;
+      const rtPad = 16;
       const x0 = Math.max(0, Math.floor((unionMinNdcX * 0.5 + 0.5) * rtW) - rtPad);
       const x1 = Math.min(rtW, Math.ceil((unionMaxNdcX * 0.5 + 0.5) * rtW) + rtPad);
       const y0 = Math.max(0, Math.floor((unionMinNdcY * 0.5 + 0.5) * rtH) - rtPad);
@@ -746,16 +769,22 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
           }
         }
 
-        // Clear full maskRT with scissor off so stale border pixels never leak into blur taps
+        // Scissor-clear maskRT/blurRT/compositeTarget when tight scissor is active to save fillrate
         renderer.shadowMap.autoUpdate = false;
-        renderer.setScissorTest(false);
         renderer.setRenderTarget(maskRT);
         renderer.setClearColor(0x000000, 0);
-        renderer.clear(true, true, false);
-
         if (useScissor) {
-          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+          const cx0 = Math.max(0, rtSx - 6);
+          const cy0 = Math.max(0, rtSy - 6);
+          const cx1 = Math.min(rtW, rtSx + rtSw + 6);
+          const cy1 = Math.min(rtH, rtSy + rtSh + 6);
+          renderer.setScissor(cx0, cy0, cx1 - cx0, cy1 - cy0);
           renderer.setScissorTest(true);
+          renderer.clear(true, true, false);
+          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+        } else {
+          renderer.setScissorTest(false);
+          renderer.clear(true, true, false);
         }
 
         // Pass 1: Pure occluder depth into maskRT.depthTexture (scissored to visible pickup halo rect)
@@ -771,11 +800,18 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         blurMat.uniforms.uTex.value = maskRT.texture;
         blurMat.uniforms.uDir.value.set(BLUR_SPREAD / rtW, 0);
         renderer.setRenderTarget(blurRT);
-        renderer.setScissorTest(false);
-        renderer.clear(true, false, false);
         if (useScissor) {
-          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+          const cx0 = Math.max(0, rtSx - 6);
+          const cy0 = Math.max(0, rtSy - 6);
+          const cx1 = Math.min(rtW, rtSx + rtSw + 6);
+          const cy1 = Math.min(rtH, rtSy + rtSh + 6);
+          renderer.setScissor(cx0, cy0, cx1 - cx0, cy1 - cy0);
           renderer.setScissorTest(true);
+          renderer.clear(true, false, false);
+          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+        } else {
+          renderer.setScissorTest(false);
+          renderer.clear(true, false, false);
         }
         renderer.render(quadScene, quadCam);
 
@@ -783,11 +819,18 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         blurMat.uniforms.uTex.value = blurRT.texture;
         blurMat.uniforms.uDir.value.set(0, BLUR_SPREAD / rtH);
         renderer.setRenderTarget(compositeTarget);
-        renderer.setScissorTest(false);
-        renderer.clear(true, false, false);
         if (useScissor) {
-          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+          const cx0 = Math.max(0, rtSx - 6);
+          const cy0 = Math.max(0, rtSy - 6);
+          const cx1 = Math.min(rtW, rtSx + rtSw + 6);
+          const cy1 = Math.min(rtH, rtSy + rtSh + 6);
+          renderer.setScissor(cx0, cy0, cx1 - cx0, cy1 - cy0);
           renderer.setScissorTest(true);
+          renderer.clear(true, false, false);
+          renderer.setScissor(rtSx, rtSy, rtSw, rtSh);
+        } else {
+          renderer.setScissorTest(false);
+          renderer.clear(true, false, false);
         }
         renderer.render(quadScene, quadCam);
 
@@ -828,8 +871,11 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
           : 1000.0;
       renderer.render(quadScene, quadCam);
 
-      // Pass 6: Twinkling 4-point star glints strictly depth-gated at anchor AND per-ray pixel
-      renderer.setScissorTest(false);
+      // Pass 6: Twinkling 4-point star glints strictly depth-gated at anchor AND per-ray pixel (keep tight scissor!)
+      if (useScissor) {
+        renderer.setScissor(mainSx, mainSy, mainSw, mainSh);
+        renderer.setScissorTest(true);
+      }
       renderStarGlints(renderer, camera, visibleItems, sizeScratch.x, sizeScratch.y);
     } finally {
       scene.overrideMaterial = prevOverride;

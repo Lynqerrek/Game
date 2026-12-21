@@ -48,7 +48,9 @@ interface BearTrapInstance {
 const MAX_TRAPS = 5;
 const MIN_TRAP_SPACING = 2.4;
 const TRAP_TRIGGER_RADIUS = 0.42;
+const TRAP_ITEM_TRIGGER_RADIUS = 0.44;
 const TRAP_VERTICAL_TOLERANCE = 0.45;
+const TRAP_AUTO_RELEASE_SEC = 10.0;
 const JAW_CLOSED_ANGLE = 1.22;
 const ESCAPE_PER_TAP = 0.16; // ~7 rapid clicks/taps to pry free
 const ESCAPE_DECAY_DELAY = 0.25;
@@ -114,6 +116,7 @@ export class BearTrapManager {
   private activeTrap: BearTrapInstance | null = null;
   private escapeProgress = 0;
   private timeSinceLastTap = 10;
+  private trappedElapsed = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -172,6 +175,35 @@ export class BearTrapManager {
       if (!this.traps[i].fading) active++;
     }
     return active;
+  }
+
+  /**
+   * Checks whether a moving/dropped item contacts any armed trap.
+   * Snaps the jaws closed with sound without trapping or sticking the item.
+   */
+  public triggerByItem(
+    itemX: number,
+    itemBottomY: number,
+    itemZ: number,
+    itemRadius = 0.14,
+  ): TrapSnapEvent | null {
+    const r = TRAP_ITEM_TRIGGER_RADIUS + Math.max(0, itemRadius);
+    const rSq = r * r;
+    for (let i = 0; i < this.traps.length; i++) {
+      const t = this.traps[i];
+      if (!t.armed || t.fading) continue;
+      if (Math.abs(itemBottomY - t.y) > TRAP_VERTICAL_TOLERANCE) continue;
+      const dx = itemX - t.x;
+      const dz = itemZ - t.z;
+      if (dx * dx + dz * dz <= rSq) {
+        t.armed = false;
+        t.targetJawAngle = JAW_CLOSED_ANGLE;
+        t.pan.position.y = 0.008;
+        t.rearmTimer = 0;
+        return { snapped: true, x: t.x, y: t.y, z: t.z };
+      }
+    }
+    return null;
   }
 
   public placeTrap(x: number, y: number, z: number): boolean {
@@ -573,13 +605,19 @@ export class BearTrapManager {
           this.activeTrap = t;
           this.escapeProgress = 0;
           this.timeSinceLastTap = 10;
+          this.trappedElapsed = 0;
           snapped = { snapped: true, x: t.x, y: t.y, z: t.z };
         }
       }
     }
 
     if (this.activeTrap) {
-      if (removeTapCount > 0) {
+      this.trappedElapsed += safeDt;
+      if (this.trappedElapsed >= TRAP_AUTO_RELEASE_SEC) {
+        // Hard 10-second safety release: always let the player go no matter what.
+        this.beginFadeAndRelease();
+        freed = true;
+      } else if (removeTapCount > 0) {
         this.timeSinceLastTap = 0;
         struggled = {
           x: this.activeTrap.x,
@@ -610,6 +648,7 @@ export class BearTrapManager {
     this.activeTrap = null;
     this.escapeProgress = 0;
     this.timeSinceLastTap = 10;
+    this.trappedElapsed = 0;
     if (active) {
       this.beginTrapFade(active);
     }
@@ -635,6 +674,7 @@ export class BearTrapManager {
     this.activeTrap = null;
     this.escapeProgress = 0;
     this.timeSinceLastTap = 10;
+    this.trappedElapsed = 0;
     for (let i = 0; i < this.sharedGeos.length; i++) {
       this.sharedGeos[i].dispose();
     }

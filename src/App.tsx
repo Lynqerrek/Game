@@ -24,6 +24,9 @@ export default function App() {
     escalationLevel: 0,
     escalationTier: 'calm',
     escalationDelta: 0,
+    escalationQuietProgress: 1,
+    escalationQuietRemainingSec: 0,
+    escalationCooling: false,
   });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
@@ -105,6 +108,9 @@ export default function App() {
       escalationLevel: 0,
       escalationTier: 'calm',
       escalationDelta: 0,
+      escalationQuietProgress: 1,
+      escalationQuietRemainingSec: 0,
+      escalationCooling: false,
     }));
     setEngineEpoch((e) => e + 1);
   }, []);
@@ -207,6 +213,9 @@ export default function App() {
             level={aiState.escalationLevel}
             tier={aiState.escalationTier}
             delta={aiState.escalationDelta}
+            quietProgress={aiState.escalationQuietProgress}
+            quietRemainingSec={aiState.escalationQuietRemainingSec}
+            cooling={aiState.escalationCooling}
           />
           <ReticleOverlay state={state} />
           <PostureHud
@@ -229,7 +238,7 @@ export default function App() {
           type="button"
           onClick={handleToggleAi}
           aria-pressed={aiState.enabled}
-          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/80 px-[min(1.4vh,1.15vw)] py-[min(0.62vh,0.5vw)] text-[clamp(11px,min(1.95vh,1.55vw),40px)] leading-none tracking-wider backdrop-blur-[2px] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${aiToneClass}`}
+          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/88 px-[min(1.4vh,1.15vw)] py-[min(0.62vh,0.5vw)] text-[clamp(11px,min(1.95vh,1.55vw),40px)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${aiToneClass}`}
         >
           {aiLabel}
         </button>
@@ -238,7 +247,7 @@ export default function App() {
           type="button"
           onClick={handleToggleGhost}
           aria-pressed={aiState.ghostMode}
-          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/80 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider backdrop-blur-[2px] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${
+          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/88 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${
             aiState.ghostMode
               ? 'text-slate-100 border-white/50'
               : 'text-slate-400 border-white/15'
@@ -250,7 +259,7 @@ export default function App() {
         {aiState.enabled && !aiState.ghostMode && aiState.canAttack && !aiState.caught && (
           <div
             role="status"
-            className="font-fell-sc hud-prompt-in esc-alert-breathe pointer-events-none rounded-[2px] border border-white/35 bg-[#0d1017]/85 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider text-slate-100 backdrop-blur-[2px]"
+            className="font-fell-sc hud-prompt-in esc-alert-breathe pointer-events-none rounded-[2px] border border-white/35 bg-[#0d1017]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider text-slate-100"
           >
             In Range (1.0m)
           </div>

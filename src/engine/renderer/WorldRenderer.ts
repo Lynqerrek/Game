@@ -75,6 +75,9 @@ export interface AiHudState {
   escalationLevel: number;
   escalationTier: string;
   escalationDelta: -1 | 0 | 1;
+  escalationQuietProgress: number;
+  escalationQuietRemainingSec: number;
+  escalationCooling: boolean;
 }
 
 export interface WorldEngineOptions {
@@ -236,6 +239,9 @@ export function createWorldEngine(
   let prevEscalationLevel = 0;
   let prevEscalationTier = 'calm';
   let prevEscalationDelta: -1 | 0 | 1 = 0;
+  let prevEscalationQuietProgress = 1;
+  let prevEscalationQuietRemainingSec = 0;
+  let prevEscalationCooling = false;
   let rawLastEscLevel = 0;
   let escTrendHoldTimer = 0;
   let hideDreadFovActive = false;
@@ -255,6 +261,10 @@ export function createWorldEngine(
   const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean =>
     enemyAI.alertToNoise(x, z, noiseOpts);
 
+  let prevAiX = NaN;
+  let prevAiY = NaN;
+  let prevAiZ = NaN;
+  let prevAiGazeYaw = NaN;
   let lastAiX = enemyAI.getPosition().x;
   let lastAiY = enemyAI.getPosition().y;
   let lastAiZ = enemyAI.getPosition().z;
@@ -297,8 +307,11 @@ export function createWorldEngine(
     escalationLevel = prevEscalationLevel,
     escalationTier = prevEscalationTier,
     escalationDelta: -1 | 0 | 1 = prevEscalationDelta,
+    escalationQuietProgress = prevEscalationQuietProgress,
+    escalationQuietRemainingSec = prevEscalationQuietRemainingSec,
+    escalationCooling = prevEscalationCooling,
   ) => {
-    const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.005;
+    const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.004;
     if (
       enabled === prevAiEnabled &&
       state === prevAiState &&
@@ -308,7 +321,8 @@ export function createWorldEngine(
       caughtPhase === prevCaughtPhase &&
       !levelChanged &&
       escalationTier === prevEscalationTier &&
-      escalationDelta === prevEscalationDelta
+      escalationDelta === prevEscalationDelta &&
+      escalationCooling === prevEscalationCooling
     ) {
       return;
     }
@@ -321,6 +335,9 @@ export function createWorldEngine(
     prevEscalationLevel = escalationLevel;
     prevEscalationTier = escalationTier;
     prevEscalationDelta = escalationDelta;
+    prevEscalationQuietProgress = escalationQuietProgress;
+    prevEscalationQuietRemainingSec = escalationQuietRemainingSec;
+    prevEscalationCooling = escalationCooling;
     options.onAiChange?.({
       enabled,
       state,
@@ -332,6 +349,9 @@ export function createWorldEngine(
       escalationLevel,
       escalationTier,
       escalationDelta,
+      escalationQuietProgress,
+      escalationQuietRemainingSec,
+      escalationCooling,
     });
   };
   options.onAiChange?.({
@@ -345,6 +365,9 @@ export function createWorldEngine(
     escalationLevel: prevEscalationLevel,
     escalationTier: prevEscalationTier,
     escalationDelta: prevEscalationDelta,
+    escalationQuietProgress: prevEscalationQuietProgress,
+    escalationQuietRemainingSec: prevEscalationQuietRemainingSec,
+    escalationCooling: prevEscalationCooling,
   });
 
   if (!isSoftwareGl) {
@@ -442,8 +465,40 @@ export function createWorldEngine(
           loudness: noise.loudness,
           kind: noise.kind,
         });
+        if (ev.kind === 'surface') {
+          const itemTrapSnap = trapManager.triggerByItem(ev.x, ev.y - 0.08, ev.z, 0.16);
+          if (itemTrapSnap) {
+            emitNoise(itemTrapSnap.x, itemTrapSnap.z, {
+              y: itemTrapSnap.y,
+              radius: 34.0,
+              loudness: 1.0,
+              kind: 'custom',
+            });
+          }
+        }
       }
       impactBuffer.length = 0;
+    }
+
+    // Moving/dropped items rolling or landing over armed bear traps trigger them without getting stuck.
+    if (controller.isItemDropping()) {
+      controller.forEachActiveDrop((drop) => {
+        const bottomY = drop.y - drop.halfH;
+        const itemTrapSnap = trapManager.triggerByItem(drop.x, bottomY, drop.z, drop.radius);
+        if (itemTrapSnap) {
+          // Give the item a small upward kick so it bounces free instead of clipping inside the jaws.
+          drop.vy = Math.max(drop.vy, 1.45);
+          drop.onGround = false;
+          drop.spinPitch += 5.2;
+          drop.spinRoll += (Math.random() < 0.5 ? -1 : 1) * 4.0;
+          emitNoise(itemTrapSnap.x, itemTrapSnap.z, {
+            y: itemTrapSnap.y,
+            radius: 34.0,
+            loudness: 1.0,
+            kind: 'custom',
+          });
+        }
+      });
     }
 
     // Hard landings attract the AI from across the house (pure AI system trigger, no audio)
@@ -487,27 +542,29 @@ export function createWorldEngine(
 
     // Spam-click (or rapidly tap E / F / Space / gamepad button) from any angle to pry open.
     trapNoiseCooldown = Math.max(0, trapNoiseCooldown - Math.min(Math.max(dt, 0), 0.1));
-    let padPressedNow = false;
-    if (typeof navigator.getGamepads === 'function') {
-      const pads = navigator.getGamepads();
-      for (let i = 0; i < pads.length; i++) {
-        const p = pads[i];
-        if (!p || !p.connected) continue;
-        if (p.buttons[0]?.pressed || p.buttons[2]?.pressed || (p.buttons[7]?.value ?? 0) > 0.5) {
-          padPressedNow = true;
-          break;
-        }
-      }
-    }
     let removeTapCount = 0;
     if (trapManager.isPlayerTrapped()) {
+      let padPressedNow = false;
+      if (typeof navigator.getGamepads === 'function') {
+        const pads = navigator.getGamepads();
+        for (let i = 0; i < pads.length; i++) {
+          const p = pads[i];
+          if (!p || !p.connected) continue;
+          if (p.buttons[0]?.pressed || p.buttons[2]?.pressed || (p.buttons[7]?.value ?? 0) > 0.5) {
+            padPressedNow = true;
+            break;
+          }
+        }
+      }
       removeTapCount = pendingTrapTaps;
       if (padPressedNow && !prevTrapPadPressed) {
         removeTapCount++;
       }
+      prevTrapPadPressed = padPressedNow;
+    } else {
+      prevTrapPadPressed = false;
     }
     pendingTrapTaps = 0;
-    prevTrapPadPressed = padPressedNow;
 
     // Update placed bear traps & emit sound ONLY when the player tries to remove it
     const trapRes = trapManager.update(
@@ -574,23 +631,34 @@ export function createWorldEngine(
       frustumValid = true;
     }
 
-    // Conservative sphere enclosing the active FOV cone (+1.5m motion/turn padding)
+    // Only recompute FOV & body frustum spheres when camera or AI pose actually moved
     const liveAiCfg = enemyAI.getConfig();
-    const fovRange = liveAiCfg.sightRangeStand;
-    const fovOffset = fovRange * Math.cos(liveAiCfg.fovHalfAngleRad);
-    const fovRadius = fovRange * Math.sin(liveAiCfg.fovHalfAngleRad) + 1.5;
-    fovCullSphere.center.set(
-      lastAiX + Math.sin(lastAiGazeYaw) * fovOffset,
-      lastAiY + 0.025,
-      lastAiZ + Math.cos(lastAiGazeYaw) * fovOffset,
-    );
-    fovCullSphere.radius = fovRadius;
-    enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
+    if (
+      camDirty ||
+      lastAiX !== prevAiX ||
+      lastAiY !== prevAiY ||
+      lastAiZ !== prevAiZ ||
+      lastAiGazeYaw !== prevAiGazeYaw
+    ) {
+      prevAiX = lastAiX;
+      prevAiY = lastAiY;
+      prevAiZ = lastAiZ;
+      prevAiGazeYaw = lastAiGazeYaw;
+      const fovRange = liveAiCfg.sightRangeStand;
+      const fovOffset = fovRange * Math.cos(liveAiCfg.fovHalfAngleRad);
+      const fovRadius = fovRange * Math.sin(liveAiCfg.fovHalfAngleRad) + 1.5;
+      fovCullSphere.center.set(
+        lastAiX + Math.sin(lastAiGazeYaw) * fovOffset,
+        lastAiY + 0.025,
+        lastAiZ + Math.cos(lastAiGazeYaw) * fovOffset,
+      );
+      fovCullSphere.radius = fovRadius;
+      enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
 
-    // Cull enemy eye/lid/pupil/weapon posture updates when her body capsule is outside the camera frustum
-    enemyBodyCullSphere.center.set(lastAiX, lastAiY + 0.85, lastAiZ);
-    enemyBodyCullSphere.radius = 1.6;
-    enemyMesh.setCulled?.(!frameFrustum.intersectsSphere(enemyBodyCullSphere));
+      enemyBodyCullSphere.center.set(lastAiX, lastAiY + 0.85, lastAiZ);
+      enemyBodyCullSphere.radius = 1.6;
+      enemyMesh.setCulled?.(!frameFrustum.intersectsSphere(enemyBodyCullSphere));
+    }
 
     const holdPrimaryForHide =
       playerPose.isHidden &&
@@ -809,15 +877,21 @@ export function createWorldEngine(
 
     const liveEscLevel = Math.min(1, Math.max(0, aiSnapshot.escalationLevel ?? 0));
     const liveEscTier = aiSnapshot.escalationTier ?? 'calm';
+    const liveEscQuietProgress = Math.min(
+      1,
+      Math.max(0, aiSnapshot.escalationQuietProgress ?? 1),
+    );
+    const liveEscQuietRemainingSec = Math.max(0, aiSnapshot.escalationQuietRemainingSec ?? 0);
+    const liveEscCooling = Boolean(aiSnapshot.escalationCooling);
     const escDiff = liveEscLevel - rawLastEscLevel;
     rawLastEscLevel = liveEscLevel;
     let nextEscDelta: -1 | 0 | 1 = prevEscalationDelta;
-    if (escDiff > 0.0004) {
+    if (escDiff > 0.00004) {
       nextEscDelta = 1;
-      escTrendHoldTimer = 0.65;
-    } else if (escDiff < -0.0001) {
+      escTrendHoldTimer = 0.45;
+    } else if (liveEscCooling || escDiff < -0.00002) {
       nextEscDelta = -1;
-      escTrendHoldTimer = 0.5;
+      escTrendHoldTimer = 0.25;
     } else {
       escTrendHoldTimer = Math.max(0, escTrendHoldTimer - Math.min(Math.max(dt, 0), 0.1));
       if (escTrendHoldTimer <= 0) {
@@ -844,9 +918,13 @@ export function createWorldEngine(
       liveEscLevel,
       liveEscTier,
       nextEscDelta,
+      liveEscQuietProgress,
+      liveEscQuietRemainingSec,
+      liveEscCooling,
     );
 
     const recoveryCount = controller.getItemRecoveryCount();
+    const heldItemChanged = state.hasHeldItem !== prevState.hasHeldItem;
     const sceneDynamic =
       state.isLockerAnimating ||
       prevState.isLockerAnimating ||
@@ -856,15 +934,17 @@ export function createWorldEngine(
       prevState.isChestAnimating ||
       state.isDoorAnimating ||
       prevState.isDoorAnimating ||
-      state.hasHeldItem !== prevState.hasHeldItem ||
       controller.isItemDropping() ||
       recoveryCount !== prevRecoveryCount;
     if (!isSoftwareGl && rendererCfg.shadowsEnabled) {
-      if (sceneDynamic) {
+      if (heldItemChanged) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowThrottleTimer = 0;
+      } else if (sceneDynamic) {
         const mustUpdateShadow =
           !wasSceneDynamic ||
           recoveryCount !== prevRecoveryCount ||
-          shadowThrottleTimer >= 0.033;
+          shadowThrottleTimer >= 0.05;
         if (mustUpdateShadow) {
           renderer.shadowMap.needsUpdate = true;
           shadowThrottleTimer = 0;
@@ -885,7 +965,15 @@ export function createWorldEngine(
       glowPass.hideProxySprites(built.pickups);
       renderer.render(scene, camera);
       glowPass.restoreProxySprites();
-      glowPass.render(renderer, scene, camera, built.pickups, sceneDynamic, frameFrustum);
+      glowPass.render(
+        renderer,
+        scene,
+        camera,
+        built.pickups,
+        sceneDynamic || heldItemChanged,
+        frameFrustum,
+        frameProjScreenMat,
+      );
     } else {
       renderer.render(scene, camera);
     }

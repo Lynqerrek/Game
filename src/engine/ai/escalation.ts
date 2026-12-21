@@ -22,9 +22,26 @@ export class EnemyEscalationSystem {
   private readonly calmDecayPerSec = 0.011;
   private readonly quietHoldSec = 4.5;
   private timeSinceEvent = 10;
+  private isCooling = false;
 
   public getLevel(): number {
     return this.level;
+  }
+
+  public getQuietHoldSec(): number {
+    return this.quietHoldSec;
+  }
+
+  public getQuietHoldProgress(): number {
+    return Math.min(1, Math.max(0, this.timeSinceEvent / this.quietHoldSec));
+  }
+
+  public getQuietHoldRemainingSec(): number {
+    return Math.max(0, this.quietHoldSec - this.timeSinceEvent);
+  }
+
+  public isCoolingDown(): boolean {
+    return this.isCooling;
   }
 
   public getTier(): EscalationTier {
@@ -38,6 +55,7 @@ export class EnemyEscalationSystem {
     if (amount <= 0) return;
     this.level = Math.min(1, this.level + amount);
     this.timeSinceEvent = 0;
+    this.isCooling = false;
   }
 
   public onSight(dt: number): void {
@@ -62,6 +80,9 @@ export class EnemyEscalationSystem {
     this.timeSinceEvent += dt;
     if (isQuietState && this.timeSinceEvent >= this.quietHoldSec && this.level > 0) {
       this.level = Math.max(0, this.level - this.calmDecayPerSec * dt);
+      this.isCooling = this.level > 0;
+    } else {
+      this.isCooling = false;
     }
   }
 
@@ -83,5 +104,6 @@ export class EnemyEscalationSystem {
   public reset(): void {
     this.level = 0;
     this.timeSinceEvent = 10;
+    this.isCooling = false;
   }
 }

@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { EnemyAIState } from '../../engine/ai/SimpleEnemyAI';
 
 interface EscalationMeterProps {
@@ -7,6 +7,9 @@ interface EscalationMeterProps {
   level: number;
   tier: string;
   delta: -1 | 0 | 1;
+  quietProgress?: number;
+  quietRemainingSec?: number;
+  cooling?: boolean;
 }
 
 interface TierSegment {
@@ -28,7 +31,7 @@ const SEGMENTS: readonly TierSegment[] = [
     activeBorder: 'border-[#2f9d57]',
     activeText: 'text-[#39ff7f]',
     activeBg: 'bg-[#04180c]/88',
-    activeGlow: 'drop-shadow-[0_0_5px_rgba(57,255,127,0.55)]',
+    activeGlow: '[text-shadow:0_0_6px_rgba(57,255,127,0.55)] shadow-[inset_0_0_10px_rgba(57,255,127,0.12)]',
     markerColor: '#39ff7f',
   },
   {
@@ -37,8 +40,8 @@ const SEGMENTS: readonly TierSegment[] = [
     widthPct: 30,
     activeBorder: 'border-[#a68323]',
     activeText: 'text-[#ffd24c]',
-    activeBg: 'bg-[#1a1303]/88',
-    activeGlow: 'drop-shadow-[0_0_5px_rgba(255,210,76,0.5)]',
+    activeBg: 'bg-[#1a1303]/90',
+    activeGlow: '[text-shadow:0_0_6px_rgba(255,210,76,0.5)] shadow-[inset_0_0_10px_rgba(255,210,76,0.12)]',
     markerColor: '#ffd24c',
   },
   {
@@ -47,8 +50,8 @@ const SEGMENTS: readonly TierSegment[] = [
     widthPct: 25,
     activeBorder: 'border-[#b85a1c]',
     activeText: 'text-[#ff8330]',
-    activeBg: 'bg-[#1d0c04]/88',
-    activeGlow: 'drop-shadow-[0_0_5px_rgba(255,131,48,0.55)]',
+    activeBg: 'bg-[#1d0c04]/90',
+    activeGlow: '[text-shadow:0_0_6px_rgba(255,131,48,0.55)] shadow-[inset_0_0_10px_rgba(255,131,48,0.14)]',
     markerColor: '#ff8330',
   },
   {
@@ -57,8 +60,8 @@ const SEGMENTS: readonly TierSegment[] = [
     widthPct: 20,
     activeBorder: 'border-[#aa2c36]',
     activeText: 'text-[#ff4151]',
-    activeBg: 'bg-[#1b0507]/88',
-    activeGlow: 'drop-shadow-[0_0_6px_rgba(255,65,81,0.65)]',
+    activeBg: 'bg-[#1b0507]/90',
+    activeGlow: '[text-shadow:0_0_7px_rgba(255,65,81,0.65)] shadow-[inset_0_0_12px_rgba(255,65,81,0.16)]',
     markerColor: '#ff4151',
   },
 ];
@@ -146,33 +149,200 @@ export const EscalationMeter = memo(function EscalationMeter({
   level,
   tier,
   delta,
+  cooling = false,
 }: EscalationMeterProps) {
   const clamped = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
-  const pct = clamped * 100;
-  // Shifts tape left smoothly from 0% to -MAX_SHIFT_TAPE_PCT so marker, ticks & tier boxes stay locked together.
-  const tapeShiftPct = -(clamped * MAX_SHIFT_TAPE_PCT);
   const status = resolveStatus(enabled, state, tier);
   const needleColor = status.alertActive
     ? '#ff4252'
     : (SEGMENTS.find((s) => s.id === tier)?.markerColor ?? '#39ff7f');
-  const showRising = enabled && delta > 0 && clamped < 0.995;
-  const showFalling = enabled && delta < 0 && clamped > 0.005;
+
+  // Imperative refs for variable-speed burst-and-brake animation, slight blur, and directional arrows
+  const tapeRef = useRef<HTMLDivElement | null>(null);
+  const needleRef = useRef<HTMLDivElement | null>(null);
+  const statusTextRef = useRef<HTMLSpanElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const upArrowRef = useRef<HTMLDivElement | null>(null);
+  const downArrowRef = useRef<HTMLDivElement | null>(null);
+
+  const liveTrendRef = useRef<{
+    enabled: boolean;
+    delta: -1 | 0 | 1;
+    cooling: boolean;
+  }>({
+    enabled,
+    delta,
+    cooling,
+  });
+  liveTrendRef.current = { enabled, delta, cooling };
+
+  const animRef = useRef({
+    displayLevel: clamped,
+    targetLevel: clamped,
+    velocity: 0,
+    accelPhase: 0,
+    blurPulse: 0,
+    lastStatusKey: `${enabled}:${state}:${tier}`,
+    lastFrameMs: 0,
+    rafId: 0,
+    running: false,
+  });
+
+  useEffect(() => {
+    const applyArrows = (vel: number, val: number) => {
+      const t = liveTrendRef.current;
+      const movingUp = t.enabled && val < 0.995 && (vel > 0.008 || t.delta > 0);
+      const movingDown =
+        t.enabled &&
+        val > 0.005 &&
+        !movingUp &&
+        (vel < -0.006 || t.cooling || t.delta < 0);
+
+      // Control outer wrapper visibility & opacity so inner keyframe animation never leaks a hidden arrow.
+      if (upArrowRef.current) {
+        upArrowRef.current.style.opacity = movingUp ? '1' : '0';
+        upArrowRef.current.style.visibility = movingUp ? 'visible' : 'hidden';
+      }
+      if (downArrowRef.current) {
+        downArrowRef.current.style.opacity = movingDown ? '1' : '0';
+        downArrowRef.current.style.visibility = movingDown ? 'visible' : 'hidden';
+      }
+    };
+
+    const applyVisuals = (val: number, tapeBlurPx: number, textBlurPx: number, vel: number) => {
+      const shiftPct = -(val * MAX_SHIFT_TAPE_PCT);
+      const pct = val * 100;
+      if (tapeRef.current) {
+        tapeRef.current.style.transform = `translateX(${shiftPct}%)`;
+      }
+      if (needleRef.current) {
+        needleRef.current.style.left = `clamp(5px, ${pct}%, calc(100% - 5px))`;
+      }
+      if (viewportRef.current) {
+        const active = tapeBlurPx > 0.04;
+        viewportRef.current.style.willChange = active ? 'filter' : '';
+        viewportRef.current.style.filter = active ? `blur(${tapeBlurPx.toFixed(2)}px)` : '';
+      }
+      if (statusTextRef.current) {
+        const active = textBlurPx > 0.04;
+        statusTextRef.current.style.willChange = active ? 'filter' : '';
+        statusTextRef.current.style.filter = active ? `blur(${textBlurPx.toFixed(2)}px)` : '';
+      }
+      applyArrows(vel, val);
+    };
+
+    const anim = animRef.current;
+    const prevTarget = anim.targetLevel;
+    const jumpSize = Math.abs(clamped - prevTarget);
+    anim.targetLevel = clamped;
+
+    const statusKey = `${enabled}:${state}:${tier}`;
+    if (statusKey !== anim.lastStatusKey) {
+      anim.lastStatusKey = statusKey;
+      anim.blurPulse = Math.max(anim.blurPulse, 0.95);
+    } else if (jumpSize >= 0.015) {
+      anim.blurPulse = Math.max(anim.blurPulse, Math.min(0.85, 0.3 + jumpSize * 2.4));
+    }
+
+    if (jumpSize >= 0.008) {
+      anim.accelPhase = Math.max(0.15, anim.accelPhase * 0.45);
+    }
+
+    applyArrows(anim.velocity, anim.displayLevel);
+
+    const tick = (nowMs: number) => {
+      const dt = anim.lastFrameMs > 0 ? Math.min(0.05, (nowMs - anim.lastFrameMs) / 1000) : 0.016;
+      anim.lastFrameMs = nowMs;
+
+      const diff = anim.targetLevel - anim.displayLevel;
+      const dist = Math.abs(diff);
+      const isRising = diff > 0;
+
+      // Variable speed: accelerates into the move, surges faster on bigger jumps, then brakes to a stop.
+      anim.accelPhase = Math.min(1, anim.accelPhase + dt * (isRising ? 3.8 : 2.2));
+      const rampUp = 0.42 + 0.58 * (anim.accelPhase * anim.accelPhase);
+
+      const distanceBoost = 1 + Math.min(2.6, Math.pow(dist * 7.5, 1.18));
+      const stiffness = (isRising ? 15 : 9.5) * rampUp * distanceBoost;
+      const damping = isRising ? 7.6 + Math.min(3.5, distanceBoost) : 7.2;
+
+      const force = diff * stiffness - anim.velocity * damping;
+      anim.velocity += force * dt;
+      anim.displayLevel += anim.velocity * dt;
+
+      if (anim.displayLevel <= 0) {
+        anim.displayLevel = 0;
+        if (anim.velocity < 0) anim.velocity = 0;
+      } else if (anim.displayLevel >= 1) {
+        anim.displayLevel = 1;
+        if (anim.velocity > 0) anim.velocity = 0;
+      }
+
+      if (dist < 0.0005 && Math.abs(anim.velocity) < 0.004) {
+        anim.displayLevel = anim.targetLevel;
+        anim.velocity = 0;
+        anim.accelPhase = 0;
+      }
+
+      anim.blurPulse *= Math.exp(-dt * 8.8);
+      if (anim.blurPulse < 0.03) anim.blurPulse = 0;
+
+      const speedBlur = Math.min(1.15, Math.abs(anim.velocity) * 2.15);
+      const tapeBlur = Math.min(1.45, Math.max(speedBlur, anim.blurPulse));
+      const textBlur = Math.min(0.85, anim.blurPulse * 0.68 + speedBlur * 0.25);
+
+      applyVisuals(anim.displayLevel, tapeBlur, textBlur, anim.velocity);
+
+      const settled =
+        anim.displayLevel === anim.targetLevel && anim.velocity === 0 && anim.blurPulse === 0;
+      if (settled) {
+        anim.running = false;
+        anim.lastFrameMs = 0;
+        anim.rafId = 0;
+        applyVisuals(anim.targetLevel, 0, 0, 0);
+        return;
+      }
+      anim.rafId = requestAnimationFrame(tick);
+    };
+
+    if (!anim.running) {
+      anim.running = true;
+      anim.lastFrameMs = 0;
+      anim.rafId = requestAnimationFrame(tick);
+    }
+  }, [clamped, cooling, delta, enabled, state, tier]);
+
+  useEffect(() => {
+    const anim = animRef.current;
+    return () => {
+      if (anim.rafId) {
+        cancelAnimationFrame(anim.rafId);
+        anim.rafId = 0;
+        anim.running = false;
+      }
+    };
+  }, []);
+
+  const initialShiftPct = -(clamped * MAX_SHIFT_TAPE_PCT);
+  const initialPct = clamped * 100;
+  const initialRising = enabled && delta > 0 && clamped < 0.995;
+  const initialFalling = enabled && !initialRising && (cooling || delta < 0) && clamped > 0.005;
 
   return (
     <div
-      className="font-tactical pointer-events-none fixed top-[min(1.8vh,1.5vw)] left-1/2 z-20 w-[clamp(220px,24vw,320px)] -translate-x-1/2 select-none"
-      aria-label={`Enemy escalation ${Math.round(pct)}% (${tier})`}
+      className="font-tactical pointer-events-none fixed top-[min(2vh,1.7vw)] left-1/2 z-20 w-[clamp(260px,28.5vw,384px)] -translate-x-1/2 select-none"
+      aria-label={`Enemy escalation ${tier}`}
     >
-      {/* Top alert status box matching screenshot */}
+      {/* Top alert status box */}
       <div
-        className={`flex items-center gap-2 rounded-[2px] border bg-black/80 px-2.5 py-[3.5px] backdrop-blur-[2px] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
+        className={`flex items-center gap-2.5 rounded-[3px] border bg-black/86 px-3.5 py-[6px] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
         style={{
-          boxShadow: status.alertActive ? 'inset 0 0 12px rgba(255, 66, 82, 0.14)' : 'none',
+          boxShadow: status.alertActive ? 'inset 0 0 14px rgba(255, 66, 82, 0.16)' : 'none',
         }}
       >
         <svg
-          width="17"
-          height="16"
+          width="19"
+          height="18"
           viewBox="0 0 22 20"
           className={`shrink-0 transition-[filter,transform] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
           style={{ filter: status.glow !== 'none' ? `drop-shadow(${status.glow})` : undefined }}
@@ -187,7 +357,8 @@ export const EscalationMeter = memo(function EscalationMeter({
           <rect x="9.8" y="13.2" width="2.4" height="2.6" fill="#050608" />
         </svg>
         <span
-          className={`text-[clamp(11px,1.5vh,14px)] font-bold leading-none tracking-[0.18em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
+          ref={statusTextRef}
+          className={`text-[clamp(12px,1.72vh,16px)] font-bold leading-none tracking-[0.18em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
           style={{
             color: status.color,
             textShadow: status.glow !== 'none' ? status.glow : undefined,
@@ -198,48 +369,60 @@ export const EscalationMeter = memo(function EscalationMeter({
       </div>
 
       {/* Horizontally scrolling ruler + sliding marker + tier tape viewport */}
-      <div className="relative mt-[2px] overflow-hidden">
+      <div
+        ref={viewportRef}
+        className="relative mt-[3px] overflow-hidden rounded-[3px]"
+      >
         <div
-          className="will-change-transform transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          ref={tapeRef}
+          className="will-change-transform"
           style={{
             width: `${TAPE_WIDTH_PCT}%`,
-            transform: `translateX(${tapeShiftPct}%)`,
+            transform: `translateX(${initialShiftPct}%)`,
           }}
         >
           {/* Ruler tick track locked to tape coordinates */}
-          <div className="relative h-[18px] w-full bg-gradient-to-b from-black/62 to-black/78">
+          <div className="relative h-[21px] w-full bg-gradient-to-b from-black/62 to-black/78">
             <div
-              className="absolute bottom-[5px] z-10 -translate-x-1/2 transition-[left] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{ left: `clamp(4px, ${pct}%, calc(100% - 4px))` }}
+              ref={needleRef}
+              className="absolute bottom-[5px] z-10 -translate-x-1/2"
+              style={{ left: `clamp(5px, ${initialPct}%, calc(100% - 5px))` }}
             >
               <div className="relative flex flex-col items-center">
-                {showRising && (
-                  <div
-                    className="esc-trend-right absolute right-[8px] bottom-[2px] flex items-center"
-                    style={{ color: needleColor }}
-                    aria-hidden="true"
-                  >
-                    <svg width="11" height="10" viewBox="0 0 12 10">
-                      <polygon points="0,1 5,5 0,9" fill="currentColor" />
-                      <polygon points="5.5,1 10.5,5 5.5,9" fill="currentColor" />
-                    </svg>
-                  </div>
-                )}
-                {showFalling && (
-                  <div
-                    className="esc-trend-left absolute left-[8px] bottom-[2px] flex items-center"
-                    style={{ color: '#8ab8d4' }}
-                    aria-hidden="true"
-                  >
-                    <svg width="11" height="10" viewBox="0 0 12 10">
-                      <polygon points="11,1 6,5 11,9" fill="currentColor" />
-                      <polygon points="5.5,1 0.5,5 5.5,9" fill="currentColor" />
-                    </svg>
-                  </div>
-                )}
+                {/* Outer wrapper gates visibility/opacity independently of inner keyframe animation */}
+                <div
+                  ref={upArrowRef}
+                  className="absolute left-[9px] bottom-[2px] flex items-center transition-opacity duration-150"
+                  style={{
+                    color: needleColor,
+                    opacity: initialRising ? 1 : 0,
+                    visibility: initialRising ? 'visible' : 'hidden',
+                  }}
+                  aria-hidden="true"
+                >
+                  <svg width="14" height="11" viewBox="0 0 14 10" className="esc-trend-right">
+                    <polygon points="0,1 5.5,5 0,9" fill="currentColor" />
+                    <polygon points="6.5,1 12,5 6.5,9" fill="currentColor" />
+                  </svg>
+                </div>
+                <div
+                  ref={downArrowRef}
+                  className="absolute right-[9px] bottom-[2px] flex items-center transition-opacity duration-150"
+                  style={{
+                    color: '#8ab8d4',
+                    opacity: initialFalling ? 1 : 0,
+                    visibility: initialFalling ? 'visible' : 'hidden',
+                  }}
+                  aria-hidden="true"
+                >
+                  <svg width="14" height="11" viewBox="0 0 14 10" className="esc-trend-left">
+                    <polygon points="14,1 8.5,5 14,9" fill="currentColor" />
+                    <polygon points="7.5,1 2,5 7.5,9" fill="currentColor" />
+                  </svg>
+                </div>
                 <svg
-                  width="6"
-                  height="13"
+                  width="7"
+                  height="14"
                   viewBox="0 0 6 13"
                   style={{
                     filter: `drop-shadow(0 0 4px ${needleColor})`,
@@ -273,7 +456,7 @@ export const EscalationMeter = memo(function EscalationMeter({
                   style={{
                     left: `${leftPct}%`,
                     width: isMajor ? '2px' : '1px',
-                    height: isMajor ? '5px' : '2px',
+                    height: isMajor ? '6px' : '2.5px',
                     backgroundColor: isMajor
                       ? 'rgba(241, 245, 249, 0.95)'
                       : 'rgba(180, 198, 214, 0.52)',
@@ -285,21 +468,21 @@ export const EscalationMeter = memo(function EscalationMeter({
           </div>
 
           {/* Scrolling segmented tier strip — shows active tier + peeking neighbor edge(s) */}
-          <div className="flex w-full gap-[2px]">
+          <div className="flex w-full gap-[3px] pt-[1px]">
             {SEGMENTS.map((seg) => {
               const isActive = enabled && seg.id === tier;
               return (
                 <div
                   key={seg.id}
                   style={{ width: `${seg.widthPct}%` }}
-                  className={`relative flex h-[24px] items-center justify-center overflow-hidden rounded-[2px] border text-[clamp(10px,1.4vh,13px)] font-semibold leading-none tracking-[0.08em] backdrop-blur-[2px] transition-[border-color,background-color,color,filter] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative flex h-[29px] items-center justify-center overflow-hidden rounded-[3px] border text-[clamp(11px,1.58vh,15px)] font-semibold leading-none tracking-[0.08em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isActive
                       ? `${seg.activeBorder} ${seg.activeBg} ${seg.activeText} ${seg.activeGlow}`
-                      : 'border-[#2d333b] bg-black/75 text-[#596471]'
+                      : 'border-[#2d333b] bg-black/82 text-[#596471]'
                   }`}
                 >
                   <span
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                     style={{
                       backgroundColor: seg.markerColor,
                       opacity: isActive ? 0.85 : 0,
@@ -313,14 +496,6 @@ export const EscalationMeter = memo(function EscalationMeter({
             })}
           </div>
         </div>
-      </div>
-
-      {/* Diagonal hatch strip */}
-      <div className="esc-hatch-strip mt-[2px] h-[7px] w-full bg-black/45" aria-hidden="true" />
-
-      {/* Bottom caption */}
-      <div className="mt-[2px] text-center text-[clamp(8.5px,1.1vh,10.5px)] font-semibold leading-none tracking-[0.18em] text-[#b4d2e8] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-        ENEMY ESCALATION
       </div>
     </div>
   );

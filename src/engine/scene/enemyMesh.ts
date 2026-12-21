@@ -558,13 +558,32 @@ export function buildEnemyMesh(
       // Snap cleanly on explicit instant mood switches or re-entering view; cross-fade during live gameplay
       const instantColorSnap = (moodChanged && awarenessT === 0 && shockT === 0) || detailDirty;
       const colorLerp = instantColorSnap ? 1 : 0.16;
-      blendedIris.lerp(targetIris, colorLerp);
-      blendedCore.lerp(targetCore, colorLerp);
-      blendedGlint.lerp(targetGlint, colorLerp);
-      pupilOrbMat.color.copy(blendedIris);
-      pupilHaloMat.color.copy(blendedIris);
-      pupilCoreMat.color.copy(blendedCore);
-      pupilGlintMat.color.copy(blendedGlint);
+      const epsSq = 1e-6;
+      const irisDr = targetIris.r - blendedIris.r;
+      const irisDg = targetIris.g - blendedIris.g;
+      const irisDb = targetIris.b - blendedIris.b;
+      if (instantColorSnap || irisDr * irisDr + irisDg * irisDg + irisDb * irisDb > epsSq) {
+        if (instantColorSnap) blendedIris.copy(targetIris);
+        else blendedIris.lerp(targetIris, colorLerp);
+        pupilOrbMat.color.copy(blendedIris);
+        pupilHaloMat.color.copy(blendedIris);
+      }
+      const coreDr = targetCore.r - blendedCore.r;
+      const coreDg = targetCore.g - blendedCore.g;
+      const coreDb = targetCore.b - blendedCore.b;
+      if (instantColorSnap || coreDr * coreDr + coreDg * coreDg + coreDb * coreDb > epsSq) {
+        if (instantColorSnap) blendedCore.copy(targetCore);
+        else blendedCore.lerp(targetCore, colorLerp);
+        pupilCoreMat.color.copy(blendedCore);
+      }
+      const glintDr = targetGlint.r - blendedGlint.r;
+      const glintDg = targetGlint.g - blendedGlint.g;
+      const glintDb = targetGlint.b - blendedGlint.b;
+      if (instantColorSnap || glintDr * glintDr + glintDg * glintDg + glintDb * glintDb > epsSq) {
+        if (instantColorSnap) blendedGlint.copy(targetGlint);
+        else blendedGlint.lerp(targetGlint, colorLerp);
+        pupilGlintMat.color.copy(blendedGlint);
+      }
       detailDirty = false;
     }
 
@@ -583,14 +602,34 @@ export function buildEnemyMesh(
 
     // Smooth blend eliminates sudden FOV brightness/color snaps on mood transitions,
     // while blinkFade applies directly since eyeBlink itself is already smoothly animated.
-    currentFillAlpha += (desiredFill - currentFillAlpha) * 0.22;
-    currentEdgeAlpha += (desiredEdge - currentEdgeAlpha) * 0.22;
+    const fillDiff = desiredFill - currentFillAlpha;
+    if (Math.abs(fillDiff) > 1e-4) {
+      currentFillAlpha += fillDiff * 0.22;
+    } else {
+      currentFillAlpha = desiredFill;
+    }
+    const edgeDiff = desiredEdge - currentEdgeAlpha;
+    if (Math.abs(edgeDiff) > 1e-4) {
+      currentEdgeAlpha += edgeDiff * 0.22;
+    } else {
+      currentEdgeAlpha = desiredEdge;
+    }
     const effectiveBlink = mood === 'idle' ? 1.0 : blinkFade;
     const fillOut = currentFillAlpha * effectiveBlink;
     const edgeOut = currentEdgeAlpha * effectiveBlink;
-    fovMaterial.uniforms.uColor.value.lerp(targetFovColor, 0.18);
-    fovMaterial.uniforms.uFillAlpha.value = fillOut;
-    fovMaterial.uniforms.uEdgeAlpha.value = edgeOut;
+    const uFovColor = fovMaterial.uniforms.uColor.value as THREE.Color;
+    const fDr = targetFovColor.r - uFovColor.r;
+    const fDg = targetFovColor.g - uFovColor.g;
+    const fDb = targetFovColor.b - uFovColor.b;
+    if (fDr * fDr + fDg * fDg + fDb * fDb > 1e-6) {
+      uFovColor.lerp(targetFovColor, 0.18);
+    }
+    if (Math.abs(fovMaterial.uniforms.uFillAlpha.value - fillOut) > 1e-4) {
+      fovMaterial.uniforms.uFillAlpha.value = fillOut;
+    }
+    if (Math.abs(fovMaterial.uniforms.uEdgeAlpha.value - edgeOut) > 1e-4) {
+      fovMaterial.uniforms.uEdgeAlpha.value = edgeOut;
+    }
     const showFov = explicitFovVisible && (fillOut > 0.002 || edgeOut > 0.002);
     if (fovCone.visible !== showFov) fovCone.visible = showFov;
 

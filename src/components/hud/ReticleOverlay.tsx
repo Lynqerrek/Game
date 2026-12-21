@@ -63,20 +63,20 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
         aria-hidden="true"
       />
 
-      {/* Subtle slightly-transparent top and bottom bars with soft real blur while squinting */}
+      {/* Subtle slightly-transparent feathered top and bottom bars while squinting */}
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden" aria-hidden="true">
         <div
-          className={`absolute -inset-x-3 -top-[0.5vh] h-[2vh] bg-black/65 blur-[2.5px] transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`absolute inset-x-0 top-0 h-[2.6vh] bg-gradient-to-b from-black/75 via-black/40 to-transparent transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] ${
             state.isSquinting
               ? 'duration-700 translate-y-0'
-              : 'duration-250 -translate-y-[calc(100%+16px)]'
+              : 'duration-250 -translate-y-full'
           }`}
         />
         <div
-          className={`absolute -inset-x-3 -bottom-[0.5vh] h-[2vh] bg-black/65 blur-[2.5px] transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`absolute inset-x-0 bottom-0 h-[2.6vh] bg-gradient-to-t from-black/75 via-black/40 to-transparent transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] ${
             state.isSquinting
               ? 'duration-700 translate-y-0'
-              : 'duration-250 translate-y-[calc(100%+16px)]'
+              : 'duration-250 translate-y-full'
           }`}
         />
       </div>

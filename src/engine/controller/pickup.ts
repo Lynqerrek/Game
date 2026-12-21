@@ -54,6 +54,12 @@ export class PickupHandler {
     return this.activeDrops.length > 0;
   }
 
+  public forEachActiveDrop(cb: (drop: ActiveDrop) => void): void {
+    for (let i = 0; i < this.activeDrops.length; i++) {
+      cb(this.activeDrops[i]);
+    }
+  }
+
   public drainImpactEvents(out: DropImpactEvent[]): number {
     const count = this.pendingImpacts.length;
     if (count === 0) return 0;

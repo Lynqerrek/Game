@@ -226,6 +226,12 @@ export class StealthController {
     return this.systems.pickup.drainImpactEvents(out);
   }
 
+  public forEachActiveDrop(
+    cb: (drop: import('./pickupDrop').ActiveDrop) => void,
+  ): void {
+    this.systems.pickup.forEachActiveDrop(cb);
+  }
+
   public getPlayerPose(): {
     posX: number;
     feetY: number;

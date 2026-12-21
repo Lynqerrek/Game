@@ -60,6 +60,9 @@ export interface EnemyAISnapshot {
   enrageFactor?: number;
   escalationLevel?: number;
   escalationTier?: string;
+  escalationQuietProgress?: number;
+  escalationQuietRemainingSec?: number;
+  escalationCooling?: boolean;
   traits?: readonly string[];
 }
 

@@ -43,11 +43,38 @@
 .esc-hatch-strip {
   background-image: repeating-linear-gradient(
     -52deg,
-    rgba(165, 200, 224, 0.42) 0px,
-    rgba(165, 200, 224, 0.42) 1px,
+    rgba(165, 200, 224, 0.34) 0px,
+    rgba(165, 200, 224, 0.34) 1px,
     transparent 1px,
     transparent 7px
   );
+}
+
+.esc-hatch-fill {
+  background-image: repeating-linear-gradient(
+    -52deg,
+    rgba(255, 255, 255, 0.24) 0px,
+    rgba(255, 255, 255, 0.24) 1.5px,
+    transparent 1.5px,
+    transparent 6.5px
+  );
+}
+
+@keyframes esc-hatch-cool-scroll {
+  0% { background-position: 0px 0px; }
+  100% { background-position: -22px 0px; }
+}
+
+.esc-hatch-cooling {
+  background-image: repeating-linear-gradient(
+    -52deg,
+    rgba(138, 198, 232, 0.62) 0px,
+    rgba(138, 198, 232, 0.62) 2px,
+    transparent 2px,
+    transparent 7px
+  );
+  background-size: 22px 100%;
+  animation: esc-hatch-cool-scroll 1.15s linear infinite;
 }
 
 @keyframes esc-trend-right {

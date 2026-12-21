@@ -31,7 +31,7 @@ const SEGMENTS: readonly TierSegment[] = [
     activeBorder: 'border-[#2f9d57]',
     activeText: 'text-[#39ff7f]',
     activeBg: 'bg-[#04180c]/88',
-    activeGlow: '[text-shadow:0_0_6px_rgba(57,255,127,0.55)] shadow-[inset_0_0_10px_rgba(57,255,127,0.12)]',
+    activeGlow: '[text-shadow:0_0_3px_rgba(57,255,127,0.35)] shadow-[inset_0_0_10px_rgba(57,255,127,0.12)]',
     markerColor: '#39ff7f',
   },
   {
@@ -41,7 +41,7 @@ const SEGMENTS: readonly TierSegment[] = [
     activeBorder: 'border-[#a68323]',
     activeText: 'text-[#ffd24c]',
     activeBg: 'bg-[#1a1303]/90',
-    activeGlow: '[text-shadow:0_0_6px_rgba(255,210,76,0.5)] shadow-[inset_0_0_10px_rgba(255,210,76,0.12)]',
+    activeGlow: '[text-shadow:0_0_3px_rgba(255,210,76,0.35)] shadow-[inset_0_0_10px_rgba(255,210,76,0.12)]',
     markerColor: '#ffd24c',
   },
   {
@@ -51,7 +51,7 @@ const SEGMENTS: readonly TierSegment[] = [
     activeBorder: 'border-[#b85a1c]',
     activeText: 'text-[#ff8330]',
     activeBg: 'bg-[#1d0c04]/90',
-    activeGlow: '[text-shadow:0_0_6px_rgba(255,131,48,0.55)] shadow-[inset_0_0_10px_rgba(255,131,48,0.14)]',
+    activeGlow: '[text-shadow:0_0_3px_rgba(255,131,48,0.38)] shadow-[inset_0_0_10px_rgba(255,131,48,0.14)]',
     markerColor: '#ff8330',
   },
   {
@@ -61,7 +61,7 @@ const SEGMENTS: readonly TierSegment[] = [
     activeBorder: 'border-[#aa2c36]',
     activeText: 'text-[#ff4151]',
     activeBg: 'bg-[#1b0507]/90',
-    activeGlow: '[text-shadow:0_0_7px_rgba(255,65,81,0.65)] shadow-[inset_0_0_12px_rgba(255,65,81,0.16)]',
+    activeGlow: '[text-shadow:0_0_4px_rgba(255,65,81,0.42)] shadow-[inset_0_0_12px_rgba(255,65,81,0.16)]',
     markerColor: '#ff4151',
   },
 ];
@@ -330,7 +330,7 @@ export const EscalationMeter = memo(function EscalationMeter({
 
   return (
     <div
-      className="font-tactical pointer-events-none fixed top-[min(2vh,1.7vw)] left-1/2 z-20 w-[clamp(260px,28.5vw,384px)] -translate-x-1/2 select-none"
+      className="font-bitcount pointer-events-none fixed top-[min(2vh,1.7vw)] left-1/2 z-20 w-[clamp(260px,28.5vw,384px)] -translate-x-1/2 select-none"
       aria-label={`Enemy escalation ${tier}`}
     >
       {/* Top alert status box */}
@@ -358,10 +358,10 @@ export const EscalationMeter = memo(function EscalationMeter({
         </svg>
         <span
           ref={statusTextRef}
-          className={`text-[clamp(12px,1.72vh,16px)] font-bold leading-none tracking-[0.18em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
+          className={`text-[clamp(16px,2.25vh,22px)] font-normal leading-none tracking-[0.14em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
           style={{
             color: status.color,
-            textShadow: status.glow !== 'none' ? status.glow : undefined,
+            textShadow: status.glow !== 'none' ? `0 0 3px ${status.color}66` : undefined,
           }}
         >
           {status.label}
@@ -475,7 +475,7 @@ export const EscalationMeter = memo(function EscalationMeter({
                 <div
                   key={seg.id}
                   style={{ width: `${seg.widthPct}%` }}
-                  className={`relative flex h-[29px] items-center justify-center overflow-hidden rounded-[3px] border text-[clamp(11px,1.58vh,15px)] font-semibold leading-none tracking-[0.08em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative flex h-[31px] items-center justify-center overflow-hidden rounded-[3px] border text-[clamp(13px,1.88vh,18px)] font-normal leading-none tracking-[0.06em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isActive
                       ? `${seg.activeBorder} ${seg.activeBg} ${seg.activeText} ${seg.activeGlow}`
                       : 'border-[#2d333b] bg-black/82 text-[#596471]'

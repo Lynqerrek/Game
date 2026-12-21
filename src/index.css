@@ -8,6 +8,14 @@
   src: url("./assets/fonts/im-fell-english-sc-latin-400.woff2") format("woff2");
 }
 
+@font-face {
+  font-family: "Bitcount Grid Double";
+  font-style: oblique 0deg 8deg;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/fonts/bitcount-grid-double-latin.woff2") format("woff2");
+}
+
 @layer base {
   html,
   body,
@@ -38,6 +46,13 @@
 
 .font-tactical {
   font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+}
+
+.font-bitcount {
+  font-family: "Bitcount Grid Double", ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  font-variation-settings: "ELSH" 0, "ELXP" 0, "CRSV" 0.5, "slnt" 0;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
 }
 
 .esc-hatch-strip {

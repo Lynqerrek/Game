@@ -38,6 +38,7 @@ interface BearTrapInstance {
   targetJawAngle: number;
   /** Used to recycle oldest sprung trap first when exceeding max count. */
   placedAt: number;
+  armedTimer: number;
   rearmTimer: number;
   fading: boolean;
   fadeTimer: number;
@@ -55,7 +56,8 @@ const JAW_CLOSED_ANGLE = 1.22;
 const ESCAPE_PER_TAP = 0.16; // ~7 rapid clicks/taps to pry free
 const ESCAPE_DECAY_DELAY = 0.25;
 const ESCAPE_DECAY_RATE = 0.14;
-const TRAP_DESPAWN_AFTER_SPRING = 180; // ~3 minutes
+const TRAP_DESPAWN_UNTRIGGERED = 75; // despawn idle armed traps with smoke after 75s
+const TRAP_DESPAWN_AFTER_SPRING = 5.0; // despawn item-triggered traps shortly after snapping shut
 const TRAP_HIDE_START = 0.10; // let dense smoke blanket the model first
 const TRAP_HIDE_END = 0.34; // model disappears inside the peak smoke cover
 const SMOKE_CORE_COUNT = 38;
@@ -330,6 +332,7 @@ export class BearTrapManager {
       jawAngle: 0,
       targetJawAngle: 0,
       placedAt: this.clock,
+      armedTimer: 0,
       rearmTimer: 0,
       fading: false,
       fadeTimer: 0,
@@ -592,7 +595,13 @@ export class BearTrapManager {
         t.jawRight.rotation.x = -t.jawAngle;
       }
 
-      if (!t.armed && t !== this.activeTrap) {
+      if (t.armed) {
+        t.armedTimer += safeDt;
+        if (t.armedTimer >= TRAP_DESPAWN_UNTRIGGERED) {
+          this.beginTrapFade(t);
+          continue;
+        }
+      } else if (t !== this.activeTrap) {
         t.rearmTimer += safeDt;
         if (t.rearmTimer >= TRAP_DESPAWN_AFTER_SPRING) {
           this.beginTrapFade(t);

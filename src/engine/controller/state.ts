@@ -137,6 +137,8 @@ export function createDefaultControllerState(): ControllerState {
     isTrapped: false,
     canRemoveTrap: false,
     trapEscapeProgress: 0,
+    trapAutoReleaseRemainingSec: 0,
+    trapAutoReleaseProgress: 0,
   };
 }
 

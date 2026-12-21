@@ -3,7 +3,13 @@ import { ColliderBox, PickupItem } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { hasRayHit, RaySyncState } from './math';
 import { ActiveDrop, DropImpactEvent, spawnItemDrop, stepWorldDrops } from './pickupDrop';
-import { findSceneRoot } from './pickupPhysics';
+import {
+  computeOrientedHalfHeight,
+  DEFAULT_ITEM_HALF_HEIGHT,
+  DEFAULT_ITEM_RADIUS,
+  findSceneRoot,
+  nearestBoxFaceTarget,
+} from './pickupPhysics';
 import {
   recoverPickupItem,
   SafeAnchor,
@@ -58,6 +64,49 @@ export class PickupHandler {
     for (let i = 0; i < this.activeDrops.length; i++) {
       cb(this.activeDrops[i]);
     }
+  }
+
+  public immobilizeItemInTrap(
+    item: PickupItem,
+    trapX: number,
+    trapY: number,
+    trapZ: number,
+  ): void {
+    if (item.isHeld) return;
+    let yaw = item.mesh.rotation.y;
+    let pitch = item.mesh.rotation.x;
+    let roll = item.mesh.rotation.z;
+    for (let i = this.activeDrops.length - 1; i >= 0; i--) {
+      if (this.activeDrops[i].item === item) {
+        const d = this.activeDrops[i];
+        yaw = d.yaw;
+        pitch = d.pitch;
+        roll = d.roll;
+        this.activeDrops.splice(i, 1);
+      }
+    }
+
+    const itemR = item.radius ?? DEFAULT_ITEM_RADIUS;
+    const halfW = item.halfWidth ?? itemR * 0.85;
+    const halfH = item.halfHeight ?? DEFAULT_ITEM_HALF_HEIGHT;
+    const halfD = item.halfDepth ?? itemR * 0.55;
+    // Settle flat onto the depressed trap pan within verifyPickupItemAtRest tolerance (<= 0.035m).
+    const flatPitch = nearestBoxFaceTarget(pitch, halfD, halfH);
+    const flatRoll = nearestBoxFaceTarget(roll, halfW, halfH);
+    const effHalfH = computeOrientedHalfHeight(flatPitch, flatRoll, halfW, halfH, halfD);
+    const pinnedY = trapY + 0.024 + effHalfH;
+
+    item.isHeld = false;
+    item.hitMesh.visible = true;
+    item.mesh.matrixAutoUpdate = true;
+    item.mesh.position.set(trapX, pinnedY, trapZ);
+    item.mesh.rotation.order = 'YXZ';
+    item.mesh.rotation.set(flatPitch, yaw, flatRoll);
+    item.mesh.updateMatrixWorld(true);
+    item.centerX = trapX;
+    item.centerY = pinnedY;
+    item.centerZ = trapZ;
+    this.verifiedRest.delete(item);
   }
 
   public drainImpactEvents(out: DropImpactEvent[]): number {

@@ -25,6 +25,7 @@ export interface DropImpactEvent {
   z: number;
   speed: number;
   kind: 'surface' | 'wall';
+  item?: PickupItem;
 }
 
 export function stepWorldDrops(
@@ -69,7 +70,7 @@ export function stepWorldDrops(
         const wallNormalSpeed = Math.abs(wallRes.preVx * wallRes.nx + wallRes.preVz * wallRes.nz);
         if (onImpact && !emittedWallImpact && wallNormalSpeed >= 1.2) {
           emittedWallImpact = true;
-          onImpact({ x: d.x, y: d.y, z: d.z, speed: wallNormalSpeed, kind: 'wall' });
+          onImpact({ x: d.x, y: d.y, z: d.z, speed: wallNormalSpeed, kind: 'wall', item: d.item });
         }
         const glanceTorque = (wallRes.nx * wallRes.preVz - wallRes.nz * wallRes.preVx) * 2.1;
         d.spinYaw = THREE.MathUtils.clamp(d.spinYaw * 0.5 + glanceTorque, -5.5, 5.5);
@@ -139,7 +140,7 @@ export function stepWorldDrops(
           d.onGround = true;
           if (onImpact && !emittedSurfaceImpact && impactVy >= 0.85) {
             emittedSurfaceImpact = true;
-            onImpact({ x: d.x, y: supportY, z: d.z, speed: impactVy, kind: 'surface' });
+            onImpact({ x: d.x, y: supportY, z: d.z, speed: impactVy, kind: 'surface', item: d.item });
           }
           const cornerTwist = (Math.sin(d.roll) * d.vz - Math.sin(d.pitch) * d.vx) * 2.2;
           const slideKeep = 0.44 + Math.random() * 0.12;
@@ -176,7 +177,7 @@ export function stepWorldDrops(
           const wallNormalSpeed = Math.abs(postWallRes.preVx * postWallRes.nx + postWallRes.preVz * postWallRes.nz);
           if (onImpact && !emittedWallImpact && wallNormalSpeed >= 1.2) {
             emittedWallImpact = true;
-            onImpact({ x: d.x, y: d.y, z: d.z, speed: wallNormalSpeed, kind: 'wall' });
+            onImpact({ x: d.x, y: d.y, z: d.z, speed: wallNormalSpeed, kind: 'wall', item: d.item });
           }
           const glanceTorque =
             (postWallRes.nx * postWallRes.preVz - postWallRes.nz * postWallRes.preVx) * 2.1;

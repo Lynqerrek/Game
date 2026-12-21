@@ -179,4 +179,6 @@ export interface ControllerState {
   isTrapped?: boolean;
   canRemoveTrap?: boolean;
   trapEscapeProgress?: number;
+  trapAutoReleaseRemainingSec?: number;
+  trapAutoReleaseProgress?: number;
 }

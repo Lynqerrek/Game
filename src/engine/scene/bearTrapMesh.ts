@@ -169,6 +169,24 @@ export class BearTrapManager {
     return this.escapeProgress;
   }
 
+  public getAutoReleaseRemainingSec(): number {
+    if (!this.activeTrap) return 0;
+    return Math.max(0, TRAP_AUTO_RELEASE_SEC - this.trappedElapsed);
+  }
+
+  public getAutoReleaseProgress(): number {
+    if (!this.activeTrap) return 0;
+    return Math.min(1, Math.max(0, this.trappedElapsed / TRAP_AUTO_RELEASE_SEC));
+  }
+
+  public isAnyAnimating(): boolean {
+    for (let i = 0; i < this.traps.length; i++) {
+      const t = this.traps[i];
+      if (t.fading || Math.abs(t.jawAngle - t.targetJawAngle) > 0.005) return true;
+    }
+    return false;
+  }
+
   public getCount(): number {
     let active = 0;
     for (let i = 0; i < this.traps.length; i++) {
@@ -179,7 +197,7 @@ export class BearTrapManager {
 
   /**
    * Checks whether a moving/dropped item contacts any armed trap.
-   * Snaps the jaws closed with sound without trapping or sticking the item.
+   * Snaps the jaws closed and reports the trap position so the caller can immobilize the item.
    */
   public triggerByItem(
     itemX: number,
@@ -257,13 +275,11 @@ export class BearTrapManager {
     group.name = 'ai_bear_trap';
     group.position.set(x, baseGroupY, z);
     group.rotation.y = ((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1) * Math.PI * 2;
-    group.userData.noGlowOcclude = true;
 
     const base = new THREE.Mesh(this.baseGeo, this.ironMat);
     base.position.y = 0.018;
     base.receiveShadow = true;
     base.castShadow = false;
-    base.userData.noGlowOcclude = true;
     base.matrixAutoUpdate = false;
     base.updateMatrix();
     group.add(base);
@@ -272,21 +288,18 @@ export class BearTrapManager {
     springBar.position.y = 0.012;
     springBar.receiveShadow = true;
     springBar.castShadow = false;
-    springBar.userData.noGlowOcclude = true;
     springBar.matrixAutoUpdate = false;
     springBar.updateMatrix();
     group.add(springBar);
 
     const hingeLeft = new THREE.Mesh(this.hingeGeo, this.rustMat);
     hingeLeft.position.set(-0.255, 0.028, 0);
-    hingeLeft.userData.noGlowOcclude = true;
     hingeLeft.matrixAutoUpdate = false;
     hingeLeft.updateMatrix();
     group.add(hingeLeft);
 
     const hingeRight = new THREE.Mesh(this.hingeGeo, this.rustMat);
     hingeRight.position.set(0.255, 0.028, 0);
-    hingeRight.userData.noGlowOcclude = true;
     hingeRight.matrixAutoUpdate = false;
     hingeRight.updateMatrix();
     group.add(hingeRight);
@@ -295,7 +308,6 @@ export class BearTrapManager {
     pan.position.y = 0.022;
     pan.receiveShadow = true;
     pan.castShadow = false;
-    pan.userData.noGlowOcclude = true;
     group.add(pan);
 
     const jawLeft = this.buildJawHalf(-1);
@@ -304,6 +316,7 @@ export class BearTrapManager {
 
     group.matrixAutoUpdate = false;
     group.updateMatrix();
+    group.updateMatrixWorld(true);
 
     return {
       group,
@@ -328,13 +341,11 @@ export class BearTrapManager {
   private buildJawHalf(side: -1 | 1): THREE.Group {
     const pivot = new THREE.Group();
     pivot.position.set(0, 0.028, 0);
-    pivot.userData.noGlowOcclude = true;
 
     const arc = new THREE.Mesh(this.jawGeo, this.ironMat);
     arc.rotation.y = side === -1 ? Math.PI : 0;
     arc.receiveShadow = true;
     arc.castShadow = false;
-    arc.userData.noGlowOcclude = true;
     arc.matrixAutoUpdate = false;
     arc.updateMatrix();
     pivot.add(arc);
@@ -349,7 +360,6 @@ export class BearTrapManager {
       const tz = Math.sin(angle) * r * (side === -1 ? -1 : 1);
       const tooth = new THREE.Mesh(this.toothGeo, this.toothMat);
       tooth.position.set(tx, 0.036, tz);
-      tooth.userData.noGlowOcclude = true;
       tooth.matrixAutoUpdate = false;
       tooth.updateMatrix();
       pivot.add(tooth);
@@ -381,8 +391,11 @@ export class BearTrapManager {
       [this.toothMat, fadeTooth],
     ]);
 
+    // Mark fading traps non-occluding so the glow pass drops them once transparent.
+    trap.group.userData.noGlowOcclude = true;
     trap.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
+        obj.userData.noGlowOcclude = true;
         const replacement = map.get(obj.material as THREE.Material);
         if (replacement) obj.material = replacement;
       }

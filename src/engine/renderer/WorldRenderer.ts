@@ -62,6 +62,8 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isTrapped',
   'canRemoveTrap',
   'trapEscapeProgress',
+  'trapAutoReleaseRemainingSec',
+  'trapAutoReleaseProgress',
 ];
 
 export interface AiHudState {
@@ -274,6 +276,22 @@ export function createWorldEngine(
   let pendingTrapTaps = 0;
   let prevTrapPadPressed = false;
   let trapNoiseCooldown = 0;
+  let aiShakeClock = 0;
+  let aiShakeIntensity = 0;
+  const savedCamPos = new THREE.Vector3();
+  const savedCamQuat = new THREE.Quaternion();
+  const shakeOffsetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const shakeOffsetQuat = new THREE.Quaternion();
+  const shakeRightVec = new THREE.Vector3();
+  const shakeUpVec = new THREE.Vector3();
+  const shakeProjScreenMat = new THREE.Matrix4();
+  const shakeFrustum = new THREE.Frustum();
+  const pendingTrappedDrops: Array<{
+    item: (typeof built.pickups)[number];
+    x: number;
+    y: number;
+    z: number;
+  }> = [];
 
   const onTrapEscapeKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
@@ -432,11 +450,15 @@ export function createWorldEngine(
       if (
         prevState.isTrapped ||
         prevState.canRemoveTrap ||
-        (prevState.trapEscapeProgress ?? 0) > 0
+        (prevState.trapEscapeProgress ?? 0) > 0 ||
+        (prevState.trapAutoReleaseRemainingSec ?? 0) > 0 ||
+        (prevState.trapAutoReleaseProgress ?? 0) > 0
       ) {
         prevState.isTrapped = false;
         prevState.canRemoveTrap = false;
         prevState.trapEscapeProgress = 0;
+        prevState.trapAutoReleaseRemainingSec = 0;
+        prevState.trapAutoReleaseProgress = 0;
         pendingTrapTaps = 0;
         controller.setTrapped(false);
         onStateChange({ ...prevState });
@@ -455,6 +477,7 @@ export function createWorldEngine(
     const playerPose = controller.getPlayerPose();
 
     // Standard doors are silent (they only block sight). Dropped items & hard landings draw the AI.
+    let itemTrapPinnedThisFrame = false;
     if (controller.drainItemImpactEvents(impactBuffer) > 0) {
       for (let i = 0; i < impactBuffer.length; i++) {
         const ev = impactBuffer[i];
@@ -468,6 +491,15 @@ export function createWorldEngine(
         if (ev.kind === 'surface') {
           const itemTrapSnap = trapManager.triggerByItem(ev.x, ev.y - 0.08, ev.z, 0.16);
           if (itemTrapSnap) {
+            if (ev.item) {
+              controller.immobilizeItemInTrap(
+                ev.item,
+                itemTrapSnap.x,
+                itemTrapSnap.y,
+                itemTrapSnap.z,
+              );
+              itemTrapPinnedThisFrame = true;
+            }
             emitNoise(itemTrapSnap.x, itemTrapSnap.z, {
               y: itemTrapSnap.y,
               radius: 34.0,
@@ -480,25 +512,35 @@ export function createWorldEngine(
       impactBuffer.length = 0;
     }
 
-    // Moving/dropped items rolling or landing over armed bear traps trigger them without getting stuck.
+    // Moving/dropped items contacting armed bear traps snap them closed and stay immobilized (yet pickable).
     if (controller.isItemDropping()) {
+      pendingTrappedDrops.length = 0;
       controller.forEachActiveDrop((drop) => {
         const bottomY = drop.y - drop.halfH;
         const itemTrapSnap = trapManager.triggerByItem(drop.x, bottomY, drop.z, drop.radius);
         if (itemTrapSnap) {
-          // Give the item a small upward kick so it bounces free instead of clipping inside the jaws.
-          drop.vy = Math.max(drop.vy, 1.45);
-          drop.onGround = false;
-          drop.spinPitch += 5.2;
-          drop.spinRoll += (Math.random() < 0.5 ? -1 : 1) * 4.0;
-          emitNoise(itemTrapSnap.x, itemTrapSnap.z, {
+          pendingTrappedDrops.push({
+            item: drop.item,
+            x: itemTrapSnap.x,
             y: itemTrapSnap.y,
+            z: itemTrapSnap.z,
+          });
+        }
+      });
+      if (pendingTrappedDrops.length > 0) {
+        for (let i = 0; i < pendingTrappedDrops.length; i++) {
+          const td = pendingTrappedDrops[i];
+          controller.immobilizeItemInTrap(td.item, td.x, td.y, td.z);
+          itemTrapPinnedThisFrame = true;
+          emitNoise(td.x, td.z, {
+            y: td.y,
             radius: 34.0,
             loudness: 1.0,
             kind: 'custom',
           });
         }
-      });
+        pendingTrappedDrops.length = 0;
+      }
     }
 
     // Hard landings attract the AI from across the house (pure AI system trigger, no audio)
@@ -591,6 +633,8 @@ export function createWorldEngine(
       state.isTrapped = true;
       state.canRemoveTrap = true;
       state.trapEscapeProgress = 0;
+      state.trapAutoReleaseRemainingSec = Math.ceil(trapManager.getAutoReleaseRemainingSec());
+      state.trapAutoReleaseProgress = 0;
       trapNoiseCooldown = 0;
       // Silent on snap: AI only hears the trap when the player tries to remove it.
     } else if (trapRes.freed) {
@@ -598,13 +642,19 @@ export function createWorldEngine(
       state.isTrapped = false;
       state.canRemoveTrap = false;
       state.trapEscapeProgress = 0;
+      state.trapAutoReleaseRemainingSec = 0;
+      state.trapAutoReleaseProgress = 0;
     } else if (trapManager.isPlayerTrapped()) {
       state.isTrapped = true;
       state.canRemoveTrap = true;
       state.trapEscapeProgress = trapManager.getEscapeProgress();
+      state.trapAutoReleaseRemainingSec = Math.ceil(trapManager.getAutoReleaseRemainingSec());
+      state.trapAutoReleaseProgress = Math.round(trapManager.getAutoReleaseProgress() * 40) / 40;
     } else {
       state.canRemoveTrap = false;
       state.trapEscapeProgress = 0;
+      state.trapAutoReleaseRemainingSec = 0;
+      state.trapAutoReleaseProgress = 0;
     }
 
     // Compute player camera frustum ONCE per frame (and reuse when camera is stationary)
@@ -903,6 +953,8 @@ export function createWorldEngine(
       state.isTrapped = false;
       state.canRemoveTrap = false;
       state.trapEscapeProgress = 0;
+      state.trapAutoReleaseRemainingSec = 0;
+      state.trapAutoReleaseProgress = 0;
       pendingTrapTaps = 0;
       controller.setTrapped(false);
     }
@@ -937,7 +989,7 @@ export function createWorldEngine(
       controller.isItemDropping() ||
       recoveryCount !== prevRecoveryCount;
     if (!isSoftwareGl && rendererCfg.shadowsEnabled) {
-      if (heldItemChanged) {
+      if (heldItemChanged || itemTrapPinnedThisFrame) {
         renderer.shadowMap.needsUpdate = true;
         shadowThrottleTimer = 0;
       } else if (sceneDynamic) {
@@ -960,6 +1012,55 @@ export function createWorldEngine(
     wasSceneDynamic = sceneDynamic;
     prevRecoveryCount = recoveryCount;
 
+    // Subtle proximity-based camera tremor that ramps up as the active AI closes in.
+    const shakeDt = Math.min(Math.max(dt, 0), 0.05);
+    let targetShake = 0;
+    if (aiSnapshot.enabled && !aiSnapshot.ghostMode && !caughtSeq.active) {
+      const dx = aiSnapshot.x - playerPose.posX;
+      const dy = aiSnapshot.y + 0.9 - camera.position.y;
+      const dz = aiSnapshot.z - playerPose.posZ;
+      const aiDist = Math.hypot(dx, dy, dz);
+      const maxShakeDist = 11.0;
+      const minShakeDist = 1.1;
+      if (aiDist < maxShakeDist) {
+        const norm = Math.min(1, Math.max(0, 1 - (aiDist - minShakeDist) / (maxShakeDist - minShakeDist)));
+        targetShake = norm * norm * (anyChasing ? 1.35 : 1.0) * (playerPose.isHidden ? 0.65 : 1.0);
+        if (targetShake > 1.35) targetShake = 1.35;
+      }
+    }
+    aiShakeIntensity += (targetShake - aiShakeIntensity) * (1 - Math.exp(-shakeDt * 7.5));
+    if (aiShakeIntensity < 0.002 && targetShake === 0) aiShakeIntensity = 0;
+
+    const applyShake = aiShakeIntensity > 0.002;
+    let activeGlowFrustum = frameFrustum;
+    let activeGlowProjScreenMat = frameProjScreenMat;
+    if (applyShake) {
+      aiShakeClock += shakeDt;
+      savedCamPos.copy(camera.position);
+      savedCamQuat.copy(camera.quaternion);
+      const s = aiShakeIntensity;
+      const t = aiShakeClock;
+      const posAmp = 0.011 * s;
+      const rotAmp = 0.004 * s;
+      const jx = (Math.sin(t * 23.7) * 0.6 + Math.sin(t * 41.3 + 1.1) * 0.4) * posAmp;
+      const jy = (Math.sin(t * 29.1 + 2.3) * 0.65 + Math.cos(t * 53.9) * 0.35) * posAmp;
+      shakeRightVec.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      shakeUpVec.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      camera.position.addScaledVector(shakeRightVec, jx).addScaledVector(shakeUpVec, jy);
+      shakeOffsetEuler.set(
+        Math.sin(t * 26.3 + 0.7) * rotAmp * 0.85,
+        Math.sin(t * 19.9 + 1.8) * rotAmp * 0.65,
+        Math.sin(t * 33.1 + 0.4) * rotAmp,
+      );
+      shakeOffsetQuat.setFromEuler(shakeOffsetEuler);
+      camera.quaternion.multiply(shakeOffsetQuat);
+      camera.updateMatrixWorld();
+      shakeProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      shakeFrustum.setFromProjectionMatrix(shakeProjScreenMat);
+      activeGlowFrustum = shakeFrustum;
+      activeGlowProjScreenMat = shakeProjScreenMat;
+    }
+
     renderer.clear();
     if (rendererCfg.pickupGlowEnabled && built.pickups.length > 0) {
       glowPass.hideProxySprites(built.pickups);
@@ -970,9 +1071,9 @@ export function createWorldEngine(
         scene,
         camera,
         built.pickups,
-        sceneDynamic || heldItemChanged,
-        frameFrustum,
-        frameProjScreenMat,
+        sceneDynamic || heldItemChanged || itemTrapPinnedThisFrame || trapManager.isAnyAnimating(),
+        activeGlowFrustum,
+        activeGlowProjScreenMat,
       );
     } else {
       renderer.render(scene, camera);
@@ -982,6 +1083,11 @@ export function createWorldEngine(
       viewModelCamera.updateMatrixWorld();
       renderer.clearDepth();
       renderer.render(viewModelScene, viewModelCamera);
+    }
+    if (applyShake) {
+      camera.position.copy(savedCamPos);
+      camera.quaternion.copy(savedCamQuat);
+      camera.updateMatrixWorld();
     }
 
     if (hasStateChanged(state, prevState)) {

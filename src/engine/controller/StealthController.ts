@@ -133,7 +133,10 @@ export class StealthController {
         },
         canLook: () => !sys.stun.isStunned,
         onLookDelta: (dx, dy) => routeLookDelta(dx, dy, this.state, sys),
-        canDrop: () => !isAnyScriptedActionAnimating(sys) && !isInsideAnyHidingSpot(sys),
+        canDrop: () =>
+          !this.state.isTrapped &&
+          !isAnyScriptedActionAnimating(sys) &&
+          !isInsideAnyHidingSpot(sys),
         onDrop: () => {
           sys.pickup.tryDrop(this.state, this.colliders);
         },
@@ -230,6 +233,15 @@ export class StealthController {
     cb: (drop: import('./pickupDrop').ActiveDrop) => void,
   ): void {
     this.systems.pickup.forEachActiveDrop(cb);
+  }
+
+  public immobilizeItemInTrap(
+    item: PickupItem,
+    trapX: number,
+    trapY: number,
+    trapZ: number,
+  ): void {
+    this.systems.pickup.immobilizeItemInTrap(item, trapX, trapY, trapZ);
   }
 
   public getPlayerPose(): {

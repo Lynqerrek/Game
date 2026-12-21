@@ -36,7 +36,12 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
   const resolvedPrompts = state.isUsingGamepad ? DEFAULT_GAMEPAD_HUD_PROMPTS : DEFAULT_HUD_PROMPTS;
   const centerPrompt = getCenterPrompt(state, resolvedPrompts);
   const trapProgress = state.isTrapped ? (state.trapEscapeProgress ?? 0) : 0;
+  const trapAutoRemaining = state.isTrapped ? (state.trapAutoReleaseRemainingSec ?? 0) : 0;
+  const trapAutoProgress = state.isTrapped
+    ? Math.min(1, Math.max(0, state.trapAutoReleaseProgress ?? 0))
+    : 0;
   const showTrapBar = state.isTrapped && trapProgress > 0;
+  const showTrapAutoFree = Boolean(state.isTrapped && trapAutoRemaining > 0);
   const showExitPrompt =
     state.isHiding &&
     !state.isLockerAnimating &&
@@ -45,6 +50,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
     !state.isChestAnimating;
   const showDropPrompt =
     state.hasHeldItem &&
+    !state.isTrapped &&
     !showExitPrompt &&
     !state.isHiding &&
     !state.isLockerAnimating &&
@@ -104,6 +110,19 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
                 boxShadow: '0 0 8px rgba(220, 38, 38, 0.6)',
               }}
             />
+          </div>
+        )}
+        {showTrapAutoFree && (
+          <div className="hud-prompt-in mt-[min(0.8vh,0.7vw)] flex flex-col items-center gap-[4px]">
+            <div className="h-[3px] w-[clamp(112px,17vw,220px)] overflow-hidden rounded-[2px] bg-black/75 ring-1 ring-white/15">
+              <div
+                className="h-full bg-slate-200/85 transition-[width] duration-250 ease-linear"
+                style={{ width: `${Math.round((1 - trapAutoProgress) * 100)}%` }}
+              />
+            </div>
+            <span className="font-tactical text-[clamp(10px,1.25vh,13px)] leading-none tracking-[0.12em] text-slate-200/90 [text-shadow:0_1px_4px_rgba(0,0,0,0.95)]">
+              Auto-free in {trapAutoRemaining}s
+            </span>
           </div>
         )}
       </div>

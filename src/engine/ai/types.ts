@@ -20,6 +20,7 @@ export interface EnemyNoiseOptions {
   radius?: number;
   loudness?: number;
   kind?: SoundEventKind;
+  skipEscalation?: boolean;
 }
 
 export interface EnemyWaypoint {

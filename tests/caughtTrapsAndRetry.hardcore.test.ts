@@ -181,14 +181,14 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
           // Drive heat up via sight + trap snap noise
           let peakLevel = 0;
           ai.alertToNoise(0.5, 0.5, { y: 0, radius: 30, loudness: 1.0, kind: 'custom' });
-          for (let i = 0; i < 240; i++) {
+          for (let i = 0; i < 600; i++) {
             const s = ai.update(1 / 60, makePlayerTarget({ posX: 0, feetY: 0, posZ: 1.8 }));
             const lvl = s.escalationLevel ?? 0;
             assert.ok(Number.isFinite(lvl) && lvl >= 0 && lvl <= 1);
             if (lvl > peakLevel) peakLevel = lvl;
           }
           assert.ok(
-            peakLevel > 0.45,
+            peakLevel > 0.35,
             `Cycle ${cycle} escalation failed to climb after retry (peak=${peakLevel.toFixed(3)})`,
           );
 
@@ -215,7 +215,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
 
         let prevEmittedLevel = 0;
         let emitCount = 0;
-        for (let i = 0; i < 180; i++) {
+        for (let i = 0; i < 600; i++) {
           const snap = ai.update(1 / 60, makePlayerTarget({ posX: 0, feetY: 0, posZ: 2.0 }));
           const liveLevel = snap.escalationLevel ?? 0;
           assert.ok(Number.isFinite(liveLevel), 'escalationLevel must stay finite every tick');

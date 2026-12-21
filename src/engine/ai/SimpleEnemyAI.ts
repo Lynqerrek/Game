@@ -661,6 +661,11 @@ export class SimpleEnemyAI implements EnemyAIController {
     return this.enabled;
   }
 
+  public recordTrapSnap(): void {
+    if (!this.enabled) return;
+    this.escalation.onTrapSnap();
+  }
+
   public alertToNoise(
     noiseX: number,
     noiseZ: number,
@@ -703,12 +708,14 @@ export class SimpleEnemyAI implements EnemyAIController {
     // Never interrupt an active visual chase, but log the latest loud noise
     // so she investigates it right after losing sight or the player hides.
     if (this.state === 'chase') {
-      if (isTrapSnapEvent) {
-        this.escalation.onTrapSnap();
-      } else if (isCreakEvent) {
-        this.escalation.onCreak();
-      } else {
-        this.escalation.onNoise(event.loudness);
+      if (!options?.skipEscalation) {
+        if (isTrapSnapEvent) {
+          this.escalation.onTrapSnap();
+        } else if (isCreakEvent) {
+          this.escalation.onCreak();
+        } else {
+          this.escalation.onNoise(event.loudness);
+        }
       }
       if (
         !this.hasPendingNoise ||
@@ -790,12 +797,14 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.isPlacingTrap = false;
     this.trapPlaceTimer = 0;
 
-    if (isTrapSnapEvent) {
-      this.escalation.onTrapSnap();
-    } else if (isCreakEvent) {
-      this.escalation.onCreak();
-    } else {
-      this.escalation.onNoise(event.loudness);
+    if (!options?.skipEscalation) {
+      if (isTrapSnapEvent) {
+        this.escalation.onTrapSnap();
+      } else if (isCreakEvent) {
+        this.escalation.onCreak();
+      } else {
+        this.escalation.onNoise(event.loudness);
+      }
     }
 
     if (isItemImpact) {

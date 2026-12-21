@@ -154,8 +154,8 @@ describe('Massive Hardcore Glitch Torture Suite', () => {
       const seenTiers = new Set<EscalationTier>();
       seenTiers.add(esc.getTier());
 
-      // Sustained sight ramps through Calm -> Alert -> Agitated -> Deranged
-      for (let i = 0; i < 480; i++) {
+      // Sustained sight ramps ~2.5x slower through Calm -> Alert -> Agitated -> Deranged (~17s to max)
+      for (let i = 0; i < 1080; i++) {
         esc.onSight(1 / 60);
         esc.update(1 / 60, false);
         seenTiers.add(esc.getTier());
@@ -166,10 +166,10 @@ describe('Massive Hardcore Glitch Torture Suite', () => {
       assert.ok(seenTiers.has('paranoid'));
       assert.equal(esc.getLevel(), 1);
 
-      // Trap snap alone produces a big jump
+      // Trap snap alone produces a moderate jump
       esc.reset();
       esc.onTrapSnap();
-      assert.ok(esc.getLevel() >= 0.23 && esc.getLevel() <= 0.25);
+      assert.ok(esc.getLevel() >= 0.17 && esc.getLevel() <= 0.19);
     });
 
     it('enforces exact tier boundaries and strictly monotonic danger scaling across [0, 1]', () => {

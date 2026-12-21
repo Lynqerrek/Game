@@ -99,9 +99,9 @@ export class EnemyEscalationSystem {
 
   public onSight(dt: number): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
-    // Actual sustained sightings are the main driver into Agitated/Deranged
-    const tierBoost = this.level >= 0.55 ? 1.2 : 1.0;
-    this.addHeat(dt * 0.14 * tierBoost);
+    // Actual sustained sightings build ~2.5x slower (~13.7s to Deranged, ~16.8s to max)
+    const tierBoost = this.level >= 0.55 ? 1.15 : 1.0;
+    this.addHeat(dt * 0.056 * tierBoost);
   }
 
   public onSpotLock(): void {
@@ -110,7 +110,7 @@ export class EnemyEscalationSystem {
       return;
     }
     this.lastSpotHeatTime = this.clock;
-    this.addHeat(0.07);
+    this.addHeat(0.045);
   }
 
   public onWitnessHide(): void {
@@ -119,7 +119,7 @@ export class EnemyEscalationSystem {
       return;
     }
     this.lastHideHeatTime = this.clock;
-    this.addHeat(0.10);
+    this.addHeat(0.18);
   }
 
   public onNoise(loudness: number): void {
@@ -131,10 +131,10 @@ export class EnemyEscalationSystem {
       return;
     }
     this.lastNoiseHeatTime = this.clock;
-    const base = 0.028 + clamped * 0.047; // ~0.03 to 0.075 before fatigue
-    const fatigue = 1 / (1 + this.noiseBurst * 0.55);
+    const base = 0.02 + clamped * 0.035; // ~0.02 to 0.055 before fatigue
+    const fatigue = 1 / (1 + this.noiseBurst * 0.65);
     // Minor noises alone struggle to push past Agitated into Deranged
-    const topResistance = this.level >= 0.78 ? 0.45 : this.level >= 0.55 ? 0.75 : 1.0;
+    const topResistance = this.level >= 0.78 ? 0.35 : this.level >= 0.55 ? 0.65 : 1.0;
     this.noiseBurst = Math.min(6, this.noiseBurst + 1);
     this.addHeat(base * fatigue * topResistance);
   }
@@ -145,14 +145,14 @@ export class EnemyEscalationSystem {
       return;
     }
     this.lastCreakHeatTime = this.clock;
-    const fatigue = 1 / (1 + this.creakBurst * 0.45);
-    const topResistance = this.level >= 0.78 ? 0.55 : 1.0;
+    const fatigue = 1 / (1 + this.creakBurst * 0.55);
+    const topResistance = this.level >= 0.78 ? 0.45 : 1.0;
     this.creakBurst = Math.min(5, this.creakBurst + 1);
-    this.addHeat(0.085 * fatigue * topResistance);
+    this.addHeat(0.055 * fatigue * topResistance);
   }
 
   public onTrapSnap(): void {
-    this.addHeat(0.24);
+    this.addHeat(0.18);
   }
 
   public update(dt: number, isQuietState: boolean): void {

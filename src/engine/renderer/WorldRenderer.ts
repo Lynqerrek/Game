@@ -633,11 +633,13 @@ export function createWorldEngine(
         radius: 34.0,
         loudness: 1.0,
         kind: 'custom',
+        skipEscalation: true,
       });
     }
     if (trapRes.snapped) {
       controller.setTrapped(true);
       controller.triggerTrapSnap();
+      enemyAI.recordTrapSnap();
       state.isTrapped = true;
       state.canRemoveTrap = true;
       state.trapEscapeProgress = 0;

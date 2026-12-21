@@ -34,11 +34,24 @@ const smooth01 = (t: number): number => {
  * - hunting / Agitated (0.55-0.80): relentless pressure, faster chase & doors, extra search spot.
  * - paranoid / Deranged (0.80-1.00): unhinged danger — outpaces walk speed, erratic surges,
  *   near-instant spot lock, ruthless extended searches, aggressive traps, and slow cooldown.
+ *
+ * Heat scaling prevents single-source spam (e.g., repeated bounces/noises/creaks or corner
+ * flickering) from rocketing straight to Deranged, while real chases, witnessed hides, and
+ * bear traps reliably drive escalation upward.
  */
 export class EnemyEscalationSystem {
   private level = 0;
+  private clock = 0;
   private timeSinceEvent = 12;
   private isCooling = false;
+
+  // Per-source cooldowns & burst fatigue so tension climbs naturally from varied threats
+  private lastNoiseHeatTime = -999;
+  private noiseBurst = 0;
+  private lastCreakHeatTime = -999;
+  private creakBurst = 0;
+  private lastSpotHeatTime = -999;
+  private lastHideHeatTime = -999;
 
   public getLevel(): number {
     return this.level;
@@ -78,36 +91,79 @@ export class EnemyEscalationSystem {
     this.isCooling = false;
   }
 
+  private refreshAlertHold(): void {
+    this.timeSinceEvent = 0;
+    this.isCooling = false;
+  }
+
   public onSight(dt: number): void {
-    // Sustained line of sight ramps tension harder once she is already worked up
-    const tierBoost = this.level >= 0.55 ? 1.25 : 1.0;
-    this.addHeat(dt * 0.20 * tierBoost);
+    if (dt <= 0) return;
+    // Actual sustained sightings are the main driver into Agitated/Deranged
+    const tierBoost = this.level >= 0.55 ? 1.2 : 1.0;
+    this.addHeat(dt * 0.14 * tierBoost);
   }
 
   public onSpotLock(): void {
-    this.addHeat(0.08);
+    if (this.clock - this.lastSpotHeatTime < 4.0) {
+      this.refreshAlertHold();
+      return;
+    }
+    this.lastSpotHeatTime = this.clock;
+    this.addHeat(0.07);
   }
 
   public onWitnessHide(): void {
-    this.addHeat(0.11);
+    if (this.clock - this.lastHideHeatTime < 3.0) {
+      this.refreshAlertHold();
+      return;
+    }
+    this.lastHideHeatTime = this.clock;
+    this.addHeat(0.10);
   }
 
   public onNoise(loudness: number): void {
     const clamped = Math.min(1, Math.max(0, loudness));
-    this.addHeat(0.06 + clamped * 0.10);
+    // Multi-bounce rattles within 1.2s keep her alerted without stacking full heat per bounce
+    if (this.clock - this.lastNoiseHeatTime < 1.2) {
+      this.refreshAlertHold();
+      return;
+    }
+    this.lastNoiseHeatTime = this.clock;
+    const base = 0.028 + clamped * 0.047; // ~0.03 to 0.075 before fatigue
+    const fatigue = 1 / (1 + this.noiseBurst * 0.55);
+    // Minor noises alone struggle to push past Agitated into Deranged
+    const topResistance = this.level >= 0.78 ? 0.45 : this.level >= 0.55 ? 0.75 : 1.0;
+    this.noiseBurst = Math.min(6, this.noiseBurst + 1);
+    this.addHeat(base * fatigue * topResistance);
   }
 
   public onCreak(): void {
-    this.addHeat(0.13);
+    if (this.clock - this.lastCreakHeatTime < 2.0) {
+      this.refreshAlertHold();
+      return;
+    }
+    this.lastCreakHeatTime = this.clock;
+    const fatigue = 1 / (1 + this.creakBurst * 0.45);
+    const topResistance = this.level >= 0.78 ? 0.55 : 1.0;
+    this.creakBurst = Math.min(5, this.creakBurst + 1);
+    this.addHeat(0.085 * fatigue * topResistance);
   }
 
   public onTrapSnap(): void {
-    this.addHeat(0.30);
+    this.addHeat(0.24);
   }
 
   public update(dt: number, isQuietState: boolean): void {
     if (dt <= 0) return;
+    this.clock += dt;
     this.timeSinceEvent += dt;
+    if (this.noiseBurst > 0 && this.clock - this.lastNoiseHeatTime > 6.0) {
+      this.noiseBurst = Math.max(0, this.noiseBurst - dt * 0.55);
+    }
+    if (this.creakBurst > 0 && this.clock - this.lastCreakHeatTime > 7.0) {
+      this.creakBurst = Math.max(0, this.creakBurst - dt * 0.5);
+    }
+
     const holdSec = this.getQuietHoldSec();
     if (isQuietState && this.timeSinceEvent >= holdSec && this.level > 0) {
       // Higher tiers cling to adrenaline longer and bleed down more slowly
@@ -153,7 +209,14 @@ export class EnemyEscalationSystem {
 
   public reset(): void {
     this.level = 0;
+    this.clock = 0;
     this.timeSinceEvent = 12;
     this.isCooling = false;
+    this.lastNoiseHeatTime = -999;
+    this.noiseBurst = 0;
+    this.lastCreakHeatTime = -999;
+    this.creakBurst = 0;
+    this.lastSpotHeatTime = -999;
+    this.lastHideHeatTime = -999;
   }
 }

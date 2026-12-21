@@ -72,6 +72,9 @@ export interface AiHudState {
   caught: boolean;
   caughtPhase: CaughtPhase;
   caughtVariant: CaughtVariant;
+  escalationLevel: number;
+  escalationTier: string;
+  escalationDelta: -1 | 0 | 1;
 }
 
 export interface WorldEngineOptions {
@@ -230,6 +233,11 @@ export function createWorldEngine(
   let prevGhostMode = enemyAI.isGhostMode();
   let prevCaught = false;
   let prevCaughtPhase: CaughtPhase = 'none';
+  let prevEscalationLevel = 0;
+  let prevEscalationTier = 'calm';
+  let prevEscalationDelta: -1 | 0 | 1 = 0;
+  let rawLastEscLevel = 0;
+  let escTrendHoldTimer = 0;
   let hideDreadFovActive = false;
   let prevHardLanding = false;
   let lastAiSnapshot: EnemyAISnapshot | null = null;
@@ -253,24 +261,30 @@ export function createWorldEngine(
   let lastAiGazeYaw = enemyAI.getPosition().yaw;
   let prevPlayerX = controller.getPlayerPose().posX;
   let prevPlayerZ = controller.getPlayerPose().posZ;
-  const trapRemoveKeysHeld = new Set<string>();
-  const trapLookDirScratch = new THREE.Vector3();
+  let pendingTrapTaps = 0;
+  let prevTrapPadPressed = false;
+  let trapNoiseCooldown = 0;
 
   const onTrapEscapeKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat) return;
     if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space') {
-      trapRemoveKeysHeld.add(e.code);
+      if (trapManager.isPlayerTrapped()) {
+        pendingTrapTaps++;
+      }
     }
   };
-  const onTrapEscapeKeyUp = (e: KeyboardEvent) => {
-    if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space') {
-      trapRemoveKeysHeld.delete(e.code);
+  const onTrapEscapeMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    if (e.target instanceof Element && e.target.closest('button')) return;
+    if (trapManager.isPlayerTrapped()) {
+      pendingTrapTaps++;
     }
   };
   const onTrapEscapeBlur = () => {
-    trapRemoveKeysHeld.clear();
+    pendingTrapTaps = 0;
   };
   window.addEventListener('keydown', onTrapEscapeKeyDown);
-  window.addEventListener('keyup', onTrapEscapeKeyUp);
+  window.addEventListener('mousedown', onTrapEscapeMouseDown);
   window.addEventListener('blur', onTrapEscapeBlur);
 
   const emitAiChange = (
@@ -280,14 +294,21 @@ export function createWorldEngine(
     ghostMode: boolean,
     caught: boolean,
     caughtPhase: CaughtPhase,
+    escalationLevel = prevEscalationLevel,
+    escalationTier = prevEscalationTier,
+    escalationDelta: -1 | 0 | 1 = prevEscalationDelta,
   ) => {
+    const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.005;
     if (
       enabled === prevAiEnabled &&
       state === prevAiState &&
       canAttack === prevAiCanAttack &&
       ghostMode === prevGhostMode &&
       caught === prevCaught &&
-      caughtPhase === prevCaughtPhase
+      caughtPhase === prevCaughtPhase &&
+      !levelChanged &&
+      escalationTier === prevEscalationTier &&
+      escalationDelta === prevEscalationDelta
     ) {
       return;
     }
@@ -297,6 +318,9 @@ export function createWorldEngine(
     prevGhostMode = ghostMode;
     prevCaught = caught;
     prevCaughtPhase = caughtPhase;
+    prevEscalationLevel = escalationLevel;
+    prevEscalationTier = escalationTier;
+    prevEscalationDelta = escalationDelta;
     options.onAiChange?.({
       enabled,
       state,
@@ -305,6 +329,9 @@ export function createWorldEngine(
       caught,
       caughtPhase,
       caughtVariant: caughtSeq.variant,
+      escalationLevel,
+      escalationTier,
+      escalationDelta,
     });
   };
   options.onAiChange?.({
@@ -315,6 +342,9 @@ export function createWorldEngine(
     caught: prevCaught,
     caughtPhase: prevCaughtPhase,
     caughtVariant: caughtSeq.variant,
+    escalationLevel: prevEscalationLevel,
+    escalationTier: prevEscalationTier,
+    escalationDelta: prevEscalationDelta,
   });
 
   if (!isSoftwareGl) {
@@ -443,35 +473,31 @@ export function createWorldEngine(
       }
     }
 
-    // Granny-exact bear trap escape: look down at the trap and hold Remove continuously.
-    let isLookingAtTrap = false;
-    let isHoldingRemove = false;
-    if (trapManager.isPlayerTrapped()) {
-      camera.updateMatrixWorld();
-      camera.getWorldDirection(trapLookDirScratch);
-      isLookingAtTrap = trapManager.isCameraLookingAtActiveTrap(
-        camera.position.x,
-        camera.position.y,
-        camera.position.z,
-        trapLookDirScratch.x,
-        trapLookDirScratch.y,
-        trapLookDirScratch.z,
-      );
-      isHoldingRemove = trapRemoveKeysHeld.size > 0;
-      if (!isHoldingRemove && typeof navigator.getGamepads === 'function') {
-        const pads = navigator.getGamepads();
-        for (let i = 0; i < pads.length; i++) {
-          const p = pads[i];
-          if (!p || !p.connected) continue;
-          if (p.buttons[0]?.pressed || p.buttons[2]?.pressed || (p.buttons[7]?.value ?? 0) > 0.5) {
-            isHoldingRemove = true;
-            break;
-          }
+    // Spam-click (or rapidly tap E / F / Space / gamepad button) from any angle to pry open.
+    trapNoiseCooldown = Math.max(0, trapNoiseCooldown - Math.min(Math.max(dt, 0), 0.1));
+    let padPressedNow = false;
+    if (typeof navigator.getGamepads === 'function') {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i++) {
+        const p = pads[i];
+        if (!p || !p.connected) continue;
+        if (p.buttons[0]?.pressed || p.buttons[2]?.pressed || (p.buttons[7]?.value ?? 0) > 0.5) {
+          padPressedNow = true;
+          break;
         }
       }
     }
+    let removeTapCount = 0;
+    if (trapManager.isPlayerTrapped()) {
+      removeTapCount = pendingTrapTaps;
+      if (padPressedNow && !prevTrapPadPressed) {
+        removeTapCount++;
+      }
+    }
+    pendingTrapTaps = 0;
+    prevTrapPadPressed = padPressedNow;
 
-    // Update placed bear traps & handle snapping / hold-to-remove completion
+    // Update placed bear traps & emit sound ONLY when the player tries to remove it
     const trapRes = trapManager.update(
       dt,
       playerPose.posX,
@@ -479,21 +505,25 @@ export function createWorldEngine(
       playerPose.posZ,
       playerPose.isHidden,
       state.isVaulting || state.isClimbing,
-      isLookingAtTrap,
-      isHoldingRemove,
+      removeTapCount,
     );
-    if (trapRes.snapped) {
-      controller.setTrapped(true);
-      controller.triggerTrapSnap();
-      state.isTrapped = true;
-      state.canRemoveTrap = false;
-      state.trapEscapeProgress = 0;
-      emitNoise(trapRes.snapped.x, trapRes.snapped.z, {
-        y: trapRes.snapped.y,
+    if (trapRes.struggled && trapNoiseCooldown <= 0) {
+      trapNoiseCooldown = 1.0;
+      emitNoise(trapRes.struggled.x, trapRes.struggled.z, {
+        y: trapRes.struggled.y,
         radius: 34.0,
         loudness: 1.0,
         kind: 'custom',
       });
+    }
+    if (trapRes.snapped) {
+      controller.setTrapped(true);
+      controller.triggerTrapSnap();
+      state.isTrapped = true;
+      state.canRemoveTrap = true;
+      state.trapEscapeProgress = 0;
+      trapNoiseCooldown = 0;
+      // Silent on snap: AI only hears the trap when the player tries to remove it.
     } else if (trapRes.freed) {
       controller.setTrapped(false);
       state.isTrapped = false;
@@ -501,7 +531,7 @@ export function createWorldEngine(
       state.trapEscapeProgress = 0;
     } else if (trapManager.isPlayerTrapped()) {
       state.isTrapped = true;
-      state.canRemoveTrap = isLookingAtTrap;
+      state.canRemoveTrap = true;
       state.trapEscapeProgress = trapManager.getEscapeProgress();
     } else {
       state.canRemoveTrap = false;
@@ -765,6 +795,24 @@ export function createWorldEngine(
       }
     }
 
+    const liveEscLevel = Math.min(1, Math.max(0, aiSnapshot.escalationLevel ?? 0));
+    const liveEscTier = aiSnapshot.escalationTier ?? 'calm';
+    const escDiff = liveEscLevel - rawLastEscLevel;
+    rawLastEscLevel = liveEscLevel;
+    let nextEscDelta: -1 | 0 | 1 = prevEscalationDelta;
+    if (escDiff > 0.0004) {
+      nextEscDelta = 1;
+      escTrendHoldTimer = 0.65;
+    } else if (escDiff < -0.0001) {
+      nextEscDelta = -1;
+      escTrendHoldTimer = 0.5;
+    } else {
+      escTrendHoldTimer = Math.max(0, escTrendHoldTimer - Math.min(Math.max(dt, 0), 0.1));
+      if (escTrendHoldTimer <= 0) {
+        nextEscDelta = 0;
+      }
+    }
+
     controller.setChased(anyChasing && !caughtSeq.active);
     emitAiChange(
       aiSnapshot.enabled,
@@ -773,6 +821,9 @@ export function createWorldEngine(
       aiSnapshot.ghostMode,
       caughtSeq.active,
       caughtSeq.active ? 'hit' : 'none',
+      liveEscLevel,
+      liveEscTier,
+      nextEscDelta,
     );
 
     const recoveryCount = controller.getItemRecoveryCount();
@@ -901,9 +952,9 @@ export function createWorldEngine(
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('keydown', onTrapEscapeKeyDown);
-      window.removeEventListener('keyup', onTrapEscapeKeyUp);
+      window.removeEventListener('mousedown', onTrapEscapeMouseDown);
       window.removeEventListener('blur', onTrapEscapeBlur);
-      trapRemoveKeysHeld.clear();
+      pendingTrapTaps = 0;
       trapManager.dispose();
       controller.dispose();
       enemyMesh.dispose();

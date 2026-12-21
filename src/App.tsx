@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { EscalationMeter } from './components/hud/EscalationMeter';
 import { PostureHud } from './components/hud/PostureHud';
 import { ReticleOverlay } from './components/hud/ReticleOverlay';
 import {
@@ -20,6 +21,9 @@ export default function App() {
     caught: false,
     caughtPhase: 'none',
     caughtVariant: 'sideswing',
+    escalationLevel: 0,
+    escalationTier: 'calm',
+    escalationDelta: 0,
   });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
@@ -185,6 +189,13 @@ export default function App() {
       <div ref={mountRef} className="h-full w-full" />
       {!aiState.caught && (
         <>
+          <EscalationMeter
+            enabled={aiState.enabled}
+            state={aiState.state}
+            level={aiState.escalationLevel}
+            tier={aiState.escalationTier}
+            delta={aiState.escalationDelta}
+          />
           <ReticleOverlay state={state} />
           <PostureHud
             isCrouched={state.isCrouched}
@@ -206,7 +217,7 @@ export default function App() {
           type="button"
           onClick={handleToggleAi}
           aria-pressed={aiState.enabled}
-          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-[min(1.4vh,1.15vw)] py-[min(0.62vh,0.5vw)] text-[clamp(11px,min(1.95vh,1.55vw),40px)] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${aiToneClass}`}
+          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/80 px-[min(1.4vh,1.15vw)] py-[min(0.62vh,0.5vw)] text-[clamp(11px,min(1.95vh,1.55vw),40px)] leading-none tracking-wider backdrop-blur-[2px] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${aiToneClass}`}
         >
           {aiLabel}
         </button>
@@ -215,7 +226,7 @@ export default function App() {
           type="button"
           onClick={handleToggleGhost}
           aria-pressed={aiState.ghostMode}
-          className={`font-fell-sc cursor-pointer border bg-[#0d1017]/80 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider transition-colors duration-150 hover:bg-[#171c26]/95 focus:outline-none ${
+          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/80 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider backdrop-blur-[2px] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${
             aiState.ghostMode
               ? 'text-slate-100 border-white/50'
               : 'text-slate-400 border-white/15'
@@ -227,7 +238,7 @@ export default function App() {
         {aiState.enabled && !aiState.ghostMode && aiState.canAttack && !aiState.caught && (
           <div
             role="status"
-            className="font-fell-sc pointer-events-none border border-white/35 bg-[#0d1017]/85 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider text-slate-100"
+            className="font-fell-sc hud-prompt-in esc-alert-breathe pointer-events-none rounded-[2px] border border-white/35 bg-[#0d1017]/85 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider text-slate-100 backdrop-blur-[2px]"
           >
             In Range (1.0m)
           </div>
@@ -284,7 +295,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleRetry}
-            className="font-fell-sc cursor-pointer border border-red-200/50 bg-[#180608]/90 px-9 py-3 text-[clamp(14px,2.2vw,24px)] tracking-widest text-red-50 transition-colors duration-150 hover:border-red-100 hover:bg-[#2c0b10] focus:outline-none"
+            className="font-fell-sc cursor-pointer rounded-[2px] border border-red-200/50 bg-[#180608]/90 px-9 py-3 text-[clamp(14px,2.2vw,24px)] tracking-widest text-red-50 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-red-100 hover:bg-[#2c0b10] active:scale-[0.98] focus:outline-none"
           >
             {state.isUsingGamepad ? 'Restart [A / Start]' : 'Restart [R]'}
           </button>

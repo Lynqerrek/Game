@@ -10,7 +10,6 @@ export {
 export { findClosedDoorAhead, tryOpenDoorAhead } from './doorHandler';
 export { EnemyEscalationSystem } from './escalation';
 export type { EscalationModifiers, EscalationTier } from './escalation';
-export { PlayerHeatMap } from './heatmap';
 export { EnemyGazeController } from './gaze';
 export type { GazeResult, GazeUpdateInput } from './gaze';
 export { EnemyNavGrid } from './navGrid';

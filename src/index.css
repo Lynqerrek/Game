@@ -36,6 +36,58 @@
     0 3px 10px rgba(0, 0, 0, 0.9);
 }
 
+.font-tactical {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+}
+
+.esc-hatch-strip {
+  background-image: repeating-linear-gradient(
+    -52deg,
+    rgba(165, 200, 224, 0.42) 0px,
+    rgba(165, 200, 224, 0.42) 1px,
+    transparent 1px,
+    transparent 7px
+  );
+}
+
+@keyframes esc-trend-right {
+  0% { opacity: 0.35; transform: translateX(-2.5px); }
+  50% { opacity: 1; transform: translateX(2px); }
+  100% { opacity: 0.35; transform: translateX(-2.5px); }
+}
+
+@keyframes esc-trend-left {
+  0% { opacity: 0.35; transform: translateX(2.5px); }
+  50% { opacity: 1; transform: translateX(-2px); }
+  100% { opacity: 0.35; transform: translateX(2.5px); }
+}
+
+.esc-trend-right {
+  animation: esc-trend-right 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.esc-trend-left {
+  animation: esc-trend-left 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes esc-alert-breathe {
+  0%, 100% { opacity: 0.82; }
+  50% { opacity: 1; }
+}
+
+.esc-alert-breathe {
+  animation: esc-alert-breathe 1.35s ease-in-out infinite;
+}
+
+@keyframes hud-prompt-in {
+  0% { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.hud-prompt-in {
+  animation: hud-prompt-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @keyframes caught-impact-flash {
   0% { opacity: 0; }
   22% { opacity: 0.16; }

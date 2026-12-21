@@ -11,9 +11,7 @@ interface ReticleOverlayProps {
 }
 
 function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null {
-  if (s.isTrapped) {
-    return s.canRemoveTrap ? p.freeTrap : null;
-  }
+  if (s.isTrapped) return p.freeTrap;
   if (
     s.isVaulting ||
     s.isClimbing ||
@@ -37,8 +35,8 @@ function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null 
 export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOverlayProps) {
   const resolvedPrompts = state.isUsingGamepad ? DEFAULT_GAMEPAD_HUD_PROMPTS : DEFAULT_HUD_PROMPTS;
   const centerPrompt = getCenterPrompt(state, resolvedPrompts);
-  const trapProgress = state.isTrapped && state.canRemoveTrap ? (state.trapEscapeProgress ?? 0) : 0;
-  const showTrapBar = state.isTrapped && state.canRemoveTrap && trapProgress > 0;
+  const trapProgress = state.isTrapped ? (state.trapEscapeProgress ?? 0) : 0;
+  const showTrapBar = state.isTrapped && trapProgress > 0;
   const showExitPrompt =
     state.isHiding &&
     !state.isLockerAnimating &&
@@ -86,19 +84,25 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       {/* OG center dot reticle + high-contrast IM Fell English SC prompts */}
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
         <div
-          className="h-[clamp(5px,min(0.75vh,0.6vw),16px)] w-[clamp(5px,min(0.75vh,0.6vw),16px)] rounded-full bg-white/95 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75)] transition-transform duration-100"
+          className="h-[clamp(5px,min(0.75vh,0.6vw),16px)] w-[clamp(5px,min(0.75vh,0.6vw),16px)] rounded-full bg-white/95 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75)] transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ transform: state.isCrouched ? 'scale(0.8)' : 'scale(1)' }}
         />
         {centerPrompt && (
-          <div className="font-fell-sc readable-center-text mt-[min(1.5vh,1.25vw)] text-[clamp(14px,min(2.8vh,2.25vw),58px)] leading-none tracking-wide">
+          <div
+            key={centerPrompt}
+            className="font-fell-sc readable-center-text hud-prompt-in mt-[min(1.5vh,1.25vw)] text-[clamp(14px,min(2.8vh,2.25vw),58px)] leading-none tracking-wide"
+          >
             {centerPrompt}
           </div>
         )}
         {showTrapBar && (
-          <div className="mt-[min(1.2vh,1vw)] h-[clamp(6px,0.9vh,12px)] w-[clamp(140px,22vw,280px)] overflow-hidden rounded-sm border border-black/80 bg-black/75 shadow-[0_0_8px_rgba(0,0,0,0.6)]">
+          <div className="hud-prompt-in mt-[min(1.2vh,1vw)] h-[clamp(6px,0.9vh,12px)] w-[clamp(140px,22vw,280px)] overflow-hidden rounded-sm border border-black/80 bg-black/75 shadow-[0_0_8px_rgba(0,0,0,0.6)]">
             <div
-              className="h-full bg-red-600"
-              style={{ width: `${Math.round(Math.min(1, Math.max(0, trapProgress)) * 100)}%` }}
+              className="h-full bg-red-600 transition-[width] duration-100 ease-out"
+              style={{
+                width: `${Math.round(Math.min(1, Math.max(0, trapProgress)) * 100)}%`,
+                boxShadow: '0 0 8px rgba(220, 38, 38, 0.6)',
+              }}
             />
           </div>
         )}
@@ -106,7 +110,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
 
       {showExitPrompt && (
         <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
-          <div className="font-fell-sc readable-center-text text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
+          <div className="font-fell-sc readable-center-text hud-prompt-in text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
             {resolvedPrompts.exitHide}
           </div>
         </div>
@@ -114,7 +118,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
 
       {showDropPrompt && (
         <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
-          <div className="font-fell-sc readable-center-text text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
+          <div className="font-fell-sc readable-center-text hud-prompt-in text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
             {resolvedPrompts.drop}
           </div>
         </div>

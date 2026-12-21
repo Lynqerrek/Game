@@ -10,7 +10,6 @@ import { findClosedDoorAhead, tryOpenDoorAhead } from './doorHandler';
 import { EnemyEscalationSystem } from './escalation';
 import { EnemyFovRaycaster } from './fovRays';
 import { EnemyGazeController, type GazeResult, type GazeUpdateInput } from './gaze';
-import { PlayerHeatMap } from './heatmap';
 import { approachAngle, clamp } from './math';
 import { EnemyNavGrid } from './navGrid';
 import { evaluateSoundHearing } from './sound';
@@ -249,8 +248,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   private doorWaitingTarget: SceneDoor | null = null;
   private doorWaitTimer = 0;
 
-  // Soft player heat map & escalation meter
-  private readonly heatMap: PlayerHeatMap;
+  // Escalation meter
   private readonly escalation = new EnemyEscalationSystem();
 
   // Bear trap placement state
@@ -298,7 +296,6 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.doorColliders,
       this.doors,
     );
-    this.heatMap = new PlayerHeatMap(this.config.arenaMin, this.config.arenaMax, 6, 0.032);
 
     this.enabled = options.enabled ?? true;
     this.ghostMode = options.ghostMode ?? false;
@@ -707,13 +704,10 @@ export class SimpleEnemyAI implements EnemyAIController {
     if (this.state === 'chase') {
       if (isTrapSnapEvent) {
         this.escalation.onTrapSnap();
-        this.heatMap.recordHeat(noiseX, noiseZ, 0.9);
       } else if (isCreakEvent) {
         this.escalation.onCreak();
-        this.heatMap.recordHeat(noiseX, noiseZ, 0.55);
       } else {
         this.escalation.onNoise(event.loudness);
-        this.heatMap.recordHeat(noiseX, noiseZ, 0.25 + event.loudness * 0.3);
       }
       if (
         !this.hasPendingNoise ||
@@ -797,13 +791,10 @@ export class SimpleEnemyAI implements EnemyAIController {
 
     if (isTrapSnapEvent) {
       this.escalation.onTrapSnap();
-      this.heatMap.recordHeat(targetX, targetZ, 0.9);
     } else if (isCreakEvent) {
       this.escalation.onCreak();
-      this.heatMap.recordHeat(targetX, targetZ, 0.55);
     } else {
       this.escalation.onNoise(event.loudness);
-      this.heatMap.recordHeat(targetX, targetZ, 0.25 + event.loudness * 0.35);
     }
 
     if (isItemImpact) {
@@ -927,7 +918,6 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.pendingNoiseTime = -999;
     this.doorWaitingTarget = null;
     this.doorWaitTimer = 0;
-    this.heatMap.reset();
     this.escalation.reset();
     this.trapCooldownTimer = 14;
     this.failedSearchTrapCooldown = 0;
@@ -985,7 +975,6 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.elapsed += dt;
     this.repathTimer = Math.max(0, this.repathTimer - dt);
     this.avoidFlipCooldown = Math.max(0, this.avoidFlipCooldown - dt);
-    this.heatMap.decay(dt);
     this.failedSearchTrapCooldown = Math.max(0, this.failedSearchTrapCooldown - dt);
     this.balconyGlanceCooldown = Math.max(0, this.balconyGlanceCooldown - dt);
 
@@ -1141,7 +1130,6 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.isPlacingTrap = false;
       this.trapPlaceTimer = 0;
       this.escalation.onSight(dt);
-      this.heatMap.recordHeat(player.posX, player.posZ, dt * 0.45);
       if (this.state !== 'chase') {
         this.state = 'chase';
         this.unreachableTimer = 0;
@@ -1815,10 +1803,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       const wp = this.waypoints[i];
       const dist = Math.hypot(wp.x - this.x, wp.z - this.z);
       const age = Math.min(45, this.elapsed - this.waypointLastVisited[i]);
-      // Softly blend player heat with recency age and a wide candidate pool so she
-      // NEVER automatically camps or rushes the hottest spot every time.
-      const heat = this.heatMap.sampleHeat(wp.x, wp.z);
-      const score = age * 1.4 + heat * 3.8 + (dist > 3.0 ? 4.0 : 0.0) - dist * 0.18;
+      const score = age * 1.4 + (dist > 3.0 ? 4.0 : 0.0) - dist * 0.18;
       this.wpScores[i] = score;
       if (score > bestScore) bestScore = score;
     }

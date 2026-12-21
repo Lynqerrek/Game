@@ -278,6 +278,15 @@ export function createWorldEngine(
   let trapNoiseCooldown = 0;
   let aiShakeClock = 0;
   let aiShakeIntensity = 0;
+  let chaseDarkIntensity = 0;
+  let lastAppliedDarkOpacity = -1;
+  const chaseDarkOverlay = document.createElement('div');
+  chaseDarkOverlay.className = 'pointer-events-none absolute inset-0';
+  chaseDarkOverlay.style.opacity = '0';
+  chaseDarkOverlay.style.background =
+    'radial-gradient(circle at center, rgba(2, 3, 6, 0.42) 0%, rgba(1, 2, 5, 0.78) 58%, rgba(0, 0, 0, 0.98) 100%)';
+  chaseDarkOverlay.style.willChange = 'opacity';
+  container.appendChild(chaseDarkOverlay);
   const savedCamPos = new THREE.Vector3();
   const savedCamQuat = new THREE.Quaternion();
   const shakeOffsetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -1012,24 +1021,39 @@ export function createWorldEngine(
     wasSceneDynamic = sceneDynamic;
     prevRecoveryCount = recoveryCount;
 
-    // Subtle proximity-based camera tremor that ramps up as the active AI closes in.
+    // Proximity-based camera shake and darkness vignette active STRICTLY during active chase.
     const shakeDt = Math.min(Math.max(dt, 0), 0.05);
     let targetShake = 0;
-    if (aiSnapshot.enabled && !aiSnapshot.ghostMode && !caughtSeq.active) {
+    let targetDark = 0;
+    if (aiSnapshot.enabled && !aiSnapshot.ghostMode && !caughtSeq.active && anyChasing) {
       const dx = aiSnapshot.x - playerPose.posX;
       const dy = aiSnapshot.y + 0.9 - camera.position.y;
       const dz = aiSnapshot.z - playerPose.posZ;
       const aiDist = Math.hypot(dx, dy, dz);
-      const maxShakeDist = 11.0;
-      const minShakeDist = 1.1;
-      if (aiDist < maxShakeDist) {
-        const norm = Math.min(1, Math.max(0, 1 - (aiDist - minShakeDist) / (maxShakeDist - minShakeDist)));
-        targetShake = norm * norm * (anyChasing ? 1.35 : 1.0) * (playerPose.isHidden ? 0.65 : 1.0);
+      const maxChaseFxDist = 4.2;
+      const minChaseFxDist = 0.9;
+      if (aiDist < maxChaseFxDist) {
+        const norm = Math.min(
+          1,
+          Math.max(0, 1 - (aiDist - minChaseFxDist) / (maxChaseFxDist - minChaseFxDist)),
+        );
+        targetShake = norm * norm * 1.35 * (playerPose.isHidden ? 0.65 : 1.0);
         if (targetShake > 1.35) targetShake = 1.35;
+        targetDark = Math.pow(norm, 1.35) * (playerPose.isHidden ? 0.72 : 1.0);
+        if (targetDark > 0.96) targetDark = 0.96;
       }
     }
-    aiShakeIntensity += (targetShake - aiShakeIntensity) * (1 - Math.exp(-shakeDt * 7.5));
+    const shakeRate = targetShake > aiShakeIntensity ? 7.5 : 5.5;
+    aiShakeIntensity += (targetShake - aiShakeIntensity) * (1 - Math.exp(-shakeDt * shakeRate));
     if (aiShakeIntensity < 0.002 && targetShake === 0) aiShakeIntensity = 0;
+
+    const darkRate = targetDark > chaseDarkIntensity ? 6.2 : 3.2;
+    chaseDarkIntensity += (targetDark - chaseDarkIntensity) * (1 - Math.exp(-shakeDt * darkRate));
+    if (chaseDarkIntensity < 0.003 && targetDark === 0) chaseDarkIntensity = 0;
+    if (Math.abs(chaseDarkIntensity - lastAppliedDarkOpacity) >= 0.004) {
+      lastAppliedDarkOpacity = chaseDarkIntensity;
+      chaseDarkOverlay.style.opacity = chaseDarkIntensity.toFixed(3);
+    }
 
     const applyShake = aiShakeIntensity > 0.002;
     let activeGlowFrustum = frameFrustum;
@@ -1178,6 +1202,9 @@ export function createWorldEngine(
       renderer.dispose();
       if (canvas.parentElement === container) {
         container.removeChild(canvas);
+      }
+      if (chaseDarkOverlay.parentElement === container) {
+        container.removeChild(chaseDarkOverlay);
       }
     },
   };

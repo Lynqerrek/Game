@@ -25,30 +25,30 @@ export const DEFAULT_WAYPOINTS: readonly EnemyWaypoint[] = Object.freeze([
  */
 export function resolveEnemyAIConfig(options: SimpleEnemyAIOptions = {}): EnemyAIConfig {
   const radius = options.radius ?? 0.30;
-  const fovHalfAngleRad = options.fovHalfAngleRad ?? 1.08; // ~124° cone
+  const fovHalfAngleRad = options.fovHalfAngleRad ?? 1.08; // ~124° calm cone (widens during alert search/chase)
   return {
     patrolSpeed: options.patrolSpeed ?? 1.05,
-    searchSpeed: options.searchSpeed ?? 1.72,
-    chaseSpeed: options.chaseSpeed ?? 2.02,
+    searchSpeed: options.searchSpeed ?? 1.76,
+    chaseSpeed: options.chaseSpeed ?? 2.03,
     turnRatePatrol: options.turnRatePatrol ?? 2.9,
-    turnRateSearch: options.turnRateSearch ?? 5.0,
-    turnRateChase: options.turnRateChase ?? 7.0,
+    turnRateSearch: options.turnRateSearch ?? 5.2,
+    turnRateChase: options.turnRateChase ?? 7.2,
     sightRangeStand: options.sightRangeStand ?? 12.2,
     sightRangeCrouch: options.sightRangeCrouch ?? 6.8,
     senseRangeStand: options.senseRangeStand ?? 0,
     senseRangeCrouch: options.senseRangeCrouch ?? 0,
-    hearingMultiplier: options.hearingMultiplier ?? 1.0,
+    hearingMultiplier: options.hearingMultiplier ?? 1.08,
     fovHalfAngleRad,
     cosHalfFov: Math.cos(fovHalfAngleRad),
     maxEyeYawRad: options.maxEyeYawRad ?? 0.78,
     eyeHeight: options.eyeHeight ?? 1.48,
     chaseStopDistance: options.chaseStopDistance ?? 0.62,
     canAttackDistance: options.canAttackDistance ?? 0.7,
-    searchDuration: options.searchDuration ?? 3.2,
-    searchSweepRadius: options.searchSweepRadius ?? 2.6,
-    searchSubSpots: options.searchSubSpots ?? 0,
-    loseSightGrace: options.loseSightGrace ?? 0.9,
-    unreachableGiveUpTime: options.unreachableGiveUpTime ?? 1.35,
+    searchDuration: options.searchDuration ?? 5.6,
+    searchSweepRadius: options.searchSweepRadius ?? 2.8,
+    searchSubSpots: options.searchSubSpots ?? 2,
+    loseSightGrace: options.loseSightGrace ?? 1.35,
+    unreachableGiveUpTime: options.unreachableGiveUpTime ?? 2.35,
     unreachableIgnoreCooldown: options.unreachableIgnoreCooldown ?? 6.0,
     radius,
     radiusSq: radius * radius,
@@ -62,7 +62,7 @@ export function resolveEnemyAIConfig(options: SimpleEnemyAIOptions = {}): EnemyA
     navRepathSearch: options.navRepathSearch ?? 0.38,
     navRepathPatrol: options.navRepathPatrol ?? 0.9,
     doorOpenRange: options.doorOpenRange ?? 1.65,
-    doorOpenDelay: options.doorOpenDelay ?? 1.15,
+    doorOpenDelay: options.doorOpenDelay ?? 0.85,
     autoOpenDoors: options.autoOpenDoors ?? true,
   };
 }

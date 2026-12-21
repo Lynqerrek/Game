@@ -19,8 +19,8 @@ export interface EscalationModifiers {
  */
 export class EnemyEscalationSystem {
   private level = 0;
-  private readonly calmDecayPerSec = 0.011;
-  private readonly quietHoldSec = 4.5;
+  private readonly calmDecayPerSec = 0.010;
+  private readonly quietHoldSec = 6.0;
   private timeSinceEvent = 10;
   private isCooling = false;
 
@@ -59,7 +59,7 @@ export class EnemyEscalationSystem {
   }
 
   public onSight(dt: number): void {
-    this.addHeat(dt * 0.14);
+    this.addHeat(dt * 0.18);
   }
 
   public onNoise(loudness: number): void {

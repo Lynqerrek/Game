@@ -9,6 +9,7 @@ const STAND_HEAD_Y = 1.50;
 const STAND_EYE_Y = 1.40;
 const STAND_SHOULDER_Y = 1.30;
 const STAND_CHEST_Y = 1.08;
+const STAND_HIP_Y = 0.84;
 const SHOULDER_HALF_W = 0.16;
 
 const CROUCH_EYE_Y = 0.54;
@@ -149,6 +150,8 @@ export function detectPlayer(
   omniVision = false,
   xrayVision = false,
   senseOnly = false,
+  inActiveChase = false,
+  inAlertSearch = false,
 ): EnemyVisionResult {
   out.visible = false;
   out.distance = Infinity;
@@ -176,12 +179,14 @@ export function detectPlayer(
   const dz = player.posZ - z;
   const distSq = dx * dx + dz * dz;
 
+  const isAlert = inActiveChase || inAlertSearch;
   const safePitch = Number.isFinite(eyePitch) ? eyePitch : 0;
-  // Vertical gaze trade-off:
-  // - Looking UP (eyePitch < -0.14): better range on higher targets, weaker low crouch sight.
-  // - Looking DOWN (eyePitch > 0.14): sharper low crouch sight, weaker overhead balcony sight.
+  // Alert sight sharpening: while actively hunting or searching, she scans slightly farther (~1.12x)
+  // without vertical pitch blind spots. Calm patrol keeps fair pitch trade-offs.
   let maxSight = senseOnly ? 0 : player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand;
-  if (!senseOnly) {
+  if (!senseOnly && isAlert) {
+    maxSight *= 1.12;
+  } else if (!senseOnly) {
     if (safePitch < -0.14) {
       if (player.isCrouched && dy < 0.4) maxSight *= 0.55;
       else if (dy > 0.8) maxSight *= 1.2;
@@ -196,10 +201,16 @@ export function detectPlayer(
 
   const dist = Math.sqrt(distSq);
   const inSenseRadius = senseRange > 0 && dist <= senseRange;
+  // During active chase, brushing right past her elbow/shoulder still triggers close-contact LOS tracking
+  // (walls, closed doors, and hiding spots still block it completely).
+  const chaseCloseReflex =
+    !senseOnly &&
+    inActiveChase &&
+    dist <= (player.isCrouched ? 1.05 : 1.55);
   const safeBlink = Number.isFinite(eyeBlink) ? eyeBlink : 0;
   // Brief natural blink window: momentarily misses new visual acquisition when eyelids seal shut,
   // but never disables non-visual proximity sense (bloodhound / senseRadius).
-  if (!inSenseRadius && (senseOnly || safeBlink > 0.80)) return out;
+  if (!inSenseRadius && !chaseCloseReflex && (senseOnly || safeBlink > 0.80)) return out;
   if (!inSenseRadius && dist > maxSight) return out;
 
   let angleRad = 0;
@@ -210,13 +221,19 @@ export function detectPlayer(
     const rawDot = (dx * fwdX + dz * fwdZ) / dist;
     const clampedDot = rawDot > 1 ? 1 : rawDot < -1 ? -1 : rawDot;
     angleRad = Math.acos(clampedDot);
-    if (!omniVision && !inSenseRadius && rawDot < config.cosHalfFov) return out;
+    // Strict cone alignment: never see outside the visible FOV cone drawn on the floor.
+    if (!omniVision && !inSenseRadius && !chaseCloseReflex && rawDot < config.cosHalfFov) return out;
     foveaFactor =
-      omniVision || inSenseRadius
+      omniVision || inSenseRadius || chaseCloseReflex
         ? 1
         : config.fovHalfAngleRad > 1e-4
           ? Math.max(0, Math.min(1, 1 - angleRad / config.fovHalfAngleRad))
           : 1;
+    // Outer peripheral rim tapers sight range slightly so starting-angle peeks feel fair (never outside close range).
+    if (!omniVision && !inSenseRadius && !chaseCloseReflex && !inActiveChase && foveaFactor < 0.25) {
+      const edgeScale = 0.86 + (foveaFactor / 0.25) * 0.14;
+      if (dist > maxSight * edgeScale) return out;
+    }
   }
   out.angleRad = angleRad;
   out.foveaFactor = foveaFactor;
@@ -271,16 +288,17 @@ export function detectPlayer(
     return out;
   }
 
-  // Standing: single broadphase query expanded by shoulder half-width covers all 5 rays
+  // Standing: single broadphase query expanded by shoulder half-width covers all 6 rays
   const checkShoulders = dist > 0.25;
   const padXZ = checkShoulders ? SHOULDER_HALF_W : 0;
   const tyHead = player.feetY + STAND_HEAD_Y;
   const tyEye = player.feetY + STAND_EYE_Y;
   const tyChest = player.feetY + STAND_CHEST_Y;
+  const tyHip = player.feetY + STAND_HIP_Y;
   collectVisionBlockers(
     (x < player.posX ? x : player.posX) - padXZ,
     (x > player.posX ? x : player.posX) + padXZ,
-    Math.min(eyeY, tyChest),
+    Math.min(eyeY, tyHip),
     Math.max(eyeY, tyHead),
     (z < player.posZ ? z : player.posZ) - padXZ,
     (z > player.posZ ? z : player.posZ) + padXZ,
@@ -292,7 +310,7 @@ export function detectPlayer(
   const p0 = safePitch > 0.05 || dy < -0.35 ? tyHead : tyEye;
   const p1 = p0 === tyHead ? tyEye : tyHead;
   let clearCount = 0;
-  const totalRays = checkShoulders ? 5 : 3;
+  const totalRays = checkShoulders ? 6 : 4;
 
   if (isSegmentClearCached(x, eyeY, z, player.posX, p0, player.posZ, losBuffer)) {
     out.pointX = player.posX;
@@ -312,6 +330,14 @@ export function detectPlayer(
     if (clearCount === 0) {
       out.pointX = player.posX;
       out.pointY = tyChest;
+      out.pointZ = player.posZ;
+    }
+    clearCount++;
+  }
+  if (isSegmentClearCached(x, eyeY, z, player.posX, tyHip, player.posZ, losBuffer)) {
+    if (clearCount === 0) {
+      out.pointX = player.posX;
+      out.pointY = tyHip;
       out.pointZ = player.posZ;
     }
     clearCount++;

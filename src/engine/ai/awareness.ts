@@ -50,16 +50,31 @@ export function evaluateVisibleAwareness(
     }
   }
 
-  // Only instant-lock on full exposure (or while already chasing); partial peeks always scale suspicion
+  // Instant-lock when clearly visible in active chase, center fovea, or very close range.
+  // Outer starting edge of the FOV cone ALWAYS builds suspicion gradually so edge peeks feel fair.
   const instantTrait =
     hasActiveTraits && Boolean(traits.alertOnSight || traits.berserker);
+  const pointBlankLock =
+    exposure >= 0.45 &&
+    angleRad <= 0.72 &&
+    ((!player.isCrouched && dist <= 2.8) || (player.isCrouched && dist <= 1.8));
+  const searchLock =
+    state === 'search' &&
+    exposure >= 0.72 &&
+    ((!player.isCrouched && dist <= 6.2) ||
+      (player.isCrouched && dist <= 3.8) ||
+      (angleRad <= 0.45 && dist <= (player.isCrouched ? 5.2 : 8.8)));
+  const highExposureLock =
+    exposure >= 0.85 &&
+    ((!player.isCrouched && dist <= 4.6) ||
+      (player.isCrouched && dist <= 2.9) ||
+      (awareness === 0 && angleRad <= 0.42 && dist <= (player.isCrouched ? 4.8 : 8.6)));
   const isCloseOrFovea =
     instantTrait ||
     state === 'chase' ||
-    (exposure >= 0.99 &&
-      ((!player.isCrouched && dist <= 5.5) ||
-        (player.isCrouched && dist <= 3.6) ||
-        (awareness === 0 && angleRad <= 0.56 && dist <= (player.isCrouched ? 5.2 : 9.0))));
+    pointBlankLock ||
+    searchLock ||
+    highExposureLock;
 
   if (isCloseOrFovea) {
     out.awareness = 1;
@@ -69,22 +84,23 @@ export function evaluateVisibleAwareness(
     return;
   }
 
-  // Fair peripheral / long-range crouch vision scaled by exposure, angle, distance, motion, and eye contact
+  // Fair peripheral vision: slow at the outer starting angle of her cone, razor sharp near the center.
   const maxSight = player.isCrouched
     ? Math.max(1, config.sightRangeCrouch)
     : Math.max(1, config.sightRangeStand);
-  const distNorm = clamp(1.18 - dist / maxSight, 0.30, 1.15);
-  const angleFactor = 0.48 + fovea * 0.92;
-  const postureFactor = player.isCrouched ? 0.58 : 1.0;
-  const exposureFactor = 0.38 + 0.62 * clamp(exposure, 0, 1);
+  const distNorm = clamp(1.15 - dist / maxSight, 0.25, 1.15);
+  const angleFactor = 0.20 + fovea * 0.45 + fovea * fovea * 0.85;
+  const postureFactor = player.isCrouched ? 0.56 : 1.0;
+  const exposureFactor = 0.34 + 0.66 * clamp(exposure, 0, 1);
+  const stateFactor = state === 'search' ? 1.24 : 1.0;
   // Motion-vs-stillness contrast: dead-still crouch is forgiving; fast running/vaulting spikes detection
   const moveFactor =
     player.isCrouched && playerSpeed < 0.25
-      ? 0.35
-      : clamp(0.55 + playerSpeed * 0.45, 0.55, 1.85);
+      ? 0.32
+      : clamp(0.54 + playerSpeed * 0.46, 0.54, 1.85);
   const paranoidMult = hasActiveTraits && traits.paranoid ? 2.0 : 1.0;
   const buildRate =
-    1.45 *
+    1.38 *
     distNorm *
     angleFactor *
     postureFactor *
@@ -92,6 +108,7 @@ export function evaluateVisibleAwareness(
     moveFactor *
     eyeContactBoost *
     paranoidMult *
+    stateFactor *
     escalationMult;
 
   const nextAwareness =

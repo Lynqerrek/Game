@@ -414,8 +414,8 @@ export function buildEnemyMesh(
     const tiredT = THREE.MathUtils.clamp(safeTired, 0, 1);
 
     // Smooth vertical & blink readability on the floor FOV cone (zero sudden alpha/scale pops)
-    const downT = THREE.MathUtils.smoothstep(clampedEyePitch, 0.08, 0.22);
-    const upT = THREE.MathUtils.smoothstep(-clampedEyePitch, 0.08, 0.22);
+    const downT = THREE.MathUtils.smoothstep(clampedEyePitch, 0.06, 0.28);
+    const upT = THREE.MathUtils.smoothstep(-clampedEyePitch, 0.06, 0.28);
     const blinkFade = 1 - blinkT * 0.62;
     const pitchAlphaMult = 1 + downT * 0.18 - upT * 0.32;
     const awarenessBoost = mood === 'chase' ? 0 : awarenessT * 0.09;

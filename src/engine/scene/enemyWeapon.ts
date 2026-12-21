@@ -1,0 +1,313 @@
+import * as THREE from 'three';
+
+export type WeaponSwingVariant = 'sideswing' | 'overhead' | 'uppercut' | 'rush';
+
+interface WeaponKf {
+  t: number;
+  px: number;
+  py: number;
+  pz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+}
+
+export interface EnemyWeaponHandle {
+  pivot: THREE.Group;
+  isSwinging: () => boolean;
+  setSwingingState: (swinging: boolean, variant: string | null) => void;
+  updateIdlePosture: (mood: 'idle' | 'patrol' | 'search' | 'chase', tremorPhase: number, eyeCanAttack: boolean) => void;
+  setPullReach: (progress: number) => void;
+  setAttackSwing: (elapsedSec: number, side?: number, variant?: WeaponSwingVariant) => void;
+  dispose: () => void;
+}
+
+function buildSwingTrack(
+  variant: WeaponSwingVariant,
+  s: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  srx: number,
+  sry: number,
+  srz: number,
+): WeaponKf[] {
+  if (variant === 'overhead') {
+    return [
+      { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+      { t: 0.16, px: -0.22 * s, py: 1.42, pz: 0.16, rx: -1.18, ry: -0.14 * s, rz: -0.22 * s },
+      { t: 0.34, px: 0, py: 1.72, pz: 0.10, rx: -1.94, ry: 0, rz: 0 },
+      { t: 0.46, px: 0, py: 0.90, pz: 0.72, rx: 1.28, ry: 0, rz: 0 },
+      { t: 0.62, px: -0.06 * s, py: 0.80, pz: 0.68, rx: 1.46, ry: -0.04 * s, rz: -0.08 * s },
+      { t: 1.05, px: -0.26 * s, py: 0.88, pz: 0.34, rx: 0.72, ry: -0.10 * s, rz: -0.18 * s },
+      { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+    ];
+  }
+  if (variant === 'uppercut') {
+    return [
+      { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+      { t: 0.14, px: -0.36 * s, py: 0.72, pz: 0.16, rx: 0.92, ry: -0.20 * s, rz: -0.52 * s },
+      { t: 0.30, px: -0.40 * s, py: 0.50, pz: 0.18, rx: 1.66, ry: -0.32 * s, rz: -0.82 * s },
+      { t: 0.42, px: 0.20 * s, py: 1.52, pz: 0.64, rx: -0.96, ry: 0.58 * s, rz: 0.58 * s },
+      { t: 0.60, px: 0.30 * s, py: 1.62, pz: 0.52, rx: -1.16, ry: 0.68 * s, rz: 0.68 * s },
+      { t: 1.05, px: -0.08 * s, py: 1.18, pz: 0.28, rx: -0.12, ry: 0.14 * s, rz: 0.06 * s },
+      { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+    ];
+  }
+  if (variant === 'rush') {
+    return [
+      { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+      { t: 0.18, px: -0.30 * s, py: 0.98, pz: -0.12, rx: 1.18, ry: -0.14 * s, rz: -0.16 * s },
+      { t: 0.30, px: -0.06 * s, py: 1.06, pz: 0.60, rx: 1.44, ry: 0.06 * s, rz: -0.12 * s },
+      { t: 0.46, px: -0.24 * s, py: 1.16, pz: 0.38, rx: 0.32, ry: -0.36 * s, rz: -0.52 * s },
+      { t: 0.74, px: -0.46 * s, py: 1.38, pz: 0.06, rx: -1.36, ry: -0.94 * s, rz: -1.16 * s },
+      { t: 0.88, px: 0.36 * s, py: 1.08, pz: 0.62, rx: 1.12, ry: 0.84 * s, rz: 1.04 * s },
+      { t: 1.08, px: 0.42 * s, py: 1.02, pz: 0.56, rx: 1.24, ry: 0.92 * s, rz: 1.10 * s },
+      { t: 1.50, px: -0.08 * s, py: 0.96, pz: 0.28, rx: 0.56, ry: 0.22 * s, rz: 0.20 * s },
+      { t: 1.88, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+    ];
+  }
+  return [
+    { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
+    { t: 0.15, px: -0.42 * s, py: 1.24, pz: 0.10, rx: -1.04, ry: -0.62 * s, rz: -0.84 * s },
+    { t: 0.30, px: -0.48 * s, py: 1.38, pz: 0.04, rx: -1.42, ry: -0.96 * s, rz: -1.18 * s },
+    { t: 0.42, px: 0.36 * s, py: 1.10, pz: 0.62, rx: 1.08, ry: 0.82 * s, rz: 1.00 * s },
+    { t: 0.58, px: 0.42 * s, py: 1.04, pz: 0.56, rx: 1.22, ry: 0.92 * s, rz: 1.08 * s },
+    { t: 1.02, px: -0.06 * s, py: 0.98, pz: 0.30, rx: 0.58, ry: 0.22 * s, rz: 0.18 * s },
+    { t: 1.44, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
+  ];
+}
+
+/**
+ * Builds the enemy's weathered wooden baseball bat rig and exposes smooth C1
+ * Catmull-Rom swing keyframes, pull-reach, and mood carry posture updates.
+ */
+export function createEnemyWeapon(): EnemyWeaponHandle {
+  const pivot = new THREE.Group();
+  pivot.name = 'EnemyWeaponPivot';
+  pivot.rotation.order = 'YXZ';
+  pivot.position.set(-0.34, 0.96, 0.14);
+
+  const batProfile = [
+    new THREE.Vector2(0.002, -0.06),
+    new THREE.Vector2(0.028, -0.055),
+    new THREE.Vector2(0.030, -0.035),
+    new THREE.Vector2(0.017, -0.015),
+    new THREE.Vector2(0.018, 0.22),
+    new THREE.Vector2(0.023, 0.36),
+    new THREE.Vector2(0.034, 0.56),
+    new THREE.Vector2(0.044, 0.72),
+    new THREE.Vector2(0.046, 0.86),
+    new THREE.Vector2(0.040, 0.92),
+    new THREE.Vector2(0.022, 0.95),
+    new THREE.Vector2(0.002, 0.96),
+  ];
+  const batGeom = new THREE.LatheGeometry(batProfile, 14);
+  const batMat = new THREE.MeshStandardMaterial({
+    color: 0x6e4f34,
+    roughness: 0.74,
+    metalness: 0.04,
+  });
+  const batMesh = new THREE.Mesh(batGeom, batMat);
+  batMesh.name = 'EnemyWeaponBat';
+  batMesh.castShadow = false;
+  batMesh.receiveShadow = false;
+  pivot.add(batMesh);
+
+  const gripGeom = new THREE.CylinderGeometry(0.021, 0.020, 0.24, 12);
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x1c1917,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const gripMesh = new THREE.Mesh(gripGeom, gripMat);
+  gripMesh.position.y = 0.105;
+  gripMesh.castShadow = false;
+  gripMesh.receiveShadow = false;
+  pivot.add(gripMesh);
+
+  const stainGeom = new THREE.CylinderGeometry(0.0465, 0.0445, 0.17, 14);
+  const stainMat = new THREE.MeshStandardMaterial({
+    color: 0x5c1816,
+    roughness: 0.58,
+    metalness: 0.06,
+  });
+  const stainMesh = new THREE.Mesh(stainGeom, stainMat);
+  stainMesh.position.y = 0.79;
+  stainMesh.castShadow = false;
+  stainMesh.receiveShadow = false;
+  pivot.add(stainMesh);
+
+  let isSwinging = false;
+  let lastSwingVariant: string | null = null;
+  const swingStartPos = { x: -0.34, y: 0.96, z: 0.14 };
+  const swingStartRot = { x: 0.22, y: -0.06, z: -0.26 };
+  let cachedTrackKey = '';
+  let cachedTrack: WeaponKf[] = [];
+
+  const evalTrack = (kfs: readonly WeaponKf[], t: number): void => {
+    const n = kfs.length;
+    if (n === 0) return;
+    if (t <= kfs[0].t) {
+      const k = kfs[0];
+      pivot.position.set(k.px, k.py, k.pz);
+      pivot.rotation.set(k.rx, k.ry, k.rz);
+      return;
+    }
+    if (t >= kfs[n - 1].t) {
+      const k = kfs[n - 1];
+      pivot.position.set(k.px, k.py, k.pz);
+      pivot.rotation.set(k.rx, k.ry, k.rz);
+      return;
+    }
+    let idx = 0;
+    while (idx < n - 2 && t > kfs[idx + 1].t) idx++;
+    const k0 = kfs[Math.max(0, idx - 1)];
+    const k1 = kfs[idx];
+    const k2 = kfs[idx + 1];
+    const k3 = kfs[Math.min(n - 1, idx + 2)];
+    const dt = Math.max(1e-4, k2.t - k1.t);
+    const u = THREE.MathUtils.clamp((t - k1.t) / dt, 0, 1);
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1;
+    const h10 = u3 - 2 * u2 + u;
+    const h01 = -2 * u3 + 3 * u2;
+    const h11 = u3 - u2;
+    const catmull = (a: number, b: number, c: number, d: number, tPrev: number, tNext: number) => {
+      const m1 = 0.5 * ((c - b) / dt + (b - a) / Math.max(dt * 0.6, tPrev));
+      const m2 = 0.5 * ((d - c) / Math.max(dt * 0.6, tNext) + (c - b) / dt);
+      return h00 * b + h10 * (m1 * dt) + h01 * c + h11 * (m2 * dt);
+    };
+    const tPrev = k1.t - k0.t;
+    const tNext = k3.t - k2.t;
+    pivot.position.set(
+      catmull(k0.px, k1.px, k2.px, k3.px, tPrev, tNext),
+      catmull(k0.py, k1.py, k2.py, k3.py, tPrev, tNext),
+      catmull(k0.pz, k1.pz, k2.pz, k3.pz, tPrev, tNext),
+    );
+    pivot.rotation.set(
+      catmull(k0.rx, k1.rx, k2.rx, k3.rx, tPrev, tNext),
+      catmull(k0.ry, k1.ry, k2.ry, k3.ry, tPrev, tNext),
+      catmull(k0.rz, k1.rz, k2.rz, k3.rz, tPrev, tNext),
+    );
+  };
+
+  const updateIdlePosture: EnemyWeaponHandle['updateIdlePosture'] = (
+    mood,
+    tremorPhase,
+    eyeCanAttack,
+  ) => {
+    if (isSwinging) return;
+    const sway = Math.sin(tremorPhase * 0.16) * 0.045;
+    const twitch = mood === 'chase' && eyeCanAttack ? Math.sin(tremorPhase * 1.9) * 0.06 : 0;
+    if (mood === 'chase') {
+      pivot.position.set(-0.33, 1.04, 0.12);
+      pivot.rotation.set(-0.62 + sway * 0.5 + twitch, -0.26, -0.44 + sway * 0.4);
+    } else if (mood === 'search') {
+      pivot.position.set(-0.34, 0.99, 0.14);
+      pivot.rotation.set(-0.18 + sway * 0.4, -0.14, -0.34 + sway * 0.35);
+    } else if (mood === 'idle') {
+      pivot.position.set(-0.35, 0.88, 0.10);
+      pivot.rotation.set(0.32, 0.0, -0.18);
+    } else {
+      pivot.position.set(-0.34, 0.94, 0.12);
+      pivot.rotation.set(0.22 + sway * 0.6, -0.06, -0.26 + sway * 0.3);
+    }
+  };
+
+  const setPullReach: EnemyWeaponHandle['setPullReach'] = (progress) => {
+    const p = THREE.MathUtils.clamp(Number.isFinite(progress) ? progress : 0, 0, 1);
+    if (p <= 0.001) {
+      if (!lastSwingVariant && isSwinging) {
+        isSwinging = false;
+      }
+      return;
+    }
+    if (!isSwinging || lastSwingVariant !== 'pull') {
+      swingStartPos.x = pivot.position.x;
+      swingStartPos.y = pivot.position.y;
+      swingStartPos.z = pivot.position.z;
+      swingStartRot.x = pivot.rotation.x;
+      swingStartRot.y = pivot.rotation.y;
+      swingStartRot.z = pivot.rotation.z;
+      isSwinging = true;
+      lastSwingVariant = 'pull';
+    }
+    const e = p * p * (3 - 2 * p);
+    const tug = Math.sin(e * Math.PI) * 0.06;
+    pivot.position.set(
+      THREE.MathUtils.lerp(swingStartPos.x, -0.39, e),
+      THREE.MathUtils.lerp(swingStartPos.y, 0.86, e) + tug * 0.5,
+      THREE.MathUtils.lerp(swingStartPos.z, -0.02, e) - tug,
+    );
+    pivot.rotation.set(
+      THREE.MathUtils.lerp(swingStartRot.x, 0.52, e) + tug * 0.8,
+      THREE.MathUtils.lerp(swingStartRot.y, -0.18, e),
+      THREE.MathUtils.lerp(swingStartRot.z, -0.36, e),
+    );
+  };
+
+  const setAttackSwing: EnemyWeaponHandle['setAttackSwing'] = (
+    elapsedSec,
+    side = 1,
+    variant = 'sideswing',
+  ) => {
+    if (elapsedSec < 0) {
+      isSwinging = false;
+      lastSwingVariant = null;
+      cachedTrackKey = '';
+      return;
+    }
+    const s = side >= 0 ? 1 : -1;
+    const key = `${variant}_${s}`;
+    if (!isSwinging || lastSwingVariant !== key || elapsedSec < 0.025) {
+      if (!isSwinging || lastSwingVariant !== key) {
+        swingStartPos.x = pivot.position.x;
+        swingStartPos.y = pivot.position.y;
+        swingStartPos.z = pivot.position.z;
+        swingStartRot.x = pivot.rotation.x;
+        swingStartRot.y = pivot.rotation.y;
+        swingStartRot.z = pivot.rotation.z;
+      }
+      isSwinging = true;
+      lastSwingVariant = key;
+      cachedTrackKey = '';
+    }
+
+    if (cachedTrackKey !== key) {
+      cachedTrackKey = key;
+      cachedTrack = buildSwingTrack(
+        variant,
+        s,
+        swingStartPos.x,
+        swingStartPos.y,
+        swingStartPos.z,
+        swingStartRot.x,
+        swingStartRot.y,
+        swingStartRot.z,
+      );
+    }
+    evalTrack(cachedTrack, elapsedSec);
+  };
+
+  return {
+    pivot,
+    isSwinging: () => isSwinging,
+    setSwingingState: (swinging, variant) => {
+      isSwinging = swinging;
+      lastSwingVariant = variant;
+    },
+    updateIdlePosture,
+    setPullReach,
+    setAttackSwing,
+    dispose: () => {
+      batGeom.dispose();
+      batMat.dispose();
+      gripGeom.dispose();
+      gripMat.dispose();
+      stainGeom.dispose();
+      stainMat.dispose();
+    },
+  };
+}

@@ -1,3 +1,4 @@
+import { type AwarenessStepResult, evaluateVisibleAwareness } from './awareness';
 import {
   findEnemySupportY,
   isCircleBlockedForEnemy,
@@ -6,10 +7,18 @@ import {
 } from './collision';
 import { DEFAULT_WAYPOINTS, resolveEnemyAIConfig } from './config';
 import { tryOpenDoorAhead } from './doorHandler';
+import { EnemyFovRaycaster } from './fovRays';
 import { EnemyGazeController, type GazeResult, type GazeUpdateInput } from './gaze';
 import { approachAngle, clamp } from './math';
 import { EnemyNavGrid } from './navGrid';
 import { evaluateSoundHearing } from './sound';
+import { isProbeDirectionBlocked, STEER_ANGLE_OFFSETS } from './steering';
+import {
+  applyTraitGazeOverrides,
+  type ChaseTraitGoal,
+  computeChaseTraitGoal,
+  isWatchedByPlayer,
+} from './traitGaze';
 import {
   applyTraitsToAIOptions,
   type EnemyTraits,
@@ -29,11 +38,7 @@ import type {
   SimpleEnemyAIOptions,
   Vec2,
 } from './types';
-import {
-  collectVisionBlockersInBox,
-  detectPlayer,
-  hasLineOfSight3D,
-} from './vision';
+import { detectPlayer, hasLineOfSight3D } from './vision';
 import type { EnemyMeshHandle, EnemyVisualMood } from '../scene/enemyMesh';
 import type { ColliderBox, SceneDoor } from '../types';
 
@@ -46,7 +51,6 @@ export type {
   SimpleEnemyAIOptions,
 } from './types';
 
-const STEER_ANGLE_OFFSETS = [0.52, -0.52, 1.05, -1.05, 1.58, -1.58];
 const UNREACHABLE_SPOT_RADIUS_SQ = 1.25 * 1.25;
 const UNREACHABLE_PATH_GAP_SQ = 0.85 * 0.85;
 const PENDING_NOISE_TTL = 10.0;
@@ -128,17 +132,18 @@ export class SimpleEnemyAI implements EnemyAIController {
   private lastCanAttack = false;
   private lastLockedVisible = false;
   private readonly doorPeekScratch = { x: 0, z: 0 };
-  private readonly fovRayDists = new Float32Array(129);
-  private fovBlockerMinX = new Float32Array(128);
-  private fovBlockerMaxX = new Float32Array(128);
-  private fovBlockerMinZ = new Float32Array(128);
-  private fovBlockerMaxZ = new Float32Array(128);
-  private lastFovX = Number.NaN;
-  private lastFovY = Number.NaN;
-  private lastFovZ = Number.NaN;
-  private lastFovYaw = Number.NaN;
-  private lastFovStateHash = -1;
-  private lastFovPitch = Number.NaN;
+  private readonly fovRaycaster = new EnemyFovRaycaster();
+  private readonly awarenessResult: AwarenessStepResult = {
+    awareness: 0,
+    lockedVisible: false,
+    peripheralSeen: false,
+    glimpseUpdated: false,
+  };
+  private readonly chaseGoalScratch: ChaseTraitGoal = {
+    goalX: 0,
+    goalZ: 0,
+    speedMult: 1,
+  };
   private fovCulled = false;
   private fovDirtyWhileCulled = false;
   private wpScores = new Float32Array(32);
@@ -474,7 +479,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.mesh?.setFovVisible(!(this.traits.blind || this.traits.hideFov));
     }
 
-    this.lastFovStateHash = -1;
+    this.fovRaycaster.invalidate();
     this.syncMesh();
   }
 
@@ -533,7 +538,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.lastKnownX = this.x;
     this.lastKnownY = this.y;
     this.lastKnownZ = this.z;
-    this.lastFovStateHash = -1;
+    this.fovRaycaster.invalidate();
     this.clearPath();
     this.syncMesh();
   }
@@ -573,7 +578,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.repathTimer = 0;
     this.lastLockedVisible = false;
     this.lastCanAttack = false;
-    this.lastFovStateHash = -1;
+    this.fovRaycaster.invalidate();
     this.clearPath();
     if (this.enabled) {
       if (!this.tryPivotToPendingNoise()) {
@@ -848,13 +853,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.lastLockedVisible = false;
     this.visionResult.visible = false;
     this.visionResult.distance = Infinity;
-    this.fovRayDists.fill(this.config.sightRangeStand);
-    this.lastFovX = Number.NaN;
-    this.lastFovY = Number.NaN;
-    this.lastFovZ = Number.NaN;
-    this.lastFovYaw = Number.NaN;
-    this.lastFovStateHash = -1;
-    this.lastFovPitch = Number.NaN;
+    this.fovRaycaster.reset(this.config.sightRangeStand);
     if (keepEnabledState) {
       this.state = this.enabled ? 'patrol' : 'disabled';
     }
@@ -984,72 +983,27 @@ export class SimpleEnemyAI implements EnemyAIController {
       const playerSpeed = this.lastPlayerValid
         ? Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ)
         : 0;
-      const angleRad = vision.angleRad ?? 0;
-      const fovea = vision.foveaFactor ?? 1;
-      const exposure = vision.exposureFraction ?? 1;
-      const dist = vision.distance;
-
-      // Eye-contact reaction: if the player stares straight back into her eyes from <= 10m
-      let eyeContactBoost = 1.0;
-      if (Number.isFinite(player.lookYaw) && dist > 0.2 && dist <= 10.0) {
-        const toEnemyYaw = Math.atan2(this.x - player.posX, this.z - player.posZ);
-        let diff = toEnemyYaw - (player.lookYaw as number);
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) <= 0.36) {
-          eyeContactBoost = 1.55;
-        }
-      }
-
-      // Only instant-lock on full exposure (or while already chasing); partial peeks always scale suspicion
-      const instantTrait =
-        this.hasActiveTraits && Boolean(this.traits.alertOnSight || this.traits.berserker);
-      const isCloseOrFovea =
-        instantTrait ||
-        this.state === 'chase' ||
-        (exposure >= 0.99 &&
-          ((!player.isCrouched && dist <= 5.5) ||
-            (player.isCrouched && dist <= 3.6) ||
-            (this.awareness === 0 && angleRad <= 0.56 && dist <= (player.isCrouched ? 5.2 : 9.0))));
-
-      if (isCloseOrFovea) {
-        this.awareness = 1;
-        lockedVisible = true;
-      } else {
-        // Fair peripheral / long-range crouch vision scaled by exposure, angle, distance, motion, and eye contact
-        const maxSight = player.isCrouched
-          ? Math.max(1, this.config.sightRangeCrouch)
-          : Math.max(1, this.config.sightRangeStand);
-        const distNorm = clamp(1.18 - dist / maxSight, 0.30, 1.15);
-        const angleFactor = 0.48 + fovea * 0.92;
-        const postureFactor = player.isCrouched ? 0.58 : 1.0;
-        const exposureFactor = 0.38 + 0.62 * clamp(exposure, 0, 1);
-        // Motion-vs-stillness contrast: dead-still crouch is forgiving; fast running/vaulting spikes detection
-        const moveFactor =
-          player.isCrouched && playerSpeed < 0.25
-            ? 0.35
-            : clamp(0.55 + playerSpeed * 0.45, 0.55, 1.85);
-        const paranoidMult = this.hasActiveTraits && this.traits.paranoid ? 2.0 : 1.0;
-        const buildRate =
-          1.45 *
-          distNorm *
-          angleFactor *
-          postureFactor *
-          exposureFactor *
-          moveFactor *
-          eyeContactBoost *
-          paranoidMult;
-        if (!(this.hasActiveTraits && this.traits.noPeripheral && exposure < 0.99)) {
-          this.awareness = Math.min(1, this.awareness + buildRate * dt);
-        }
+      evaluateVisibleAwareness(
+        this.awarenessResult,
+        this.x,
+        this.z,
+        this.state,
+        this.awareness,
+        vision,
+        player,
+        playerSpeed,
+        this.config,
+        this.hasActiveTraits,
+        this.traits,
+        dt,
+      );
+      this.awareness = this.awarenessResult.awareness;
+      lockedVisible = this.awarenessResult.lockedVisible;
+      this.peripheralSeen = this.awarenessResult.peripheralSeen;
+      if (this.awarenessResult.glimpseUpdated) {
         this.lastGlimpseX = player.posX;
         this.lastGlimpseY = vision.pointY;
         this.lastGlimpseZ = player.posZ;
-        if (this.awareness >= 1) {
-          lockedVisible = true;
-        } else {
-          this.peripheralSeen = !(this.hasActiveTraits && this.traits.noPeripheral);
-        }
       }
     } else {
       // If a suspicious glimpse broke line of sight mid-buildup, investigate the spot in search
@@ -1179,37 +1133,18 @@ export class SimpleEnemyAI implements EnemyAIController {
     }
 
     // Weeping-Angel / Shy trait: check if the player is looking directly at this AI with LOS
-    let watchedByPlayer = false;
-    if (
-      this.hasActiveTraits &&
-      (this.traits.freezeWhenWatched || this.traits.shy || this.traits.stalkFromBehind) &&
-      Number.isFinite(player.lookYaw) &&
-      !player.isHidden
-    ) {
-      const wdx = this.x - player.posX;
-      const wdz = this.z - player.posZ;
-      const wDistSq = wdx * wdx + wdz * wdz;
-      const maxDist = this.traits.watchMaxDist ?? 16;
-      if (wDistSq > 0.04 && wDistSq <= maxDist * maxDist) {
-        const toEnemyYaw = Math.atan2(wdx, wdz);
-        let diff = toEnemyYaw - (player.lookYaw as number);
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        const cone = this.traits.watchConeRad ?? 0.48;
-        if (Math.abs(diff) <= cone) {
-          watchedByPlayer = hasLineOfSight3D(
-            player.posX,
-            player.feetY + (player.isCrouched ? 0.92 : 1.45),
-            player.posZ,
-            this.x,
-            this.y + this.config.eyeHeight * 0.8,
-            this.z,
-            this.colliders,
-            this.losColliders,
-          );
-        }
-      }
-    }
+    const watchedByPlayer = this.hasActiveTraits
+      ? isWatchedByPlayer(
+          this.x,
+          this.y,
+          this.z,
+          this.config.eyeHeight,
+          this.traits,
+          player,
+          this.colliders,
+          this.losColliders,
+        )
+      : false;
 
     let rawPlayerSpeed = 0;
     if (Number.isFinite(player.posX) && Number.isFinite(player.posZ) && dt > 1e-4) {
@@ -1384,79 +1319,18 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.gaze.update(gi, this.gazeResult);
     }
     if (this.hasActiveTraits) {
-      if (this.traits.blind) {
-        this.gazeResult.eyeBlink = 1;
-        this.gazeResult.eyeYawOffset = 0;
-        this.gazeResult.eyePitch = 0;
-        this.gazeResult.gazeYaw = this.yaw;
-        this.gazeResult.eyeFocus = 0;
-      } else {
-        if (this.traits.noBlink || this.traits.deadEyes) {
-          this.gazeResult.eyeBlink = 0;
-        } else {
-          if (this.traits.sleepy) {
-            this.gazeResult.eyeBlink = Math.max(this.gazeResult.eyeBlink, 0.28);
-          }
-          if (this.traits.slowBlink) {
-            const slowC = this.elapsed % 4.6;
-            if (slowC > 3.7) {
-              const p = (slowC - 3.7) / 0.9;
-              this.gazeResult.eyeBlink = Math.max(this.gazeResult.eyeBlink, Math.sin(p * Math.PI));
-            }
-          }
-          if (this.traits.rapidBlink) {
-            const cycle = this.elapsed % 1.45;
-            if (cycle > 1.24) {
-              const p = (cycle - 1.24) / 0.21;
-              this.gazeResult.eyeBlink = Math.max(this.gazeResult.eyeBlink, Math.sin(p * Math.PI));
-            }
-          }
-        }
-        if (this.traits.deadEyes) {
-          this.gazeResult.eyeFocus = 0;
-          this.gazeResult.eyeYawOffset = 0;
-          this.gazeResult.eyePitch = 0;
-          this.gazeResult.gazeYaw = this.yaw;
-        } else if (this.traits.lockedEyes) {
-          this.gazeResult.eyeYawOffset = 0;
-          this.gazeResult.gazeYaw = this.yaw;
-        }
-        if (this.traits.sideEye) {
-          this.gazeResult.eyeYawOffset = clamp(this.gazeResult.eyeYawOffset + 0.42, -0.58, 0.58);
-        }
-        if (this.traits.upwardGaze) {
-          this.gazeResult.eyePitch = -0.34;
-        } else if (this.traits.downwardGaze) {
-          this.gazeResult.eyePitch = 0.34;
-        }
-        if (this.traits.twitchyEyes) {
-          this.gazeResult.eyeYawOffset = clamp(
-            this.gazeResult.eyeYawOffset + Math.sin(this.elapsed * 19.3) * 0.22,
-            -0.58,
-            0.58,
-          );
-        }
-        if (this.traits.sixthSense && Number.isFinite(player.posX) && Number.isFinite(player.posZ)) {
-          const sYaw = Math.atan2(player.posX - this.x, player.posZ - this.z);
-          let diff = sYaw - this.yaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          this.gazeResult.eyeYawOffset = clamp(diff, -0.56, 0.56);
-        }
-      }
-      if (this.traits.mirrorGaze && this.state !== 'chase' && Number.isFinite(player.lookYaw)) {
-        const mdx = player.posX - this.x;
-        const mdz = player.posZ - this.z;
-        if (mdx * mdx + mdz * mdz <= 8.0 * 8.0) {
-          this.yaw = approachAngle(this.yaw, player.lookYaw as number, 6.0 * dt);
-        }
-      }
-      if (this.traits.flicker) {
-        const show = Math.sin(this.elapsed * 14.0) + Math.sin(this.elapsed * 31.7) > -0.55;
-        this.mesh?.setVisible(show);
-      } else {
-        this.mesh?.setVisible(true);
-      }
+      this.yaw = applyTraitGazeOverrides(
+        this.traits,
+        this.gazeResult,
+        this.x,
+        this.z,
+        this.yaw,
+        this.state,
+        this.elapsed,
+        dt,
+        player,
+        this.mesh,
+      );
     }
     this.prevState = this.state;
 
@@ -1633,36 +1507,27 @@ export class SimpleEnemyAI implements EnemyAIController {
       }
     }
 
-    const enrageMult =
-      this.hasActiveTraits && this.traits.enraged
-        ? 1 + clamp(this.enrageTime / 8, 0, 1) * (this.traits.enrageMaxBonus ?? 0.55)
-        : 1;
-    const erraticMult =
-      this.hasActiveTraits && this.traits.erratic
-        ? 0.8 + 0.48 * (0.5 + 0.5 * Math.sin(this.elapsed * 4.3 + Math.sin(this.elapsed * 1.9)))
-        : 1;
-    const leapMult =
-      this.hasActiveTraits && this.traits.leaper && (this.elapsed % 3.2) > 2.65 ? 1.85 : 1;
-    let chaseGoalX = targetX;
-    let chaseGoalZ = targetZ;
-    if (this.hasActiveTraits && this.traits.zigzag && distSq > 2.5 * 2.5) {
-      const invD = 1 / Math.max(0.1, Math.sqrt(distSq));
-      const perpX = -dz * invD;
-      const perpZ = dx * invD;
-      const wave = Math.sin(this.elapsed * 4.6) * 1.4;
-      chaseGoalX = clamp(targetX + perpX * wave, this.config.arenaMin + 0.5, this.config.arenaMax - 0.5);
-      chaseGoalZ = clamp(targetZ + perpZ * wave, this.config.arenaMin + 0.5, this.config.arenaMax - 0.5);
-    }
-    if (this.hasActiveTraits && this.traits.hitAndRun && distSq < 2.2 * 2.2 && (this.elapsed % 5.0) > 3.2) {
-      const invD = 1 / Math.max(0.1, Math.sqrt(distSq));
-      chaseGoalX = clamp(this.x - dx * invD * 4.5, this.config.arenaMin + 0.6, this.config.arenaMax - 0.6);
-      chaseGoalZ = clamp(this.z - dz * invD * 4.5, this.config.arenaMin + 0.6, this.config.arenaMax - 0.6);
-    }
+    computeChaseTraitGoal(
+      this.chaseGoalScratch,
+      this.hasActiveTraits,
+      this.traits,
+      this.x,
+      this.z,
+      targetX,
+      targetZ,
+      dx,
+      dz,
+      distSq,
+      this.enrageTime,
+      this.elapsed,
+      this.config.arenaMin,
+      this.config.arenaMax,
+    );
     const reachedEdge = this.followPathTo(
-      chaseGoalX,
-      chaseGoalZ,
+      this.chaseGoalScratch.goalX,
+      this.chaseGoalScratch.goalZ,
       targetY,
-      this.config.chaseSpeed * enrageMult * erraticMult * leapMult * backstabMult,
+      this.config.chaseSpeed * this.chaseGoalScratch.speedMult * backstabMult,
       this.config.turnRateChase,
       this.config.navRepathChase,
       dt,
@@ -2098,71 +1963,19 @@ export class SimpleEnemyAI implements EnemyAIController {
       }
     }
 
-    // Two-stage slope-aware forward probe:
-    // Checks step-up height at 0.30m first so upcoming stair treads are never misread as solid walls.
-    const probeDirBlocked = (angle: number): boolean => {
-      const sx = Math.sin(angle);
-      const sz = Math.cos(angle);
-      const nearDist = Math.min(0.32, Math.max(0.20, dist));
-      const nx = this.x + sx * nearDist;
-      const nz = this.z + sz * nearDist;
-      const nearSupportY = findEnemySupportY(
-        nx,
-        nz,
+    // Two-stage slope-aware forward probe via steering.ts
+    const probeDirBlocked = (angle: number): boolean =>
+      isProbeDirectionBlocked(
+        this.x,
         this.y,
+        dist,
+        this.z,
+        angle,
         this.colliders,
         this.nearbyColliders,
         this.config,
         this.doorColliders,
       );
-      if (nearSupportY < this.y - 0.55) return true;
-      const stepY = nearSupportY <= this.y + this.config.stepClearance ? Math.max(this.y, nearSupportY) : this.y;
-      if (
-        isCircleBlockedForEnemy(
-          nx,
-          nz,
-          stepY,
-          this.config.radius,
-          this.colliders,
-          this.nearbyColliders,
-          this.config,
-          this.doorColliders,
-        )
-      ) {
-        return true;
-      }
-
-      const farDist = Math.min(0.58, dist);
-      // Skip the extended flat look-ahead probe while actively stepping onto a stair riser
-      // so the second riser 0.58m ahead doesn't falsely trigger a sideways steer-away off the stairs.
-      const steppingUp = nearSupportY > this.y + 0.05 && nearSupportY <= this.y + this.config.stepClearance;
-      if (!steppingUp && farDist > nearDist + 0.08) {
-        const fx = this.x + sx * farDist;
-        const fz = this.z + sz * farDist;
-        const farSupportY = findEnemySupportY(
-          fx,
-          fz,
-          stepY,
-          this.colliders,
-          this.nearbyColliders,
-          this.config,
-          this.doorColliders,
-        );
-        if (farSupportY < stepY - 0.55) return true;
-        const farStepY = farSupportY <= stepY + this.config.stepClearance ? Math.max(stepY, farSupportY) : stepY;
-        return isCircleBlockedForEnemy(
-          fx,
-          fz,
-          farStepY,
-          this.config.radius,
-          this.colliders,
-          this.nearbyColliders,
-          this.config,
-          this.doorColliders,
-        );
-      }
-      return false;
-    };
 
     let targetSteerOffset = 0;
     if (probeDirBlocked(moveAngle)) {
@@ -2314,15 +2127,6 @@ export class SimpleEnemyAI implements EnemyAIController {
     return this.snapshot;
   }
 
-  private computeFovStateHash(): number {
-    let hash = this.navGrid.getDynamicHash();
-    const doors = this.doors;
-    for (let i = 0; i < doors.length; i++) {
-      hash = (hash * 31 + (doors[i].closedCollider.disabled ? 1 : 0)) | 0;
-    }
-    return hash;
-  }
-
   private updateFovRays(): void {
     if (!this.mesh) return;
     if (this.fovCulled) {
@@ -2330,162 +2134,26 @@ export class SimpleEnemyAI implements EnemyAIController {
       return;
     }
     this.fovDirtyWhileCulled = false;
-    const gazeYaw = this.gaze.getGazeYaw(this.yaw);
-    const gazePitch = this.gazeResult.eyePitch;
-    const stateHash = this.computeFovStateHash();
-    const unchanged =
-      stateHash === this.lastFovStateHash &&
-      Math.abs(this.x - this.lastFovX) < 1e-4 &&
-      Math.abs(this.y - this.lastFovY) < 1e-4 &&
-      Math.abs(this.z - this.lastFovZ) < 1e-4 &&
-      Math.abs(gazeYaw - this.lastFovYaw) < 1e-4;
-    if (unchanged) {
-      // Zero raycasts AND zero setFovRays calls when stationary and eye pitch unchanged
-      if (Math.abs(gazePitch - this.lastFovPitch) > 1e-4) {
-        this.lastFovPitch = gazePitch;
-        this.mesh.setFovRays(this.fovRayDists);
-      }
-      return;
-    }
-    this.lastFovX = this.x;
-    this.lastFovY = this.y;
-    this.lastFovZ = this.z;
-    this.lastFovYaw = gazeYaw;
-    this.lastFovPitch = gazePitch;
-    this.lastFovStateHash = stateHash;
-
-    const sightRange = this.config.sightRangeStand;
-    const eyeY = this.y + this.config.eyeHeight;
-    const halfFov = this.config.fovHalfAngleRad;
-    const startAng = gazeYaw - halfFov;
-    const endAng = gazeYaw + halfFov;
-
-    // Tight world-space AABB around the actual FOV sector instead of a full 2*R square
-    const sStart = Math.sin(startAng);
-    const cStart = Math.cos(startAng);
-    const sEnd = Math.sin(endAng);
-    const cEnd = Math.cos(endAng);
-    let minX = this.x;
-    let maxX = this.x;
-    let minZ = this.z;
-    let maxZ = this.z;
-    const lx = this.x + sStart * sightRange;
-    const lz = this.z + cStart * sightRange;
-    const rx = this.x + sEnd * sightRange;
-    const rz = this.z + cEnd * sightRange;
-    if (lx < minX) minX = lx;
-    if (lx > maxX) maxX = lx;
-    if (rx < minX) minX = rx;
-    if (rx > maxX) maxX = rx;
-    if (lz < minZ) minZ = lz;
-    if (lz > maxZ) maxZ = lz;
-    if (rz < minZ) minZ = rz;
-    if (rz > maxZ) maxZ = rz;
-    const TWO_PI = Math.PI * 2;
-    const angSpan = endAng - startAng;
-    const checkCardinal = (cardinal: number, sx: number, cz: number): void => {
-      let d = (cardinal - startAng) % TWO_PI;
-      if (d < 0) d += TWO_PI;
-      if (d <= angSpan) {
-        const px = this.x + sx * sightRange;
-        const pz = this.z + cz * sightRange;
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
-        if (pz < minZ) minZ = pz;
-        if (pz > maxZ) maxZ = pz;
-      }
-    };
-    checkCardinal(0, 0, 1);
-    checkCardinal(Math.PI * 0.5, 1, 0);
-    checkCardinal(Math.PI, 0, -1);
-    checkCardinal(-Math.PI * 0.5, -1, 0);
-
-    collectVisionBlockersInBox(
-      minX,
-      maxX,
-      eyeY - 0.01,
-      eyeY + 0.01,
-      minZ,
-      maxZ,
+    const stateHash = this.fovRaycaster.computeStateHash(
+      this.navGrid.getDynamicHash(),
+      this.doors,
+    );
+    const dirty = this.fovRaycaster.update(
+      this.x,
+      this.y,
+      this.z,
+      this.gaze.getGazeYaw(this.yaw),
+      this.gazeResult.eyePitch,
+      this.config.sightRangeStand,
+      this.config.eyeHeight,
+      this.config.fovHalfAngleRad,
+      stateHash,
       this.colliders,
       this.losColliders,
     );
-
-    // Pre-shift blocker slabs into contiguous Float32Arrays relative to eye origin (zero derefs per ray)
-    let blockerCount = 0;
-    const src = this.losColliders;
-    const srcLen = src.length;
-    if (srcLen > this.fovBlockerMinX.length) {
-      const cap = Math.max(srcLen, this.fovBlockerMinX.length * 2);
-      this.fovBlockerMinX = new Float32Array(cap);
-      this.fovBlockerMaxX = new Float32Array(cap);
-      this.fovBlockerMinZ = new Float32Array(cap);
-      this.fovBlockerMaxZ = new Float32Array(cap);
+    if (dirty) {
+      this.mesh.setFovRays(this.fovRaycaster.rayDists);
     }
-    const bMinX = this.fovBlockerMinX;
-    const bMaxX = this.fovBlockerMaxX;
-    const bMinZ = this.fovBlockerMinZ;
-    const bMaxZ = this.fovBlockerMaxZ;
-    const ox = this.x;
-    const oz = this.z;
-    const sightRangeSq = sightRange * sightRange;
-    for (let j = 0; j < srcLen; j++) {
-      const b = src[j];
-      if (eyeY < b.minY || eyeY > b.maxY) continue;
-      // Reject blockers in the empty corners of the sector AABB outside the circular sight range
-      const cx = ox < b.minX ? b.minX - ox : ox > b.maxX ? ox - b.maxX : 0;
-      const cz = oz < b.minZ ? b.minZ - oz : oz > b.maxZ ? oz - b.maxZ : 0;
-      if (cx * cx + cz * cz > sightRangeSq) continue;
-      bMinX[blockerCount] = b.minX - ox;
-      bMaxX[blockerCount] = b.maxX - ox;
-      bMinZ[blockerCount] = b.minZ - oz;
-      bMaxZ[blockerCount] = b.maxZ - oz;
-      blockerCount++;
-    }
-
-    if (blockerCount === 0) {
-      this.fovRayDists.fill(sightRange);
-      this.mesh.setFovRays(this.fovRayDists);
-      return;
-    }
-
-    // Angle-addition recurrence avoids 256 redundant sin/cos calls per frame
-    const dAng = (2 * halfFov) / 128;
-    const cosD = Math.cos(dAng);
-    const sinD = Math.sin(dAng);
-    let dirX = sStart;
-    let dirZ = cStart;
-    for (let i = 0; i < 129; i++) {
-      const invX = Math.abs(dirX) > 1e-8 ? 1 / dirX : 1e12;
-      const invZ = Math.abs(dirZ) > 1e-8 ? 1 / dirZ : 1e12;
-      let best = sightRange;
-      for (let j = 0; j < blockerCount; j++) {
-        let tx1 = bMinX[j] * invX;
-        let tx2 = bMaxX[j] * invX;
-        if (tx1 > tx2) {
-          const tmp = tx1;
-          tx1 = tx2;
-          tx2 = tmp;
-        }
-        let tz1 = bMinZ[j] * invZ;
-        let tz2 = bMaxZ[j] * invZ;
-        if (tz1 > tz2) {
-          const tmp = tz1;
-          tz1 = tz2;
-          tz2 = tmp;
-        }
-        const tEnter = tx1 > tz1 ? tx1 : tz1;
-        const tExit = tx2 < tz2 ? tx2 : tz2;
-        if (tExit >= 0 && tEnter <= tExit && tEnter >= 0 && tEnter < best) {
-          best = tEnter;
-        }
-      }
-      this.fovRayDists[i] = best;
-      const nextX = dirX * cosD + dirZ * sinD;
-      dirZ = dirZ * cosD - dirX * sinD;
-      dirX = nextX;
-    }
-    this.mesh.setFovRays(this.fovRayDists);
   }
 
   private syncMesh(): void {

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { setCabinetDoorAngles } from '../controller/cabinetFrames';
 import { CONTROLLER_CONSTANTS } from '../controller/constants';
 import type { DropImpactEvent } from '../controller/pickupDrop';
 import { StealthController } from '../controller/StealthController';
@@ -21,9 +20,17 @@ import type {
 import { buildEnemyMesh, EnemyMeshHandle } from '../scene/enemyMesh';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ColliderBox, ControllerState } from '../types';
+import {
+  type CaughtPhase,
+  CaughtSequenceController,
+  type CaughtVariant,
+} from './caughtSequence';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
+import { HideCheckController } from './hideCheckController';
 import { applySceneFog, setupSceneLighting, setupViewModelLighting } from './lighting';
 import { createPickupGlowPass } from './pickupGlowPass';
+
+export type { CaughtPhase, CaughtVariant } from './caughtSequence';
 
 const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isPointerLocked',
@@ -51,27 +58,6 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isSquinting',
   'isUsingGamepad',
 ];
-
-export type CaughtPhase = 'none' | 'hit' | 'fall' | 'down';
-export type CaughtVariant = 'sideswing' | 'overhead' | 'uppercut' | 'rush' | 'underbed';
-
-const CAUGHT_VARIANTS: readonly CaughtVariant[] = [
-  'sideswing',
-  'overhead',
-  'uppercut',
-  'rush',
-];
-let lastCaughtVariant: CaughtVariant | null = null;
-
-function pickCaughtVariant(): CaughtVariant {
-  const pool =
-    lastCaughtVariant !== null
-      ? CAUGHT_VARIANTS.filter((v) => v !== lastCaughtVariant)
-      : CAUGHT_VARIANTS;
-  const chosen = pool[Math.floor(Math.random() * pool.length)];
-  lastCaughtVariant = chosen;
-  return chosen;
-}
 
 export interface AiHudState {
   enabled: boolean;
@@ -229,83 +215,20 @@ export function createWorldEngine(
   };
   const enemyAI = new SimpleEnemyAI(built.colliders, aiOptions);
 
+  const caughtSeq = new CaughtSequenceController();
+  const hideCheck = new HideCheckController();
+
   let prevAiEnabled = enemyAI.isEnabled();
   let prevAiState: EnemyAIState = enemyAI.getState();
   let prevAiCanAttack = false;
   let prevGhostMode = enemyAI.isGhostMode();
   let prevCaught = false;
   let prevCaughtPhase: CaughtPhase = 'none';
-  let caughtVariant: CaughtVariant = 'sideswing';
-  let isCaught = false;
-  let caughtTimer = 0;
-  let caughtStartCamX = 0;
-  let caughtStartCamY = 1.4;
-  let caughtStartCamZ = 0;
-  let caughtFloorY = 0.14;
-  let caughtAttackerX = 0;
-  let caughtAttackerY = 0;
-  let caughtAttackerEyeY = 1.48;
-  let caughtAttackerZ = 0;
-  let caughtAttackerYaw = 0;
-  let caughtAttackerMesh: EnemyMeshHandle | null = null;
-  let caughtAttackerStartX = 0;
-  let caughtAttackerStartZ = 0;
-  let caughtAttackerEndX = 0;
-  let caughtAttackerEndZ = 0;
-  let caughtAttackerStartRotX = 0;
-  let caughtAttackerStartRotZ = 0;
-  let caughtPull: (NonNullable<ReturnType<typeof controller.beginPullOutFromHiding>> & {
-    duration: number;
-  }) | null = null;
-  let caughtImpactSide = 1;
-  const caughtStartQuat = new THREE.Quaternion();
-  const caughtLookMat = new THREE.Matrix4();
-  const caughtTargetPos = new THREE.Vector3();
-  const caughtTargetQuat = new THREE.Quaternion();
-  const caughtUp = new THREE.Vector3(0, 1, 0);
-  const caughtEulerOffset = new THREE.Euler(0, 0, 0, 'YXZ');
-  const caughtOffsetQuat = new THREE.Quaternion();
-  const attackLosScratch: ColliderBox[] = [];
-  const sawHideMemory = new Map<EnemyAIController, number>();
-  const hideWaitTimer = new Map<EnemyAIController, number>();
-  const hideWaitTarget = new Map<EnemyAIController, number>();
-  const hideStandPose = new Map<
-    EnemyAIController,
-    {
-      x: number;
-      z: number;
-      yaw: number;
-      arrived: boolean;
-      witnessed: boolean;
-      headYaw: number;
-      headRoll: number;
-      leanX: number;
-      shock: number;
-      bobPhase: number;
-      bobAmp: number;
-      settleBlend: number;
-    }
-  >();
-  const hideFakeCheckCooldown = new Map<EnemyAIController, number>();
-  const hideLeavePose = new Map<
-    EnemyAIController,
-    {
-      x: number;
-      y: number;
-      z: number;
-      yaw: number;
-      timer: number;
-      leanX: number;
-      rollZ: number;
-      syncRootOnly: boolean;
-    }
-  >();
-  const hidePathNudge = new Map<EnemyAIController, number>();
   let hideDreadFovActive = false;
-  let caughtProneTargetX = 0;
-  let caughtProneTargetZ = 0;
   let prevHardLanding = false;
   let lastAiSnapshot: EnemyAISnapshot | null = null;
+
+  const attackLosScratch: ColliderBox[] = [];
   const impactBuffer: DropImpactEvent[] = [];
   const frameProjScreenMat = new THREE.Matrix4();
   const frameFrustum = new THREE.Frustum();
@@ -350,7 +273,7 @@ export function createWorldEngine(
       ghostMode,
       caught,
       caughtPhase,
-      caughtVariant,
+      caughtVariant: caughtSeq.variant,
     });
   };
   options.onAiChange?.({
@@ -360,7 +283,7 @@ export function createWorldEngine(
     ghostMode: prevGhostMode,
     caught: prevCaught,
     caughtPhase: prevCaughtPhase,
-    caughtVariant,
+    caughtVariant: caughtSeq.variant,
   });
 
   if (!isSoftwareGl) {
@@ -404,559 +327,29 @@ export function createWorldEngine(
     frameId = id;
   };
 
+  const scheduleNextFrame = () => {
+    if (isSoftwareGl) {
+      cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
+    } else {
+      cancelScheduledDraw = null;
+      frameId = requestAnimationFrame(tick);
+    }
+  };
+
   const tick = () => {
     if (disposed) return;
     const now = performance.now();
     const dt = (now - lastTime) * 0.001;
     lastTime = now;
 
-    if (isCaught) {
-      const cdt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
-      caughtTimer += cdt;
-
-      const smooth01 = (v: number) => {
-        const c = Math.max(0, Math.min(1, v));
-        return c * c * (3 - 2 * c);
-      };
-      const easeOutCubic = (v: number) => {
-        const c = Math.max(0, Math.min(1, v));
-        return 1 - Math.pow(1 - c, 3);
-      };
-      const easeOutBack = (v: number) => {
-        const c = Math.max(0, Math.min(1, v));
-        const s = 1.45;
-        const m = c - 1;
-        return 1 + (s + 1) * m * m * m + s * m * m;
-      };
-
-      const pullDur = caughtPull ? caughtPull.duration : 0;
-
-      // Phase 0: Pull player out of the hiding spot FIRST (lid/door smoothly flings open,
-      // player is lifted over crate rim or pulled out of locker/cabinet onto their feet).
-      if (caughtPull && caughtTimer < pullDur) {
-        const pt = caughtTimer;
-        const pull = caughtPull;
-        const doorDur = pull.kind === 'chest' ? 0.28 : 0.26;
-        const doorU = Math.min(1, pt / doorDur);
-        const doorEase = easeOutBack(doorU);
-
-        if (pull.chest) {
-          pull.chest.lidPivot.rotation.x = Math.max(
-            -1.98,
-            THREE.MathUtils.lerp(pull.startDoorAngle, pull.targetDoorAngle, doorEase),
-          );
-        } else if (pull.locker) {
-          pull.locker.doorPivot.rotation.y = Math.max(
-            -1.96,
-            THREE.MathUtils.lerp(pull.startDoorAngle, pull.targetDoorAngle, doorEase),
-          );
-        } else if (pull.cabinet) {
-          const leftDeg = Math.min(112, Math.max(0, THREE.MathUtils.lerp(pull.startDoorAngle, pull.targetDoorAngle, doorEase)));
-          const rightDeg = Math.min(112, Math.max(0, THREE.MathUtils.lerp(pull.startDoorRightDeg, pull.targetDoorAngle, doorEase)));
-          setCabinetDoorAngles(pull.cabinet, leftDeg, rightDeg);
-        }
-
-        // Pull player smoothly out AFTER the door/lid cracks open
-        const moveStart = pull.kind === 'chest' ? 0.16 : 0.14;
-        const moveDur = Math.max(0.24, pullDur - moveStart);
-        const moveU = smooth01((pt - moveStart) / moveDur);
-
-        let camX: number;
-        let camY: number;
-        let camZ: number;
-        if (pull.kind === 'chest') {
-          // Lift cleanly UP over the 0.68m crate wall first, then pull forward onto feet
-          const riseU = smooth01((pt - moveStart) / (moveDur * 0.62));
-          const dropU = smooth01((pt - (moveStart + moveDur * 0.56)) / (moveDur * 0.44));
-          const horizU = smooth01((pt - (moveStart + moveDur * 0.28)) / (moveDur * 0.72));
-          camX = THREE.MathUtils.lerp(pull.startCamX, pull.endX, horizU);
-          camZ = THREE.MathUtils.lerp(pull.startCamZ, pull.endZ, horizU);
-          const upY = THREE.MathUtils.lerp(pull.startCamY, pull.peakY, riseU);
-          camY = THREE.MathUtils.lerp(upY, pull.endY, dropU);
-        } else {
-          camX = THREE.MathUtils.lerp(pull.startCamX, pull.endX, moveU);
-          camZ = THREE.MathUtils.lerp(pull.startCamZ, pull.endZ, moveU);
-          const arcLift = Math.sin(moveU * Math.PI) * 0.04;
-          camY = THREE.MathUtils.lerp(pull.startCamY, pull.endY, moveU) + arcLift;
-        }
-
-        // Attacker eases smoothly backward into clean strike distance while tucking her bat
-        const stepU = smooth01(pt / pullDur);
-        caughtAttackerX = THREE.MathUtils.lerp(caughtAttackerStartX, caughtAttackerEndX, stepU);
-        caughtAttackerZ = THREE.MathUtils.lerp(caughtAttackerStartZ, caughtAttackerEndZ, stepU);
-        const pullLean = THREE.MathUtils.lerp(caughtAttackerStartRotX, 0.09 * Math.sin(stepU * Math.PI), smooth01(pt / 0.25));
-        const pullRoll = THREE.MathUtils.lerp(caughtAttackerStartRotZ, -0.04 * Math.sin(stepU * Math.PI), smooth01(pt / 0.25));
-        caughtAttackerYaw = Math.atan2(camX - caughtAttackerX, camZ - caughtAttackerZ);
-
-        if (caughtAttackerMesh) {
-          caughtAttackerMesh.root.rotation.order = 'YXZ';
-          caughtAttackerMesh.root.position.set(caughtAttackerX, caughtAttackerY, caughtAttackerZ);
-          caughtAttackerMesh.root.rotation.set(pullLean, caughtAttackerYaw, pullRoll);
-          caughtAttackerMesh.setPullReach?.(smooth01(pt / (pullDur * 0.85)));
-          caughtAttackerMesh.setFovVisible(false);
-        }
-
-        camera.position.set(camX, camY, camZ);
-        const lookU = smooth01(pt / Math.max(0.24, pullDur * 0.65));
-        const rimLookY = pull.kind === 'chest'
-          ? THREE.MathUtils.lerp(pull.floorY + 1.05, caughtAttackerEyeY, lookU)
-          : caughtAttackerEyeY;
-        caughtTargetPos.set(caughtAttackerX, rimLookY, caughtAttackerZ);
-        caughtLookMat.lookAt(camera.position, caughtTargetPos, caughtUp);
-        caughtTargetQuat.setFromRotationMatrix(caughtLookMat);
-        camera.quaternion.copy(caughtStartQuat).slerp(caughtTargetQuat, lookU);
-
-        // Subtle physical tug jolt as lid pops open and shoulders yank you upward
-        const tugRoll = Math.sin(moveU * Math.PI) * 0.075 * caughtImpactSide;
-        const tugPitch = Math.sin(doorU * Math.PI) * 0.045;
-        caughtEulerOffset.set(tugPitch, 0, tugRoll);
-        caughtOffsetQuat.setFromEuler(caughtEulerOffset);
-        camera.quaternion.multiply(caughtOffsetQuat);
-
-        const targetFov = Math.max(44, CONTROLLER_CONSTANTS.FOV - 6 * stepU);
-        camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-cdt * 10));
-        camera.updateProjectionMatrix();
-
-        renderer.clear();
-        renderer.render(scene, camera);
-
-        if (isSoftwareGl) {
-          cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
-        } else {
-          cancelScheduledDraw = null;
-          frameId = requestAnimationFrame(tick);
-        }
-        return;
+    if (caughtSeq.active) {
+      const nextPhase = caughtSeq.step(dt, camera);
+      if (nextPhase !== null && nextPhase !== prevCaughtPhase) {
+        emitAiChange(prevAiEnabled, 'chase', true, false, true, nextPhase);
       }
-
-      // Snap lid/door cleanly to final open angle once pull finishes
-      if (caughtPull) {
-        if (caughtPull.chest) caughtPull.chest.lidPivot.rotation.x = caughtPull.targetDoorAngle;
-        if (caughtPull.locker) caughtPull.locker.doorPivot.rotation.y = caughtPull.targetDoorAngle;
-        if (caughtPull.cabinet) {
-          setCabinetDoorAngles(caughtPull.cabinet, caughtPull.targetDoorAngle, caughtPull.targetDoorAngle);
-        }
-      }
-
-      const t = caughtTimer - pullDur;
-      const attackOriginX = caughtPull ? caughtAttackerEndX : caughtAttackerStartX;
-      const attackOriginZ = caughtPull ? caughtAttackerEndZ : caughtAttackerStartZ;
-      const entryRotX = caughtPull ? 0.02 : caughtAttackerStartRotX;
-      const entryRotZ = caughtPull ? 0 : caughtAttackerStartRotZ;
-
-      const variant = caughtVariant;
-      // Synced 1:1 with enemyMesh.ts C1 weapon swing keyframes
-      const fallStartT =
-        variant === 'underbed'
-          ? 0.56
-          : variant === 'overhead'
-            ? 0.46
-            : variant === 'uppercut'
-              ? 0.42
-              : variant === 'rush'
-                ? 0.88
-                : 0.42;
-      const downStartT =
-        variant === 'underbed'
-          ? 1.72
-          : variant === 'overhead'
-            ? 1.70
-            : variant === 'uppercut'
-              ? 1.74
-              : variant === 'rush'
-                ? 2.20
-                : 1.66;
-      const nextPhase: CaughtPhase = t >= downStartT ? 'down' : t >= fallStartT ? 'fall' : 'hit';
-      if (nextPhase !== prevCaughtPhase) {
-        emitAiChange(
-          prevAiEnabled,
-          'chase',
-          true,
-          false,
-          true,
-          nextPhase,
-        );
-      }
-
-      // Attacker direction vector (player -> attacker)
-      const adx = attackOriginX - caughtStartCamX;
-      const adz = attackOriginZ - caughtStartCamZ;
-      const aDist = Math.hypot(adx, adz) || 1;
-      const dirX = adx / aDist;
-      const dirZ = adz / aDist;
-
-      // 1) Smooth C1-continuous attacker lunge, tilt, and synced weapon swing (or prone under-bed peek)
-      if (caughtAttackerMesh) {
-        const root = caughtAttackerMesh.root;
-        root.rotation.order = 'YXZ';
-        if (variant === 'underbed') {
-          const dropEase = smooth01(t / 0.40);
-          const baseX = THREE.MathUtils.lerp(attackOriginX, caughtProneTargetX, dropEase);
-          const baseZ = THREE.MathUtils.lerp(attackOriginZ, caughtProneTargetZ, dropEase);
-          const pdx = baseX - caughtStartCamX;
-          const pdz = baseZ - caughtStartCamZ;
-          const pDist = Math.hypot(pdx, pdz) || 1;
-          const pDirX = pdx / pDist;
-          const pDirZ = pdz / pDist;
-          const lungeU = t >= 0.50 ? smooth01((t - 0.50) / 0.24) : 0;
-          const lunge = Math.max(0, pDist - 0.62) * lungeU;
-          const breatheYaw = t >= 0.40 && t < 0.56 ? Math.sin((t - 0.40) * 14) * 0.012 : 0;
-          caughtAttackerX = baseX - pDirX * lunge;
-          caughtAttackerZ = baseZ - pDirZ * lunge;
-          root.position.set(caughtAttackerX, caughtAttackerY, caughtAttackerZ);
-          root.rotation.set(0, caughtAttackerYaw + breatheYaw, breatheYaw * 0.4);
-          caughtAttackerMesh.setPronePeek?.(dropEase);
-          caughtAttackerMesh.setFovVisible(false);
-        } else {
-          let lunge = 0;
-          let tiltX = 0;
-          let twistZ = 0;
-          let liftY = 0;
-          const windBlend = smooth01(t / 0.16);
-          if (variant === 'overhead') {
-            if (t < 0.34) {
-              const e = smooth01(t / 0.34);
-              tiltX = -0.20 * e;
-              liftY = 0.07 * e;
-              lunge = -0.05 * e;
-            } else if (t < 0.46) {
-              const e = smooth01((t - 0.34) / 0.12);
-              tiltX = THREE.MathUtils.lerp(-0.20, 0.32, e);
-              liftY = THREE.MathUtils.lerp(0.07, -0.04, e);
-              lunge = THREE.MathUtils.lerp(-0.05, 0.24, e);
-            } else {
-              const s = easeOutCubic((t - 0.46) / 0.78);
-              tiltX = THREE.MathUtils.lerp(0.32, 0.12, s);
-              liftY = THREE.MathUtils.lerp(-0.04, 0, s);
-              lunge = THREE.MathUtils.lerp(0.24, 0.15, s);
-            }
-          } else if (variant === 'uppercut') {
-            if (t < 0.30) {
-              const e = smooth01(t / 0.30);
-              tiltX = 0.18 * e;
-              twistZ = caughtImpactSide * 0.14 * e;
-              liftY = -0.08 * e;
-              lunge = -0.04 * e;
-            } else if (t < 0.42) {
-              const e = smooth01((t - 0.30) / 0.12);
-              tiltX = THREE.MathUtils.lerp(0.18, -0.16, e);
-              twistZ = caughtImpactSide * THREE.MathUtils.lerp(0.14, -0.20, e);
-              liftY = THREE.MathUtils.lerp(-0.08, 0.06, e);
-              lunge = THREE.MathUtils.lerp(-0.04, 0.24, e);
-            } else {
-              const s = easeOutCubic((t - 0.42) / 0.76);
-              tiltX = THREE.MathUtils.lerp(-0.16, 0.08, s);
-              twistZ = caughtImpactSide * THREE.MathUtils.lerp(-0.20, 0, s);
-              liftY = THREE.MathUtils.lerp(0.06, 0, s);
-              lunge = THREE.MathUtils.lerp(0.24, 0.14, s);
-            }
-          } else if (variant === 'rush') {
-            if (t < 0.18) {
-              const e = smooth01(t / 0.18);
-              tiltX = -0.09 * e;
-              lunge = -0.05 * e;
-            } else if (t < 0.30) {
-              const e = smooth01((t - 0.18) / 0.12);
-              tiltX = THREE.MathUtils.lerp(-0.09, 0.22, e);
-              lunge = THREE.MathUtils.lerp(-0.05, 0.20, e);
-            } else if (t < 0.74) {
-              const e = smooth01((t - 0.30) / 0.44);
-              tiltX = THREE.MathUtils.lerp(0.22, -0.14, e);
-              twistZ = caughtImpactSide * 0.16 * e;
-              liftY = 0.04 * e;
-              lunge = THREE.MathUtils.lerp(0.20, 0.24, e);
-            } else if (t < 0.88) {
-              const e = smooth01((t - 0.74) / 0.14);
-              tiltX = THREE.MathUtils.lerp(-0.14, 0.30, e);
-              twistZ = caughtImpactSide * THREE.MathUtils.lerp(0.16, -0.22, e);
-              liftY = THREE.MathUtils.lerp(0.04, -0.03, e);
-              lunge = THREE.MathUtils.lerp(0.24, 0.36, e);
-            } else {
-              const s = easeOutCubic((t - 0.88) / 0.76);
-              tiltX = THREE.MathUtils.lerp(0.30, 0.10, s);
-              twistZ = caughtImpactSide * THREE.MathUtils.lerp(-0.22, 0, s);
-              liftY = THREE.MathUtils.lerp(-0.03, 0, s);
-              lunge = THREE.MathUtils.lerp(0.36, 0.24, s);
-            }
-          } else {
-            // Default: smooth forehand sideswing synced to 0.42s impact
-            if (t < 0.30) {
-              const e = smooth01(t / 0.30);
-              tiltX = -0.12 * e;
-              twistZ = caughtImpactSide * 0.13 * e;
-              liftY = 0.04 * e;
-              lunge = -0.04 * e;
-            } else if (t < 0.42) {
-              const e = smooth01((t - 0.30) / 0.12);
-              tiltX = THREE.MathUtils.lerp(-0.12, 0.28, e);
-              twistZ = caughtImpactSide * THREE.MathUtils.lerp(0.13, -0.22, e);
-              liftY = THREE.MathUtils.lerp(0.04, -0.02, e);
-              lunge = THREE.MathUtils.lerp(-0.04, 0.24, e);
-            } else {
-              const s = easeOutCubic((t - 0.42) / 0.74);
-              tiltX = THREE.MathUtils.lerp(0.28, 0.08, s);
-              twistZ = caughtImpactSide * THREE.MathUtils.lerp(-0.22, 0, s);
-              liftY = THREE.MathUtils.lerp(-0.02, 0, s);
-              lunge = THREE.MathUtils.lerp(0.24, 0.13, s);
-            }
-          }
-          const safeLunge = Math.min(lunge, Math.max(0, aDist - 0.88));
-          caughtAttackerX = attackOriginX - dirX * safeLunge;
-          caughtAttackerZ = attackOriginZ - dirZ * safeLunge;
-          root.position.set(caughtAttackerX, caughtAttackerY + liftY, caughtAttackerZ);
-          root.rotation.set(
-            THREE.MathUtils.lerp(entryRotX, tiltX, windBlend),
-            caughtAttackerYaw,
-            THREE.MathUtils.lerp(entryRotZ, twistZ, windBlend),
-          );
-          caughtAttackerMesh.setAttackSwing?.(t, caughtImpactSide, variant);
-          caughtAttackerMesh.setFovVisible(false);
-        }
-      }
-
-      // 2) Variant-specific player camera fall & impact choreography (synced to weapon hit frame)
-      let camX = caughtStartCamX;
-      let camY = caughtStartCamY;
-      let camZ = caughtStartCamZ;
-      const startDrop = Math.max(0, caughtStartCamY - caughtFloorY);
-      let impactYaw = 0;
-      let impactPitch = 0;
-      let impactRoll = 0;
-      let collapseRoll = 0;
-      let floorUpTilt = 0;
-      let lookTargetY = caughtAttackerEyeY;
-      let shakeAmp = 0;
-
-      if (variant === 'underbed') {
-        const dropEase = smooth01(t / 0.40);
-        lookTargetY = THREE.MathUtils.lerp(caughtAttackerY + 0.52, caughtAttackerY + 0.30, dropEase);
-        if (t < 0.56) {
-          const rec = smooth01(t / 0.50) * 0.04;
-          camX = caughtStartCamX - dirX * rec;
-          camZ = caughtStartCamZ - dirZ * rec;
-          camY = caughtStartCamY;
-          shakeAmp = t > 0.40 ? 0.004 : 0;
-        } else {
-          const ft = t - 0.56;
-          const settleEase = easeOutCubic(ft / 0.28);
-          camY = THREE.MathUtils.lerp(caughtStartCamY, caughtFloorY, settleEase);
-          camX = caughtStartCamX - dirX * (0.04 + 0.09 * settleEase);
-          camZ = caughtStartCamZ - dirZ * (0.04 + 0.09 * settleEase);
-          impactRoll = caughtImpactSide * 0.30 * Math.sin(Math.min(1, ft / 0.28) * Math.PI);
-          collapseRoll = caughtImpactSide * 1.04 * easeOutCubic(ft / 0.46);
-          floorUpTilt = 0.06 * smooth01(ft / 0.36);
-          shakeAmp = ft < 0.36 ? Math.pow(1 - ft / 0.36, 1.8) * 0.085 : 0;
-        }
-      } else if (variant === 'overhead') {
-        if (t < 0.46) {
-          camY = caughtStartCamY;
-          lookTargetY = caughtAttackerEyeY + 0.08 * smooth01(t / 0.32);
-        } else {
-          const ft = t - 0.46;
-          const dropDur = 0.34;
-          if (ft < dropDur) {
-            const u = ft / dropDur;
-            camY = caughtStartCamY - startDrop * (u * u);
-            const dropFwd = 0.14 * smooth01(u);
-            camX = caughtStartCamX + dirX * dropFwd * 0.35;
-            camZ = caughtStartCamZ + dirZ * dropFwd * 0.35;
-          } else {
-            const bt = ft - dropDur;
-            const bounce = Math.abs(Math.sin(bt * 10.5)) * 0.055 * Math.exp(-bt * 6.8);
-            camY = caughtFloorY + bounce;
-            camX = caughtStartCamX + dirX * 0.05;
-            camZ = caughtStartCamZ + dirZ * 0.05;
-          }
-          lookTargetY = THREE.MathUtils.lerp(caughtAttackerY + 0.38, caughtAttackerY + 1.05, smooth01((ft - 0.22) / 0.36));
-        }
-        if (t >= 0.46 && t < 0.78) {
-          const p = Math.sin(((t - 0.46) / 0.32) * Math.PI);
-          impactPitch = -0.44 * p;
-          impactRoll = caughtImpactSide * 0.13 * p;
-        }
-        collapseRoll = t > 0.52 ? caughtImpactSide * 0.24 * easeOutCubic((t - 0.52) / 0.44) : 0;
-        floorUpTilt = t > 0.74 ? 0.18 * smooth01((t - 0.74) / 0.42) : 0;
-        const h1 = t >= 0.46 && t < 0.76 ? Math.pow(1 - (t - 0.46) / 0.30, 1.8) : 0;
-        const h2 = t >= 0.80 && t < 1.06 ? Math.pow(1 - (t - 0.80) / 0.26, 1.8) : 0;
-        shakeAmp = h1 * 0.09 + h2 * 0.04;
-      } else if (variant === 'uppercut') {
-        if (t < 0.42) {
-          camY = caughtStartCamY;
-          lookTargetY = caughtAttackerEyeY - 0.08 * smooth01(t / 0.30);
-        } else {
-          const ft = t - 0.42;
-          const dropDur = 0.60;
-          if (ft < dropDur) {
-            const u = ft / dropDur;
-            const arc = Math.sin(u * Math.PI) * 0.11;
-            const dropFrac = Math.pow(u, 2.2);
-            camY = caughtStartCamY + arc - startDrop * dropFrac;
-            const back = 0.34 * easeOutCubic(u);
-            camX = caughtStartCamX - dirX * back;
-            camZ = caughtStartCamZ - dirZ * back;
-          } else {
-            const bt = ft - dropDur;
-            const bounce = Math.abs(Math.sin(bt * 8.2)) * 0.075 * Math.exp(-bt * 5.6);
-            camY = caughtFloorY + bounce;
-            const slide = smooth01(bt / 0.42);
-            camX = caughtStartCamX - dirX * (0.34 + slide * 0.08);
-            camZ = caughtStartCamZ - dirZ * (0.34 + slide * 0.08);
-          }
-          lookTargetY = caughtAttackerEyeY + 0.15;
-        }
-        if (t >= 0.42 && t < 0.82) {
-          const p = Math.sin(((t - 0.42) / 0.40) * Math.PI);
-          impactPitch = 0.54 * p;
-          impactYaw = caughtImpactSide * 0.24 * p;
-          impactRoll = -caughtImpactSide * 0.32 * p;
-        }
-        collapseRoll = t > 0.54 ? -caughtImpactSide * 0.88 * easeOutCubic((t - 0.54) / 0.60) : 0;
-        floorUpTilt = t > 0.80 ? 0.40 * smooth01((t - 0.80) / 0.46) : 0;
-        const h1 = t >= 0.42 && t < 0.72 ? Math.pow(1 - (t - 0.42) / 0.30, 1.8) : 0;
-        const h2 = t >= 1.02 && t < 1.26 ? Math.pow(1 - (t - 1.02) / 0.24, 1.8) : 0;
-        shakeAmp = h1 * 0.08 + h2 * 0.045;
-      } else if (variant === 'rush') {
-        if (t < 0.30) {
-          camY = caughtStartCamY;
-          lookTargetY = caughtAttackerEyeY;
-        } else if (t < 0.88) {
-          const kneel = easeOutCubic((t - 0.30) / 0.32);
-          camY = caughtStartCamY - startDrop * 0.46 * kneel;
-          const back = 0.20 * kneel;
-          camX = caughtStartCamX - dirX * back;
-          camZ = caughtStartCamZ - dirZ * back;
-          lookTargetY = caughtAttackerEyeY;
-        } else {
-          const ft = t - 0.88;
-          const kneelY = caughtStartCamY - startDrop * 0.46;
-          const dropDur = 0.40;
-          if (ft < dropDur) {
-            const u = ft / dropDur;
-            camY = kneelY - (kneelY - caughtFloorY) * (u * u);
-            const back = 0.20 + 0.18 * easeOutCubic(u);
-            camX = caughtStartCamX - dirX * back;
-            camZ = caughtStartCamZ - dirZ * back;
-          } else {
-            const bt = ft - dropDur;
-            const bounce = Math.abs(Math.sin(bt * 9.0)) * 0.06 * Math.exp(-bt * 6.0);
-            camY = caughtFloorY + bounce;
-            const slide = smooth01(bt / 0.42);
-            camX = caughtStartCamX - dirX * (0.38 + slide * 0.06);
-            camZ = caughtStartCamZ - dirZ * (0.38 + slide * 0.06);
-          }
-          lookTargetY = THREE.MathUtils.lerp(caughtAttackerEyeY - 0.1, caughtAttackerY + 0.92, smooth01((ft - 0.26) / 0.36));
-        }
-        if (t >= 0.30 && t < 0.56) {
-          const p = Math.sin(((t - 0.30) / 0.26) * Math.PI);
-          impactPitch = -0.20 * p;
-          impactRoll = -caughtImpactSide * 0.16 * p;
-        } else if (t >= 0.88 && t < 1.22) {
-          const p = Math.sin(((t - 0.88) / 0.34) * Math.PI);
-          impactYaw = -caughtImpactSide * 0.38 * p;
-          impactPitch = -0.17 * p;
-          impactRoll = caughtImpactSide * 0.48 * p;
-        }
-        collapseRoll =
-          t > 0.92
-            ? THREE.MathUtils.lerp(
-                -caughtImpactSide * 0.10,
-                caughtImpactSide * 1.22,
-                easeOutCubic((t - 0.92) / 0.54),
-              )
-            : t > 0.34
-              ? -caughtImpactSide * 0.10 * smooth01((t - 0.34) / 0.24)
-              : 0;
-        floorUpTilt = t > 1.26 ? 0.12 * smooth01((t - 1.26) / 0.44) : 0;
-        const h1 = t >= 0.30 && t < 0.54 ? Math.pow(1 - (t - 0.30) / 0.24, 1.8) : 0;
-        const h2 = t >= 0.88 && t < 1.18 ? Math.pow(1 - (t - 0.88) / 0.30, 1.8) : 0;
-        const h3 = t >= 1.28 && t < 1.52 ? Math.pow(1 - (t - 1.28) / 0.24, 1.8) : 0;
-        shakeAmp = h1 * 0.055 + h2 * 0.09 + h3 * 0.035;
-      } else {
-        // Default: smooth Granny forehand sideswing synced to 0.42s impact
-        if (t < 0.42) {
-          camY = caughtStartCamY;
-        } else {
-          const ft = Math.max(0, t - 0.42);
-          const dropDur = 0.48;
-          if (ft < dropDur) {
-            const u = ft / dropDur;
-            const dropFrac = u * u * (0.4 + 0.6 * u);
-            camY = caughtStartCamY - startDrop * dropFrac;
-            const stumble = 0.28 * easeOutCubic(u);
-            camX = caughtStartCamX - dirX * stumble;
-            camZ = caughtStartCamZ - dirZ * stumble;
-          } else {
-            const bt = ft - dropDur;
-            const bounce = Math.abs(Math.sin(bt * 9.0)) * 0.065 * Math.exp(-bt * 6.0);
-            camY = caughtFloorY + bounce;
-            const slide = smooth01(bt / 0.45);
-            camX = caughtStartCamX - dirX * (0.28 + slide * 0.08);
-            camZ = caughtStartCamZ - dirZ * (0.28 + slide * 0.08);
-          }
-        }
-        lookTargetY = THREE.MathUtils.lerp(
-          caughtAttackerEyeY - 0.08 * smooth01((t - 0.42) / 0.40),
-          caughtAttackerY + 0.92,
-          smooth01((t - 0.80) / 0.36),
-        );
-        if (t >= 0.42 && t < 0.74) {
-          const p = Math.sin(((t - 0.42) / 0.32) * Math.PI);
-          impactYaw = -caughtImpactSide * 0.36 * p;
-          impactPitch = -0.17 * p;
-          impactRoll = caughtImpactSide * 0.46 * p;
-        }
-        collapseRoll = t > 0.50 ? caughtImpactSide * 1.18 * easeOutCubic((t - 0.50) / 0.58) : 0;
-        floorUpTilt = t > 0.86 ? 0.10 * smooth01((t - 0.86) / 0.45) : 0;
-        const h1 = t >= 0.42 && t < 0.72 ? Math.pow(1 - (t - 0.42) / 0.30, 1.8) : 0;
-        const h2 = t >= 0.88 && t < 1.12 ? Math.pow(1 - (t - 0.88) / 0.24, 1.8) : 0;
-        shakeAmp = h1 * 0.08 + h2 * 0.035;
-      }
-
-      camera.position.set(camX, camY, camZ);
-      const lookEase = caughtPull ? 1 : easeOutCubic(t / 0.18);
-      caughtTargetPos.set(caughtAttackerX, lookTargetY, caughtAttackerZ);
-      caughtLookMat.lookAt(camera.position, caughtTargetPos, caughtUp);
-      caughtTargetQuat.setFromRotationMatrix(caughtLookMat);
-      camera.quaternion.copy(caughtStartQuat).slerp(caughtTargetQuat, lookEase);
-
-      // Weighty damped dual-sine impact jolt (smooth instead of choppy 64 rad/s noise)
-      const shakeX = shakeAmp > 0 ? (Math.cos(t * 28) * 0.7 + Math.cos(t * 41) * 0.3) * shakeAmp * 0.65 : 0;
-      const shakeZ = shakeAmp > 0 ? (Math.sin(t * 31) * 0.7 + Math.sin(t * 46) * 0.3) * shakeAmp : 0;
-      const dizzyBreath = t > fallStartT + 0.55 ? Math.sin(t * 2.0) * 0.015 : 0;
-
-      caughtEulerOffset.set(
-        impactPitch + shakeX + floorUpTilt + dizzyBreath * 0.5,
-        impactYaw,
-        collapseRoll + impactRoll + shakeZ + dizzyBreath,
-      );
-      caughtOffsetQuat.setFromEuler(caughtEulerOffset);
-      camera.quaternion.multiply(caughtOffsetQuat);
-
-      // Dread zoom during windup, smooth wide release on impact
-      const targetFov =
-        variant === 'underbed'
-          ? t < 0.56
-            ? Math.max(40, CONTROLLER_CONSTANTS.FOV - 14)
-            : t < 0.86
-              ? CONTROLLER_CONSTANTS.FOV + 9
-              : CONTROLLER_CONSTANTS.FOV + 3
-          : t < fallStartT
-            ? Math.max(44, CONTROLLER_CONSTANTS.FOV - 9)
-            : t < fallStartT + 0.40
-              ? CONTROLLER_CONSTANTS.FOV + 12
-              : CONTROLLER_CONSTANTS.FOV + 4;
-      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-cdt * 10.5));
-      camera.updateProjectionMatrix();
-
       renderer.clear();
       renderer.render(scene, camera);
-
-      if (isSoftwareGl) {
-        cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
-      } else {
-        cancelScheduledDraw = null;
-        frameId = requestAnimationFrame(tick);
-      }
+      scheduleNextFrame();
       return;
     }
 
@@ -1009,7 +402,7 @@ export function createWorldEngine(
 
     const holdPrimaryForHide =
       playerPose.isHidden &&
-      hideStandPose.has(enemyAI) &&
+      hideCheck.isHoldingAi(enemyAI) &&
       lastAiSnapshot !== null &&
       enemyAI.isEnabled() &&
       !enemyAI.isGhostMode();
@@ -1046,566 +439,78 @@ export function createWorldEngine(
     const attackerEyeHeight = liveAiCfg.eyeHeight;
     const attackerMeshRef: EnemyMeshHandle | null = attackerSnap ? enemyMesh : null;
 
-    // Witness tracking: record if any enabled, non-ghost AI literally sees the player climbing into a hiding spot
-    // (works from patrol, search, OR chase, and survives the final frames when the closing door/bed blocks LOS).
     const isHideAnimating =
       state.isLockerAnimating ||
       state.isCabinetAnimating ||
       state.isBedAnimating ||
       state.isChestAnimating;
-    const checkWitnessHide = (
-      ai: EnemyAIController,
-      snap: EnemyAISnapshot,
-      eyeH: number,
-      fovCos: number,
-      sightRange: number,
-    ) => {
-      if (!snap.enabled || snap.ghostMode) {
-        sawHideMemory.delete(ai);
-        hideWaitTimer.delete(ai);
-        hideWaitTarget.delete(ai);
-        hideStandPose.delete(ai);
-        hideFakeCheckCooldown.delete(ai);
-        hideLeavePose.delete(ai);
-        return;
-      }
-      if (isHideAnimating) {
-        const dx = camera.position.x - snap.x;
-        const dz = camera.position.z - snap.z;
-        const dist = Math.hypot(dx, dz);
-        let canSenseAngle = false;
-        if (Math.abs(playerPose.feetY - snap.y) <= 1.8) {
-          if (snap.state === 'chase' && dist <= 7.5) {
-            canSenseAngle = true;
-          } else if (dist <= sightRange) {
-            const invD = dist > 1e-4 ? 1 / dist : 0;
-            const lookX = Math.sin(snap.gazeYaw);
-            const lookZ = Math.cos(snap.gazeYaw);
-            const dot = dx * invD * lookX + dz * invD * lookZ;
-            canSenseAngle = dot >= fovCos || dist <= 1.4;
-          }
-        }
-        // Require true 3D LOS, checking rim clearance on low chest/crate so walls don't blind AI watching you climb in
-        const chestAnimSpot = state.isChestAnimating
-          ? controller.getActiveHideSpotInfo(snap.x, snap.z, camera.position.x, camera.position.z, true)
-          : null;
-        const losDirect = hasLineOfSight3D(
-          snap.x,
-          snap.y + eyeH,
-          snap.z,
-          camera.position.x,
-          camera.position.y,
-          camera.position.z,
-          built.colliders,
-          attackLosScratch,
-        );
-        const losChestRim =
-          !losDirect &&
-          chestAnimSpot &&
-          chestAnimSpot.kind === 'chest' &&
-          hasLineOfSight3D(
-            snap.x,
-            snap.y + eyeH,
-            snap.z,
-            chestAnimSpot.faceX,
-            chestAnimSpot.floorY + 1.08,
-            chestAnimSpot.faceZ,
-            built.colliders,
-            attackLosScratch,
-          );
-        const witnessed = canSenseAngle && (losDirect || Boolean(losChestRim));
-        if (witnessed) {
-          sawHideMemory.set(ai, 15.0);
-          if (snap.state === 'patrol') {
-            ai.alertToNoise(playerPose.posX, playerPose.posZ, {
-              y: playerPose.feetY,
-              radius: 30,
-              loudness: 1.0,
-              kind: 'custom',
-            });
-          }
-        }
-      } else if (playerPose.isHidden) {
-        const dtClamped = Math.min(Math.max(dt, 0), 0.05);
-        // Keep witness memory alive while standing right beside the spot during the suspense pause
-        if (hideStandPose.get(ai)?.witnessed) {
-          sawHideMemory.set(ai, Math.max(sawHideMemory.get(ai) ?? 0, 2.5));
-        } else {
-          const rem = sawHideMemory.get(ai);
-          if (rem !== undefined) {
-            const next = rem - dtClamped;
-            if (next <= 0) sawHideMemory.delete(ai);
-            else sawHideMemory.set(ai, next);
-          }
-        }
-        const cd = hideFakeCheckCooldown.get(ai);
-        if (cd !== undefined) {
-          const nextCd = cd - dtClamped;
-          if (nextCd <= 0) hideFakeCheckCooldown.delete(ai);
-          else hideFakeCheckCooldown.set(ai, nextCd);
-        }
-        const pn = hidePathNudge.get(ai);
-        if (pn !== undefined) {
-          const nextPn = pn - dtClamped;
-          if (nextPn <= 0) hidePathNudge.delete(ai);
-          else hidePathNudge.set(ai, nextPn);
-        }
-      } else {
-        sawHideMemory.delete(ai);
-        hideWaitTimer.delete(ai);
-        hideWaitTarget.delete(ai);
-        hideStandPose.delete(ai);
-        hideFakeCheckCooldown.delete(ai);
-        hideLeavePose.delete(ai);
-        hidePathNudge.delete(ai);
-      }
-    };
 
-    checkWitnessHide(
+    hideCheck.checkWitnessHide(
       enemyAI,
       aiSnapshot,
       liveAiCfg.eyeHeight,
       Math.cos(liveAiCfg.fovHalfAngleRad),
       liveAiCfg.sightRangeStand,
+      isHideAnimating,
+      state,
+      playerPose,
+      controller,
+      camera,
+      built.colliders,
+      attackLosScratch,
+      dt,
     );
 
-    // Pull-out & fake-out check: AI navigates around hiding spots (no clipping!), walks cleanly
-    // onto the front spot facing in, holds a dramatic anxious 2.4–4.6s stare with creeping lean,
-    // crooked head-tilts, breathing, and twitching bat, then either grabs you or turns and leaves.
-    let activeStandAnxiety = 0;
-    let activeStandTime = 0;
+    hideCheck.activeStandAnxiety = 0;
+    hideCheck.activeStandTime = 0;
     if (playerPose.isHidden && !attackerSnap) {
-      const HIDE_ENGAGE_RANGE = 1.65;
-      const stepDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
-
-      const evaluatePullSnap = (
-        ai: EnemyAIController,
-        snap: EnemyAISnapshot,
-        mesh: EnemyMeshHandle,
-      ): {
-        snap: EnemyAISnapshot;
-        standX: number;
-        standZ: number;
-        spot: NonNullable<ReturnType<typeof controller.getActiveHideSpotInfo>>;
-      } | null => {
-        if (!snap.enabled || snap.ghostMode || Math.abs(playerPose.feetY - snap.y) > 1.25) {
-          hideWaitTimer.delete(ai);
-          hideWaitTarget.delete(ai);
-          hideStandPose.delete(ai);
-          hideLeavePose.delete(ai);
-          hidePathNudge.delete(ai);
-          mesh.root.rotation.x = 0;
-          mesh.root.rotation.z = 0;
-          return null;
-        }
-
-        // Smooth blend-back when leaving after a non-witnessed fake check so she turns and walks off naturally
-        const leaving = hideLeavePose.get(ai);
-        if (leaving) {
-          leaving.timer += stepDt;
-          const relax = 1 - Math.exp(-stepDt * 5.2);
-          leaving.leanX += (0 - leaving.leanX) * relax;
-          leaving.rollZ += (0 - leaving.rollZ) * relax;
-          if (leaving.syncRootOnly) {
-            if (
-              leaving.timer >= 1.0 ||
-              (Math.abs(leaving.leanX) < 0.002 && Math.abs(leaving.rollZ) < 0.002)
-            ) {
-              hideLeavePose.delete(ai);
-              mesh.root.rotation.x = 0;
-              mesh.root.rotation.z = 0;
-            } else {
-              mesh.root.rotation.order = 'YXZ';
-              mesh.root.rotation.x = leaving.leanX;
-              mesh.root.rotation.z = leaving.rollZ;
-            }
-            return null;
-          }
-          const dx = snap.x - leaving.x;
-          const dz = snap.z - leaving.z;
-          const rem = Math.hypot(dx, dz);
-          const clearLow = hasLineOfSight3D(
-            leaving.x,
-            leaving.y + 0.35,
-            leaving.z,
-            snap.x,
-            snap.y + 0.35,
-            snap.z,
-            built.colliders,
-            attackLosScratch,
-          );
-          const clearMid = hasLineOfSight3D(
-            leaving.x,
-            leaving.y + 1.0,
-            leaving.z,
-            snap.x,
-            snap.y + 1.0,
-            snap.z,
-            built.colliders,
-            attackLosScratch,
-          );
-          if (rem <= 0.14 || leaving.timer >= 1.25 || (!clearLow && !clearMid)) {
-            hideLeavePose.delete(ai);
-            mesh.root.rotation.x = 0;
-            mesh.root.rotation.z = 0;
-          } else {
-            const speed = Math.min(1.42, 0.55 + rem * 1.4);
-            const move = Math.min(rem, speed * stepDt);
-            leaving.x += (dx / rem) * move;
-            leaving.z += (dz / rem) * move;
-            leaving.y += (snap.y - leaving.y) * Math.min(1, stepDt * 6);
-            const awayYaw = Math.atan2(dx, dz);
-            let dyaw = awayYaw - leaving.yaw;
-            while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-            while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-            leaving.yaw += dyaw * (1 - Math.exp(-stepDt * 4.8));
-            const bobFade = Math.min(1, leaving.timer / 0.28) * Math.min(1, rem / 0.25);
-            const walkBob = Math.abs(Math.sin(leaving.timer * 6.8)) * 0.018 * bobFade;
-            mesh.setPose(
-              leaving.x,
-              leaving.y + walkBob,
-              leaving.z,
-              leaving.yaw,
-              snap.state === 'chase' ? 'chase' : snap.state === 'search' ? 'search' : 'patrol',
-              0,
-              0,
-              0,
-              0,
-              0,
-              0,
-              0,
-              0,
-              false,
-            );
-            mesh.root.rotation.order = 'YXZ';
-            mesh.root.rotation.x = leaving.leanX;
-            mesh.root.rotation.z = leaving.rollZ;
-            const traits = ai.getTraits();
-            mesh.setFovVisible(!(traits.blind || traits.hideFov));
-          }
-          return null;
-        }
-
-        const spot = controller.getActiveHideSpotInfo(
-          snap.x,
-          snap.z,
-          camera.position.x,
-          camera.position.z,
-        );
-        if (!spot) {
-          hideWaitTimer.delete(ai);
-          hideWaitTarget.delete(ai);
-          hideStandPose.delete(ai);
-          mesh.root.rotation.x = 0;
-          mesh.root.rotation.z = 0;
-          return null;
-        }
-
-        const witnessedNow = (sawHideMemory.get(ai) ?? 0) > 0;
-        const existing = hideStandPose.get(ai);
-        if (existing && witnessedNow) {
-          existing.witnessed = true;
-        }
-
-        const canFakeCheck =
-          !witnessedNow &&
-          (hideFakeCheckCooldown.get(ai) ?? 0) <= 0 &&
-          (snap.state === 'search' || snap.state === 'chase');
-
-        if (!existing && !witnessedNow && !canFakeCheck) {
-          return null;
-        }
-
-        const distToStand = Math.hypot(spot.standX - snap.x, spot.standZ - snap.z);
-        const engageRange = witnessedNow ? 2.05 : HIDE_ENGAGE_RANGE;
-        if (!existing) {
-          // Verify she is genuinely on the FRONT side with clear low & mid LOS so she NEVER clips
-          // straight through a locker, cabinet, chest, bed, or wall to reach the standing spot.
-          // Measure against faceX/faceZ (not only standX/standZ) so standing slightly closer to
-          // a closed locker/cabinet door never rejects her and leaves her frozen outside.
-          const frontDot = (snap.x - spot.standX) * spot.outX + (snap.z - spot.standZ) * spot.outZ;
-          const frontFromFace = (snap.x - spot.faceX) * spot.outX + (snap.z - spot.faceZ) * spot.outZ;
-          const onFrontSide =
-            spot.kind === 'bed'
-              ? frontDot >= (witnessedNow ? -0.45 : -0.25)
-              : frontFromFace >= 0.25 && frontDot >= (witnessedNow ? -0.78 : -0.60);
-          const clearLow = hasLineOfSight3D(
-            snap.x,
-            snap.y + 0.35,
-            snap.z,
-            spot.standX,
-            spot.floorY + 0.35,
-            spot.standZ,
-            built.colliders,
-            attackLosScratch,
-          );
-          const clearMid = hasLineOfSight3D(
-            snap.x,
-            snap.y + 1.0,
-            snap.z,
-            spot.standX,
-            spot.floorY + 1.0,
-            spot.standZ,
-            built.colliders,
-            attackLosScratch,
-          );
-          if (!onFrontSide || !clearLow || !clearMid || distToStand > engageRange) {
-            // Guide her real A* pathfinding around corners/furniture toward the front standing spot
-            if (distToStand <= 5.5 && (hidePathNudge.get(ai) ?? 0) <= 0) {
-              hidePathNudge.set(ai, 1.05);
-              ai.alertToNoise(spot.standX, spot.standZ, {
-                y: spot.floorY,
-                radius: 30,
-                loudness: 1.0,
-                kind: 'custom',
-              });
-            }
-            return null;
-          }
-        }
-
-        const pose = existing ?? {
-          x: snap.x,
-          z: snap.z,
-          yaw: snap.yaw,
-          arrived: false,
-          witnessed: witnessedNow,
-          headYaw: 0,
-          headRoll: 0,
-          leanX: 0,
-          shock: 0,
-          bobPhase: 0,
-          bobAmp: 0,
-          settleBlend: 0,
-        };
-        if (!existing) {
-          hideStandPose.set(ai, pose);
-        }
-
-        // Smooth ease-out creeping approach onto the front standing spot (no hard stop or bob pop!)
-        const toX = spot.standX - pose.x;
-        const toZ = spot.standZ - pose.z;
-        const rem = Math.hypot(toX, toZ);
-        let speedNow = 0;
-        if (rem > 0.035) {
-          speedNow = Math.min(1.52, Math.max(0.28, rem * 3.0));
-          const move = Math.min(rem, speedNow * stepDt);
-          pose.x += (toX / rem) * move;
-          pose.z += (toZ / rem) * move;
-          pose.arrived = rem <= 0.09;
-        } else {
-          pose.x += (spot.standX - pose.x) * (1 - Math.exp(-stepDt * 12));
-          pose.z += (spot.standZ - pose.z) * (1 - Math.exp(-stepDt * 12));
-          pose.arrived = true;
-        }
-        const targetBobAmp = Math.min(1, speedNow / 1.15) * 0.020;
-        pose.bobAmp += (targetBobAmp - pose.bobAmp) * (1 - Math.exp(-stepDt * 9));
-        pose.bobPhase += stepDt * (4.2 + speedNow * 2.4);
-        const walkBob = Math.abs(Math.sin(pose.bobPhase)) * pose.bobAmp;
-
-        const faceYaw = Math.atan2(spot.faceX - pose.x, spot.faceZ - pose.z);
-        const walkYaw = rem > 0.22 ? Math.atan2(toX, toZ) : faceYaw;
-        const yawBlend = Math.max(0, Math.min(1, (rem - 0.16) / 0.26));
-        const sinT = Math.sin(faceYaw) * (1 - yawBlend) + Math.sin(walkYaw) * yawBlend;
-        const cosT = Math.cos(faceYaw) * (1 - yawBlend) + Math.cos(walkYaw) * yawBlend;
-        const targetYaw = Math.atan2(sinT, cosT);
-        let dyaw = targetYaw - pose.yaw;
-        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-        pose.yaw += dyaw * (1 - Math.exp(-stepDt * (pose.arrived ? 5.2 : 6.5)));
-
-        const waitElapsed = hideWaitTimer.get(ai) ?? 0;
-        const targetDelayForPose = hideWaitTarget.get(ai) ?? 3.5;
-        const progress = pose.arrived ? Math.min(1, waitElapsed / Math.max(1, targetDelayForPose)) : 0;
-        const settleRate = 1 - Math.exp(-stepDt * 5.8);
-        pose.settleBlend += ((pose.arrived ? 1 : 0) - pose.settleBlend) * settleRate;
-
-        // Smooth C1-continuous eerie scan choreography (zero sudden snaps or sloppy full-body jitter)
-        const smooth01 = (v: number) => {
-          const c = Math.max(0, Math.min(1, v));
-          return c * c * (3 - 2 * c);
-        };
-        let desiredHeadYaw = 0;
-        let desiredHeadRoll = 0;
-        let desiredLeanX = 0;
-        let desiredShock = 0;
-        if (pose.arrived) {
-          const lookLeft = smooth01((waitElapsed - 0.45) / 0.36) * (1 - smooth01((waitElapsed - 1.25) / 0.34));
-          const lookRight = smooth01((waitElapsed - 1.65) / 0.36) * (1 - smooth01((waitElapsed - 2.45) / 0.34));
-          const lockOn = smooth01((waitElapsed - 2.55) / 0.48);
-          desiredHeadYaw = -0.24 * lookLeft + 0.26 * lookRight;
-          desiredHeadRoll = 0.048 * lookLeft - 0.052 * lookRight + 0.026 * lockOn;
-          desiredLeanX = (spot.kind === 'chest' ? 0.11 : 0.085) * smooth01(waitElapsed / 1.4) + 0.045 * lockOn;
-          desiredShock = 0.35 * (1 - lookLeft) * (1 - lookRight) * smooth01(waitElapsed / 0.9) + 0.55 * lockOn;
-          if (progress > activeStandAnxiety) {
-            activeStandAnxiety = progress;
-            activeStandTime = waitElapsed;
-          }
-        }
-        const headLerp = 1 - Math.exp(-stepDt * 5.5);
-        pose.headYaw += (desiredHeadYaw - pose.headYaw) * headLerp;
-        pose.headRoll += (desiredHeadRoll - pose.headRoll) * headLerp;
-        pose.leanX += (desiredLeanX - pose.leanX) * (1 - Math.exp(-stepDt * 3.8));
-        pose.shock += (desiredShock - pose.shock) * headLerp;
-
-        const breathY = pose.settleBlend * Math.sin(waitElapsed * 2.2) * 0.011;
-        const eyePitch =
-          spot.kind === 'bed'
-            ? 0.24 + 0.06 * progress
-            : spot.kind === 'chest'
-              ? 0.18 + 0.06 * progress
-              : 0.04 + 0.04 * progress;
-
-        mesh.setPose(
-          pose.x,
-          spot.floorY + walkBob + breathY,
-          pose.z,
-          pose.yaw,
-          'search',
-          pose.headYaw,
-          eyePitch,
-          0,
-          1.0,
-          1.0,
-          pose.shock,
-          0.45 + 0.30 * progress,
-          0,
-          pose.arrived && progress > 0.58,
-        );
-        mesh.root.rotation.order = 'YXZ';
-        mesh.root.rotation.x = pose.leanX;
-        mesh.root.rotation.z = pose.headRoll;
-        mesh.setFovVisible(false);
-        // Keep the logical AI body parked at the exact standing pose so it never walks away or teleports home
-        ai.syncPose?.(pose.x, spot.floorY, pose.z, pose.yaw);
-
-        // Only start the suspense countdown ONCE she has arrived squarely in front of the spot
-        if (!pose.arrived) {
-          return null;
-        }
-        let targetDelay = hideWaitTarget.get(ai);
-        if (targetDelay === undefined) {
-          targetDelay = 2.4 + Math.random() * 2.0;
-          hideWaitTarget.set(ai, targetDelay);
-          hideWaitTimer.set(ai, 0);
-        }
-        const nextWait = waitElapsed + stepDt;
-        hideWaitTimer.set(ai, nextWait);
-        if (nextWait >= targetDelay) {
-          if (pose.witnessed) {
-            return { snap, standX: pose.x, standZ: pose.z, spot };
-          }
-          // She didn't see you hide: pause ended, smoothly turn around and leave from this exact spot
-          const syncedLeave = Boolean(ai.finishHidingCheck);
-          if (syncedLeave) {
-            ai.finishHidingCheck!(pose.x, spot.floorY, pose.z, pose.yaw);
-          }
-          hideLeavePose.set(ai, {
-            x: pose.x,
-            y: spot.floorY,
-            z: pose.z,
-            yaw: pose.yaw,
-            timer: 0,
-            leanX: pose.leanX,
-            rollZ: pose.headRoll,
-            syncRootOnly: syncedLeave,
-          });
-          hideStandPose.delete(ai);
-          hideWaitTimer.delete(ai);
-          hideWaitTarget.delete(ai);
-          hideFakeCheckCooldown.set(ai, 12.0);
-          const traits = ai.getTraits();
-          mesh.setFovVisible(!(traits.blind || traits.hideFov));
-        }
-        return null;
-      };
-
-      const pullResult = evaluatePullSnap(enemyAI, aiSnapshot, enemyMesh);
-      const pullerEye = liveAiCfg.eyeHeight;
-      const pullerMesh: EnemyMeshHandle | null = pullResult ? enemyMesh : null;
+      const pullResult = hideCheck.evaluatePullSnap(
+        enemyAI,
+        aiSnapshot,
+        enemyMesh,
+        playerPose,
+        controller,
+        camera,
+        built.colliders,
+        attackLosScratch,
+        dt,
+      );
       if (pullResult) {
-        const { snap: puller, standX, standZ, spot } = pullResult;
-        const standingPose = hideStandPose.get(enemyAI);
-        caughtAttackerStartRotX = standingPose?.leanX ?? 0;
-        caughtAttackerStartRotZ = standingPose?.headRoll ?? 0;
+        const { snap: puller, standX, standZ, spot, startRotX, startRotZ } = pullResult;
         if (spot.kind === 'bed') {
-          // Under-bed Granny jumpscare: keep the player low under the bed while she lays down to peek
-          sawHideMemory.clear();
-          hideWaitTimer.clear();
-          hideWaitTarget.clear();
-          hideStandPose.clear();
-          caughtPull = null;
-          caughtProneTargetX = spot.standX;
-          caughtProneTargetZ = spot.standZ;
-
-          isCaught = true;
-          caughtTimer = 0;
-          caughtStartCamX = camera.position.x;
-          caughtStartCamY = spot.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-          caughtStartCamZ = camera.position.z;
-          caughtFloorY = spot.floorY + 0.11;
-          caughtAttackerStartX = standX;
-          caughtAttackerStartZ = standZ;
-          caughtAttackerEndX = standX;
-          caughtAttackerEndZ = standZ;
-          caughtAttackerX = standX;
-          caughtAttackerY = spot.floorY;
-          caughtAttackerEyeY = spot.floorY + 0.30;
-          caughtAttackerZ = standZ;
-          caughtAttackerYaw = Math.atan2(
-            camera.position.x - caughtProneTargetX,
-            camera.position.z - caughtProneTargetZ,
+          hideCheck.clearActiveCheck();
+          caughtSeq.beginUnderbed(
+            spot.standX,
+            spot.standZ,
+            standX,
+            standZ,
+            spot.floorY,
+            enemyMesh,
+            camera,
+            startRotX,
+            startRotZ,
           );
-          caughtAttackerMesh = pullerMesh;
-          caughtVariant = 'underbed';
-          caughtImpactSide = Math.random() < 0.5 ? -1 : 1;
-          caughtStartQuat.copy(camera.quaternion);
-          if (document.pointerLockElement) {
-            document.exitPointerLock();
-          }
         } else {
           const pullData = controller.beginPullOutFromHiding(standX, standZ);
           if (pullData) {
-            sawHideMemory.clear();
-            hideWaitTimer.clear();
-            hideWaitTarget.clear();
-            hideStandPose.clear();
-            caughtPull = {
-              ...pullData,
-              duration: pullData.kind === 'chest' ? 0.62 : 0.54,
-            };
-            isCaught = true;
-            caughtTimer = 0;
-            caughtStartCamX = pullData.endX;
-            caughtStartCamY = pullData.endY;
-            caughtStartCamZ = pullData.endZ;
-            caughtFloorY = pullData.floorY + 0.14;
-            caughtAttackerStartX = standX;
-            caughtAttackerStartZ = standZ;
-            caughtAttackerEndX = pullData.attackerTargetX;
-            caughtAttackerEndZ = pullData.attackerTargetZ;
-            caughtAttackerX = standX;
-            caughtAttackerY = puller.y;
-            caughtAttackerEyeY = puller.y + pullerEye;
-            caughtAttackerZ = standZ;
-            caughtAttackerYaw = Math.atan2(
-              pullData.endX - pullData.attackerTargetX,
-              pullData.endZ - pullData.attackerTargetZ,
+            hideCheck.clearActiveCheck();
+            caughtSeq.beginPullOut(
+              pullData,
+              standX,
+              puller.y,
+              standZ,
+              liveAiCfg.eyeHeight,
+              enemyMesh,
+              camera,
+              startRotX,
+              startRotZ,
             );
-            caughtAttackerMesh = pullerMesh;
-            caughtVariant = pickCaughtVariant();
-            caughtImpactSide = Math.random() < 0.5 ? -1 : 1;
-            caughtStartQuat.copy(camera.quaternion);
-            if (document.pointerLockElement) {
-              document.exitPointerLock();
-            }
           }
         }
       }
     }
 
-    if (!isCaught && attackerSnap && !playerPose.isHidden) {
-      // If player is caught mid-entering/exiting a crate/locker/cabinet/bed, FIRST pull them out!
+    if (!caughtSeq.active && attackerSnap && !playerPose.isHidden) {
       const animSpot = isHideAnimating
         ? controller.getActiveHideSpotInfo(
             attackerSnap.x,
@@ -1628,123 +533,72 @@ export function createWorldEngine(
           attackLosScratch,
         );
       if (losOk) {
-        caughtAttackerStartRotX = attackerMeshRef?.root.rotation.x ?? 0;
-        caughtAttackerStartRotZ = attackerMeshRef?.root.rotation.z ?? 0;
+        const startRotX = attackerMeshRef?.root.rotation.x ?? 0;
+        const startRotZ = attackerMeshRef?.root.rotation.z ?? 0;
         const pullData = animSpot
           ? controller.beginPullOutFromHiding(attackerSnap.x, attackerSnap.z)
           : null;
         if (pullData && pullData.kind !== 'bed') {
-          sawHideMemory.clear();
-          hideWaitTimer.clear();
-          hideWaitTarget.clear();
-          hideStandPose.clear();
-          caughtPull = {
-            ...pullData,
-            duration: pullData.kind === 'chest' ? 0.62 : 0.54,
-          };
-          isCaught = true;
-          caughtTimer = 0;
-          caughtStartCamX = pullData.endX;
-          caughtStartCamY = pullData.endY;
-          caughtStartCamZ = pullData.endZ;
-          caughtFloorY = pullData.floorY + 0.14;
-          caughtAttackerStartX = attackerSnap.x;
-          caughtAttackerStartZ = attackerSnap.z;
-          caughtAttackerEndX = pullData.attackerTargetX;
-          caughtAttackerEndZ = pullData.attackerTargetZ;
-          caughtAttackerX = attackerSnap.x;
-          caughtAttackerY = attackerSnap.y;
-          caughtAttackerEyeY = attackerSnap.y + attackerEyeHeight;
-          caughtAttackerZ = attackerSnap.z;
-          caughtAttackerYaw = Math.atan2(
-            pullData.endX - pullData.attackerTargetX,
-            pullData.endZ - pullData.attackerTargetZ,
+          hideCheck.clearActiveCheck();
+          caughtSeq.beginPullOut(
+            pullData,
+            attackerSnap.x,
+            attackerSnap.y,
+            attackerSnap.z,
+            attackerEyeHeight,
+            attackerMeshRef,
+            camera,
+            startRotX,
+            startRotZ,
           );
-          caughtAttackerMesh = attackerMeshRef;
-          caughtVariant = pickCaughtVariant();
-          caughtImpactSide = Math.random() < 0.5 ? -1 : 1;
-          caughtStartQuat.copy(camera.quaternion);
-          if (document.pointerLockElement) {
-            document.exitPointerLock();
-          }
         } else if (pullData && pullData.kind === 'bed') {
-          sawHideMemory.clear();
-          hideWaitTimer.clear();
-          hideWaitTarget.clear();
-          hideStandPose.clear();
-          caughtPull = null;
-          caughtProneTargetX = attackerSnap.x;
-          caughtProneTargetZ = attackerSnap.z;
-          isCaught = true;
-          caughtTimer = 0;
-          caughtStartCamX = camera.position.x;
-          caughtStartCamY = pullData.floorY + CONTROLLER_CONSTANTS.BED_EYE_HEIGHT;
-          caughtStartCamZ = camera.position.z;
-          caughtFloorY = pullData.floorY + 0.11;
-          caughtAttackerStartX = attackerSnap.x;
-          caughtAttackerStartZ = attackerSnap.z;
-          caughtAttackerEndX = attackerSnap.x;
-          caughtAttackerEndZ = attackerSnap.z;
-          caughtAttackerX = attackerSnap.x;
-          caughtAttackerY = pullData.floorY;
-          caughtAttackerEyeY = pullData.floorY + 0.30;
-          caughtAttackerZ = attackerSnap.z;
-          caughtAttackerYaw = Math.atan2(
-            camera.position.x - attackerSnap.x,
-            camera.position.z - attackerSnap.z,
+          hideCheck.clearActiveCheck();
+          caughtSeq.beginUnderbed(
+            attackerSnap.x,
+            attackerSnap.z,
+            attackerSnap.x,
+            attackerSnap.z,
+            pullData.floorY,
+            attackerMeshRef,
+            camera,
+            startRotX,
+            startRotZ,
           );
-          caughtAttackerMesh = attackerMeshRef;
-          caughtVariant = 'underbed';
-          caughtImpactSide = Math.random() < 0.5 ? -1 : 1;
-          caughtStartQuat.copy(camera.quaternion);
-          if (document.pointerLockElement) {
-            document.exitPointerLock();
-          }
         } else {
-          caughtPull = null;
-          isCaught = true;
-          caughtTimer = 0;
-          caughtStartCamX = camera.position.x;
-          caughtStartCamY = camera.position.y;
-          caughtStartCamZ = camera.position.z;
-          caughtFloorY = playerPose.feetY + 0.14;
-          caughtAttackerStartX = attackerSnap.x;
-          caughtAttackerStartZ = attackerSnap.z;
-          caughtAttackerEndX = attackerSnap.x;
-          caughtAttackerEndZ = attackerSnap.z;
-          caughtAttackerX = attackerSnap.x;
-          caughtAttackerY = attackerSnap.y;
-          caughtAttackerEyeY = attackerSnap.y + attackerEyeHeight;
-          caughtAttackerZ = attackerSnap.z;
-          caughtAttackerYaw = Math.atan2(
-            camera.position.x - attackerSnap.x,
-            camera.position.z - attackerSnap.z,
+          caughtSeq.beginStanding(
+            attackerSnap.x,
+            attackerSnap.y,
+            attackerSnap.z,
+            attackerEyeHeight,
+            playerPose.feetY,
+            attackerMeshRef,
+            camera,
+            startRotX,
+            startRotZ,
           );
-          caughtAttackerMesh = attackerMeshRef;
-          caughtVariant = pickCaughtVariant();
-          caughtImpactSide = Math.random() < 0.5 ? -1 : 1;
-          caughtStartQuat.copy(camera.quaternion);
-          if (document.pointerLockElement) {
-            document.exitPointerLock();
-          }
         }
       }
     }
 
-    if (!isCaught && playerPose.isHidden && activeStandAnxiety > 0) {
+    if (!caughtSeq.active && playerPose.isHidden && hideCheck.activeStandAnxiety > 0) {
       hideDreadFovActive = true;
-      const eased = activeStandAnxiety * activeStandAnxiety * (3 - 2 * activeStandAnxiety);
-      const lubDub = Math.pow(Math.max(0, Math.sin(activeStandTime * 6.8)), 8) * 2.0;
+      const eased =
+        hideCheck.activeStandAnxiety *
+        hideCheck.activeStandAnxiety *
+        (3 - 2 * hideCheck.activeStandAnxiety);
+      const lubDub = Math.pow(Math.max(0, Math.sin(hideCheck.activeStandTime * 6.8)), 8) * 2.0;
       const targetFov = Math.max(
         34,
         CONTROLLER_CONSTANTS.FOV - (3.5 + 11.5 * eased + lubDub),
       );
-      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.05) * 6.5));
+      camera.fov +=
+        (targetFov - camera.fov) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.05) * 6.5));
       camera.updateProjectionMatrix();
-    } else if (!isCaught) {
+    } else if (!caughtSeq.active) {
       if (hideDreadFovActive) {
         const targetFov = CONTROLLER_CONSTANTS.FOV;
-        camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.05) * 4.2));
+        camera.fov +=
+          (targetFov - camera.fov) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.05) * 4.2));
         if (Math.abs(camera.fov - targetFov) < 0.08) {
           camera.fov = targetFov;
           hideDreadFovActive = false;
@@ -1757,14 +611,14 @@ export function createWorldEngine(
       }
     }
 
-    controller.setChased(anyChasing && !isCaught);
+    controller.setChased(anyChasing && !caughtSeq.active);
     emitAiChange(
       aiSnapshot.enabled,
       highestState,
       anyCanAttack,
       aiSnapshot.ghostMode,
-      isCaught,
-      isCaught ? 'hit' : 'none',
+      caughtSeq.active,
+      caughtSeq.active ? 'hit' : 'none',
     );
 
     const recoveryCount = controller.getItemRecoveryCount();
@@ -1806,12 +660,7 @@ export function createWorldEngine(
       onStateChange({ ...state });
     }
 
-    if (isSoftwareGl) {
-      cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
-    } else {
-      cancelScheduledDraw = null;
-      frameId = requestAnimationFrame(tick);
-    }
+    scheduleNextFrame();
   };
 
   frameId = requestAnimationFrame(tick);
@@ -1829,7 +678,7 @@ export function createWorldEngine(
         enemyAI.getState(),
         false,
         enemyAI.isGhostMode(),
-        isCaught,
+        caughtSeq.active,
         prevCaughtPhase,
       );
     },
@@ -1842,7 +691,7 @@ export function createWorldEngine(
         enemyAI.getState(),
         false,
         enemyAI.isGhostMode(),
-        isCaught,
+        caughtSeq.active,
         prevCaughtPhase,
       );
       return next;
@@ -1855,7 +704,7 @@ export function createWorldEngine(
         enemyAI.getState(),
         false,
         enemyAI.isGhostMode(),
-        isCaught,
+        caughtSeq.active,
         prevCaughtPhase,
       );
     },
@@ -1868,7 +717,7 @@ export function createWorldEngine(
         enemyAI.getState(),
         false,
         next,
-        isCaught,
+        caughtSeq.active,
         prevCaughtPhase,
       );
       return next;

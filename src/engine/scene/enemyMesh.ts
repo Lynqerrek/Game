@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createEnemyFovCone } from './enemyFovCone';
+import { createEnemyWeapon } from './enemyWeapon';
 
 export type EnemyVisualMood = 'idle' | 'patrol' | 'search' | 'chase';
 
@@ -67,115 +69,6 @@ const BEAN_RADIUS = 0.30;
 const BEAN_LENGTH = 1.06;
 const BEAN_CENTER_Y = BEAN_LENGTH * 0.5 + BEAN_RADIUS;
 
-const FOV_VERT = /* glsl */ `
-attribute float aHit;
-varying vec2 vPolar;
-varying float vHit;
-void main() {
-  vPolar = uv;
-  vHit = aHit;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}
-`;
-
-// Smooth radial gradient cone with feathered side edges and delicate leading-arc + side-ray trim
-const FOV_FRAG = /* glsl */ `
-uniform vec3 uColor;
-uniform float uFillAlpha;
-uniform float uEdgeAlpha;
-varying vec2 vPolar; // x = normalized angle [-1..1], y = normalized radius [0..1]
-varying float vHit;  // 0 = open range, 1 = clipped by wall/door
-
-void main() {
-  float ang = abs(vPolar.x);
-  float r = vPolar.y;
-
-  float invR = max(0.0, 1.0 - r);
-  float sqrtInvR = sqrt(invR);
-  float distFade = invR * sqrtInvR;
-  float originFade = smoothstep(0.02, 0.075, r);
-  float sideFeather = 1.0 - smoothstep(0.90, 1.0, ang);
-  float fill = distFade * originFade * sideFeather * uFillAlpha;
-
-  float edgeFade = 1.0 - smoothstep(0.94, 1.0, ang);
-  float sideLine = 0.0;
-  if (ang > 0.958) {
-    sideLine = smoothstep(0.96, 0.992, ang) * (1.0 - smoothstep(0.992, 1.0, ang));
-    sideLine *= originFade * sqrtInvR;
-  }
-
-  // Draw the outer leading arc cleanly in open air, suppress it where clipped flush against a wall
-  float arcLine = 0.0;
-  float crouchBand = 0.0;
-  if (vHit < 0.75) {
-    float openMask = 1.0 - smoothstep(0.25, 0.75, vHit);
-    if (r > 0.97) {
-      arcLine = smoothstep(0.972, 0.990, r) * (1.0 - smoothstep(0.990, 1.0, r));
-      arcLine *= edgeFade * 0.65 * openMask;
-    }
-    // Faint mid-range crouch-sight reference arc (~6.8m / 12.2m = 0.557)
-    float cb = (r - 0.557) * 90.90909;
-    if (cb > -3.0 && cb < 3.0) {
-      crouchBand = exp(-cb * cb) * (1.0 - smoothstep(0.92, 1.0, ang)) * 0.28 * openMask;
-    }
-  }
-
-  // Soft wall-contact edge fade when clipped against solid walls/closed doors
-  float wallEdge = r > 0.928 && vHit > 0.0 ? smoothstep(0.93, 1.0, r) * vHit * 0.35 : 0.0;
-  float alpha = fill + (sideLine + arcLine + crouchBand) * uEdgeAlpha - wallEdge * fill;
-  if (alpha < 0.004) discard;
-  gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 0.45));
-}
-`;
-
-function buildFovSectorGeometry(halfAngleRad: number, radius: number, segments = 128): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const hits: number[] = [];
-  const indices: number[] = [];
-
-  const rings = 8;
-  for (let ri = 0; ri <= rings; ri++) {
-    const tR = ri / rings;
-    const rad = tR * radius;
-    for (let si = 0; si <= segments; si++) {
-      const tA = si / segments;
-      const normA = tA * 2 - 1;
-      const angle = normA * halfAngleRad;
-      positions.push(Math.sin(angle) * rad, 0, Math.cos(angle) * rad);
-      uvs.push(normA, tR);
-      hits.push(0);
-    }
-  }
-
-  // Emit a single symmetric 128-triangle fan from ring 0 to outer ring 8 (8x fewer triangles than 8 rings)
-  // while preserving all 9x129 vertex/attribute slots. Left half anchors on vertex `a` (exact left edge UV),
-  // right half anchors on vertex `b` (exact right edge UV).
-  const stride = segments + 1;
-  const outerOff = rings * stride;
-  const mid = segments >> 1;
-  for (let si = 0; si < segments; si++) {
-    const c = outerOff + si;
-    const d = c + 1;
-    const originIdx = si < mid ? si : si + 1;
-    indices.push(originIdx, c, d);
-  }
-
-  const geom = new THREE.BufferGeometry();
-  const posAttr = new THREE.Float32BufferAttribute(positions, 3);
-  posAttr.setUsage(THREE.DynamicDrawUsage);
-  const hitAttr = new THREE.Float32BufferAttribute(hits, 1);
-  hitAttr.setUsage(THREE.DynamicDrawUsage);
-  geom.setAttribute('position', posAttr);
-  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geom.setAttribute('aHit', hitAttr);
-  geom.setIndex(indices);
-  geom.computeVertexNormals();
-  // Lock bounding sphere to full unclipped sector so Three.js frustum culling stays conservative without recomputes
-  geom.computeBoundingSphere();
-  return geom;
-}
-
 /**
  * Simple capsule enemy figure keeping the original sleek dark-socket eye silhouette,
  * enriched with flush curved socket rims, layered anatomical eyeballs (aged sclera,
@@ -227,68 +120,8 @@ export function buildEnemyMesh(
   root.add(bean);
 
   // Granny-style weathered wooden baseball bat held on her right side (+Z forward, -X right)
-  const weaponPivot = new THREE.Group();
-  weaponPivot.name = 'EnemyWeaponPivot';
-  weaponPivot.rotation.order = 'YXZ';
-  weaponPivot.position.set(-0.34, 0.96, 0.14);
-  root.add(weaponPivot);
-
-  const batProfile = [
-    new THREE.Vector2(0.002, -0.06),
-    new THREE.Vector2(0.028, -0.055),
-    new THREE.Vector2(0.030, -0.035),
-    new THREE.Vector2(0.017, -0.015),
-    new THREE.Vector2(0.018, 0.22),
-    new THREE.Vector2(0.023, 0.36),
-    new THREE.Vector2(0.034, 0.56),
-    new THREE.Vector2(0.044, 0.72),
-    new THREE.Vector2(0.046, 0.86),
-    new THREE.Vector2(0.040, 0.92),
-    new THREE.Vector2(0.022, 0.95),
-    new THREE.Vector2(0.002, 0.96),
-  ];
-  const batGeom = new THREE.LatheGeometry(batProfile, 14);
-  const batMat = new THREE.MeshStandardMaterial({
-    color: 0x6e4f34,
-    roughness: 0.74,
-    metalness: 0.04,
-  });
-  const batMesh = new THREE.Mesh(batGeom, batMat);
-  batMesh.name = 'EnemyWeaponBat';
-  batMesh.castShadow = false;
-  batMesh.receiveShadow = false;
-  weaponPivot.add(batMesh);
-
-  // Dark cloth grip tape wrapped around the handle
-  const gripGeom = new THREE.CylinderGeometry(0.021, 0.020, 0.24, 12);
-  const gripMat = new THREE.MeshStandardMaterial({
-    color: 0x1c1917,
-    roughness: 0.92,
-    metalness: 0.02,
-  });
-  const gripMesh = new THREE.Mesh(gripGeom, gripMat);
-  gripMesh.position.y = 0.105;
-  gripMesh.castShadow = false;
-  gripMesh.receiveShadow = false;
-  weaponPivot.add(gripMesh);
-
-  // Aged crimson stain bands near the hitting barrel for unmistakable horror readability
-  const stainGeom = new THREE.CylinderGeometry(0.0465, 0.0445, 0.17, 14);
-  const stainMat = new THREE.MeshStandardMaterial({
-    color: 0x5c1816,
-    roughness: 0.58,
-    metalness: 0.06,
-  });
-  const stainMesh = new THREE.Mesh(stainGeom, stainMat);
-  stainMesh.position.y = 0.79;
-  stainMesh.castShadow = false;
-  stainMesh.receiveShadow = false;
-  weaponPivot.add(stainMesh);
-
-  let isSwinging = false;
-  let lastSwingVariant: string | null = null;
-  let swingStartPos = { x: -0.34, y: 0.96, z: 0.14 };
-  let swingStartRot = { x: 0.22, y: -0.06, z: -0.26 };
+  const weapon = createEnemyWeapon();
+  root.add(weapon.pivot);
 
   // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
   // in the center (white normally, red when hunting) and no haze bleeding onto the black.
@@ -509,43 +342,9 @@ export function buildEnemyMesh(
   // Smooth gradient FOV cone aligned with +Z forward (rotates with eyeYawOffset!)
   const halfAngle = fovOptions.fovHalfAngleRad ?? 1.08;
   const sightRange = fovOptions.sightRange ?? 12.2;
-  const FOV_SEGMENTS = 128;
-  const FOV_RINGS = 8;
-  const fovGeometry = buildFovSectorGeometry(halfAngle, sightRange, FOV_SEGMENTS);
-  const fovPosAttr = fovGeometry.getAttribute('position') as THREE.BufferAttribute;
-  const fovPosArr = fovPosAttr.array as Float32Array;
-  const fovHitAttr = fovGeometry.getAttribute('aHit') as THREE.BufferAttribute;
-  const fovHitArr = fovHitAttr.array as Float32Array;
-  const fovSin = new Float32Array(FOV_SEGMENTS + 1);
-  const fovCos = new Float32Array(FOV_SEGMENTS + 1);
-  for (let si = 0; si <= FOV_SEGMENTS; si++) {
-    const normA = (si / FOV_SEGMENTS) * 2 - 1;
-    const ang = normA * halfAngle;
-    fovSin[si] = Math.sin(ang);
-    fovCos[si] = Math.cos(ang);
-  }
-  const fovMaterial = new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: FOV_COLOR_PATROL.clone() },
-      uFillAlpha: { value: 0.14 },
-      uEdgeAlpha: { value: 0.26 },
-    },
-    vertexShader: FOV_VERT,
-    fragmentShader: FOV_FRAG,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.FrontSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const fovCone = new THREE.Mesh(fovGeometry, fovMaterial);
-  fovCone.name = 'EnemyFovCone';
-  fovCone.position.y = 0.025;
-  fovCone.castShadow = false;
-  fovCone.receiveShadow = false;
-  fovCone.renderOrder = 1;
-  fovCone.userData.noGlowOcclude = true;
+  const fov = createEnemyFovCone(halfAngle, sightRange, FOV_COLOR_PATROL);
+  const fovCone = fov.mesh;
+  const fovMaterial = fov.material;
   root.add(fovCone);
 
   scene.add(root);
@@ -564,55 +363,9 @@ export function buildEnemyMesh(
   const targetGlint = IRIS_WHITE.clone();
 
   let explicitFovVisible = true;
-  const lastRayDists = new Float32Array(FOV_SEGMENTS + 1).fill(-1);
-  let lastInvScaleZ = -1;
-  const outerRingOffset = FOV_RINGS * (FOV_SEGMENTS + 1);
-  const outerPosFloatOffset = outerRingOffset * 3;
-  const ringStride = FOV_SEGMENTS + 1;
-  const ringPosFloatCount = ringStride * 3;
 
   const setFovRays: EnemyMeshHandle['setFovRays'] = (dists) => {
-    const invScaleZ = lastScaleZ > 0.1 ? 1 / lastScaleZ : 1;
-    const scaleChanged = Math.abs(invScaleZ - lastInvScaleZ) > 1e-5;
-    const hitThreshold = sightRange * 0.985;
-    let posDirty = false;
-    let hitDirty = false;
-    for (let si = 0; si <= FOV_SEGMENTS; si++) {
-      const raw = si < dists.length ? dists[si] : sightRange;
-      const clamped = Math.max(0.05, Math.min(sightRange, Number.isFinite(raw) ? raw : sightRange));
-      const prev = lastRayDists[si];
-      const rayChanged = Math.abs(clamped - prev) > 1e-4;
-      const isHit = clamped < hitThreshold ? 1.0 : 0.0;
-      if (!rayChanged && !(scaleChanged && isHit > 0.5)) continue;
-      lastRayDists[si] = clamped;
-      const prevHit = fovHitArr[si];
-      const hitChanged = prevHit !== isHit;
-      const zScale = isHit > 0.5 ? invScaleZ : 1.0;
-      const outerIdx = outerRingOffset + si;
-      if (hitChanged) {
-        fovHitArr[si] = isHit;
-        fovHitArr[outerIdx] = isHit;
-        hitDirty = true;
-      }
-      // Index buffer draws only ring 0 (static origin) -> ring 8 (outer rim): 9x smaller upload
-      const pIdx = outerIdx * 3;
-      fovPosArr[pIdx] = fovSin[si] * clamped;
-      // Compensate vertical pitch scale.z so wall-clipped contacts stay glued to exact world walls
-      fovPosArr[pIdx + 2] = fovCos[si] * clamped * zScale;
-      posDirty = true;
-    }
-    lastInvScaleZ = invScaleZ;
-    if (posDirty) {
-      fovPosAttr.clearUpdateRanges();
-      fovPosAttr.addUpdateRange(outerPosFloatOffset, ringPosFloatCount);
-      fovPosAttr.needsUpdate = true;
-    }
-    if (hitDirty) {
-      fovHitAttr.clearUpdateRanges();
-      fovHitAttr.addUpdateRange(0, ringStride);
-      fovHitAttr.addUpdateRange(outerRingOffset, ringStride);
-      fovHitAttr.needsUpdate = true;
-    }
+    fov.setRays(dists, lastScaleZ);
   };
 
   const setPose: EnemyMeshHandle['setPose'] = (
@@ -809,205 +562,7 @@ export function buildEnemyMesh(
     fovCone.visible = explicitFovVisible && (fillOut > 0.002 || edgeOut > 0.002);
 
     // Subtle weapon carry posture synced to mood when not mid-attack swing
-    if (!isSwinging) {
-      const sway = Math.sin(tremorPhase * 0.16) * 0.045;
-      const twitch = mood === 'chase' && eyeCanAttack ? Math.sin(tremorPhase * 1.9) * 0.06 : 0;
-      if (mood === 'chase') {
-        weaponPivot.position.set(-0.33, 1.04, 0.12);
-        weaponPivot.rotation.set(-0.62 + sway * 0.5 + twitch, -0.26, -0.44 + sway * 0.4);
-      } else if (mood === 'search') {
-        weaponPivot.position.set(-0.34, 0.99, 0.14);
-        weaponPivot.rotation.set(-0.18 + sway * 0.4, -0.14, -0.34 + sway * 0.35);
-      } else if (mood === 'idle') {
-        weaponPivot.position.set(-0.35, 0.88, 0.10);
-        weaponPivot.rotation.set(0.32, 0.0, -0.18);
-      } else {
-        weaponPivot.position.set(-0.34, 0.94, 0.12);
-        weaponPivot.rotation.set(0.22 + sway * 0.6, -0.06, -0.26 + sway * 0.3);
-      }
-    }
-  };
-
-  // Smooth C1 weapon keyframe interpolation helper (no velocity kinks or pops)
-  interface WeaponKf {
-    t: number;
-    px: number;
-    py: number;
-    pz: number;
-    rx: number;
-    ry: number;
-    rz: number;
-  }
-
-  const evalWeaponTrack = (kfs: readonly WeaponKf[], t: number): void => {
-    const n = kfs.length;
-    if (n === 0) return;
-    if (t <= kfs[0].t) {
-      const k = kfs[0];
-      weaponPivot.position.set(k.px, k.py, k.pz);
-      weaponPivot.rotation.set(k.rx, k.ry, k.rz);
-      return;
-    }
-    if (t >= kfs[n - 1].t) {
-      const k = kfs[n - 1];
-      weaponPivot.position.set(k.px, k.py, k.pz);
-      weaponPivot.rotation.set(k.rx, k.ry, k.rz);
-      return;
-    }
-    let idx = 0;
-    while (idx < n - 2 && t > kfs[idx + 1].t) idx++;
-    const k0 = kfs[Math.max(0, idx - 1)];
-    const k1 = kfs[idx];
-    const k2 = kfs[idx + 1];
-    const k3 = kfs[Math.min(n - 1, idx + 2)];
-    const dt = Math.max(1e-4, k2.t - k1.t);
-    const u = THREE.MathUtils.clamp((t - k1.t) / dt, 0, 1);
-    const u2 = u * u;
-    const u3 = u2 * u;
-    const h00 = 2 * u3 - 3 * u2 + 1;
-    const h10 = u3 - 2 * u2 + u;
-    const h01 = -2 * u3 + 3 * u2;
-    const h11 = u3 - u2;
-    const catmull = (a: number, b: number, c: number, d: number, tPrev: number, tNext: number) => {
-      const m1 = 0.5 * ((c - b) / dt + (b - a) / Math.max(dt * 0.6, tPrev));
-      const m2 = 0.5 * ((d - c) / Math.max(dt * 0.6, tNext) + (c - b) / dt);
-      return h00 * b + h10 * (m1 * dt) + h01 * c + h11 * (m2 * dt);
-    };
-    const tPrev = k1.t - k0.t;
-    const tNext = k3.t - k2.t;
-    weaponPivot.position.set(
-      catmull(k0.px, k1.px, k2.px, k3.px, tPrev, tNext),
-      catmull(k0.py, k1.py, k2.py, k3.py, tPrev, tNext),
-      catmull(k0.pz, k1.pz, k2.pz, k3.pz, tPrev, tNext),
-    );
-    weaponPivot.rotation.set(
-      catmull(k0.rx, k1.rx, k2.rx, k3.rx, tPrev, tNext),
-      catmull(k0.ry, k1.ry, k2.ry, k3.ry, tPrev, tNext),
-      catmull(k0.rz, k1.rz, k2.rz, k3.rz, tPrev, tNext),
-    );
-  };
-
-  let cachedTrackKey = '';
-  let cachedTrack: WeaponKf[] = [];
-
-  const setPullReach: NonNullable<EnemyMeshHandle['setPullReach']> = (progress) => {
-    const p = THREE.MathUtils.clamp(Number.isFinite(progress) ? progress : 0, 0, 1);
-    if (p <= 0.001) {
-      if (!lastSwingVariant && isSwinging) {
-        isSwinging = false;
-      }
-      return;
-    }
-    if (!isSwinging || lastSwingVariant !== 'pull') {
-      swingStartPos.x = weaponPivot.position.x;
-      swingStartPos.y = weaponPivot.position.y;
-      swingStartPos.z = weaponPivot.position.z;
-      swingStartRot.x = weaponPivot.rotation.x;
-      swingStartRot.y = weaponPivot.rotation.y;
-      swingStartRot.z = weaponPivot.rotation.z;
-      isSwinging = true;
-      lastSwingVariant = 'pull';
-    }
-    const e = p * p * (3 - 2 * p);
-    const tug = Math.sin(e * Math.PI) * 0.06;
-    weaponPivot.position.set(
-      THREE.MathUtils.lerp(swingStartPos.x, -0.39, e),
-      THREE.MathUtils.lerp(swingStartPos.y, 0.86, e) + tug * 0.5,
-      THREE.MathUtils.lerp(swingStartPos.z, -0.02, e) - tug,
-    );
-    weaponPivot.rotation.set(
-      THREE.MathUtils.lerp(swingStartRot.x, 0.52, e) + tug * 0.8,
-      THREE.MathUtils.lerp(swingStartRot.y, -0.18, e),
-      THREE.MathUtils.lerp(swingStartRot.z, -0.36, e),
-    );
-  };
-
-  const setAttackSwing: NonNullable<EnemyMeshHandle['setAttackSwing']> = (
-    elapsedSec,
-    side = 1,
-    variant = 'sideswing',
-  ) => {
-    if (elapsedSec < 0) {
-      isSwinging = false;
-      lastSwingVariant = null;
-      cachedTrackKey = '';
-      return;
-    }
-    const s = side >= 0 ? 1 : -1;
-    const t = elapsedSec;
-
-    // Capture the exact live weapon pose at the start of each swing so it never pops across her body
-    const key = `${variant}_${s}`;
-    if (!isSwinging || lastSwingVariant !== key || t < 0.025) {
-      if (!isSwinging || lastSwingVariant !== key) {
-        swingStartPos.x = weaponPivot.position.x;
-        swingStartPos.y = weaponPivot.position.y;
-        swingStartPos.z = weaponPivot.position.z;
-        swingStartRot.x = weaponPivot.rotation.x;
-        swingStartRot.y = weaponPivot.rotation.y;
-        swingStartRot.z = weaponPivot.rotation.z;
-      }
-      isSwinging = true;
-      lastSwingVariant = key;
-      cachedTrackKey = '';
-    }
-
-    if (cachedTrackKey !== key) {
-      cachedTrackKey = key;
-      const sx = swingStartPos.x;
-      const sy = swingStartPos.y;
-      const sz = swingStartPos.z;
-      const srx = swingStartRot.x;
-      const sry = swingStartRot.y;
-      const srz = swingStartRot.z;
-
-      if (variant === 'overhead') {
-        cachedTrack = [
-          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-          { t: 0.16, px: -0.22 * s, py: 1.42, pz: 0.16, rx: -1.18, ry: -0.14 * s, rz: -0.22 * s },
-          { t: 0.34, px: 0, py: 1.72, pz: 0.10, rx: -1.94, ry: 0, rz: 0 },
-          { t: 0.46, px: 0, py: 0.90, pz: 0.72, rx: 1.28, ry: 0, rz: 0 },
-          { t: 0.62, px: -0.06 * s, py: 0.80, pz: 0.68, rx: 1.46, ry: -0.04 * s, rz: -0.08 * s },
-          { t: 1.05, px: -0.26 * s, py: 0.88, pz: 0.34, rx: 0.72, ry: -0.10 * s, rz: -0.18 * s },
-          { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
-        ];
-      } else if (variant === 'uppercut') {
-        cachedTrack = [
-          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-          { t: 0.14, px: -0.36 * s, py: 0.72, pz: 0.16, rx: 0.92, ry: -0.20 * s, rz: -0.52 * s },
-          { t: 0.30, px: -0.40 * s, py: 0.50, pz: 0.18, rx: 1.66, ry: -0.32 * s, rz: -0.82 * s },
-          { t: 0.42, px: 0.20 * s, py: 1.52, pz: 0.64, rx: -0.96, ry: 0.58 * s, rz: 0.58 * s },
-          { t: 0.60, px: 0.30 * s, py: 1.62, pz: 0.52, rx: -1.16, ry: 0.68 * s, rz: 0.68 * s },
-          { t: 1.05, px: -0.08 * s, py: 1.18, pz: 0.28, rx: -0.12, ry: 0.14 * s, rz: 0.06 * s },
-          { t: 1.48, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
-        ];
-      } else if (variant === 'rush') {
-        cachedTrack = [
-          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-          { t: 0.18, px: -0.30 * s, py: 0.98, pz: -0.12, rx: 1.18, ry: -0.14 * s, rz: -0.16 * s },
-          { t: 0.30, px: -0.06 * s, py: 1.06, pz: 0.60, rx: 1.44, ry: 0.06 * s, rz: -0.12 * s },
-          { t: 0.46, px: -0.24 * s, py: 1.16, pz: 0.38, rx: 0.32, ry: -0.36 * s, rz: -0.52 * s },
-          { t: 0.74, px: -0.46 * s, py: 1.38, pz: 0.06, rx: -1.36, ry: -0.94 * s, rz: -1.16 * s },
-          { t: 0.88, px: 0.36 * s, py: 1.08, pz: 0.62, rx: 1.12, ry: 0.84 * s, rz: 1.04 * s },
-          { t: 1.08, px: 0.42 * s, py: 1.02, pz: 0.56, rx: 1.24, ry: 0.92 * s, rz: 1.10 * s },
-          { t: 1.50, px: -0.08 * s, py: 0.96, pz: 0.28, rx: 0.56, ry: 0.22 * s, rz: 0.20 * s },
-          { t: 1.88, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
-        ];
-      } else {
-        // Default: crisp wide forehand sideswing
-        cachedTrack = [
-          { t: 0.0, px: sx, py: sy, pz: sz, rx: srx, ry: sry, rz: srz },
-          { t: 0.15, px: -0.42 * s, py: 1.24, pz: 0.10, rx: -1.04, ry: -0.62 * s, rz: -0.84 * s },
-          { t: 0.30, px: -0.48 * s, py: 1.38, pz: 0.04, rx: -1.42, ry: -0.96 * s, rz: -1.18 * s },
-          { t: 0.42, px: 0.36 * s, py: 1.10, pz: 0.62, rx: 1.08, ry: 0.82 * s, rz: 1.00 * s },
-          { t: 0.58, px: 0.42 * s, py: 1.04, pz: 0.56, rx: 1.22, ry: 0.92 * s, rz: 1.08 * s },
-          { t: 1.02, px: -0.06 * s, py: 0.98, pz: 0.30, rx: 0.58, ry: 0.22 * s, rz: 0.18 * s },
-          { t: 1.44, px: -0.33, py: 0.96, pz: 0.14, rx: 0.28, ry: -0.08, rz: -0.26 },
-        ];
-      }
-    }
-
-    evalWeaponTrack(cachedTrack, t);
+    weapon.updateIdlePosture(mood, tremorPhase, eyeCanAttack);
   };
 
   let proneActive = false;
@@ -1016,8 +571,7 @@ export function buildEnemyMesh(
     if (p <= 0.001) {
       if (proneActive) {
         proneActive = false;
-        isSwinging = false;
-        lastSwingVariant = null;
+        weapon.setSwingingState(false, null);
         bean.position.set(0, BEAN_CENTER_Y, 0);
         bean.rotation.set(0, 0, 0);
         bean.updateMatrix();
@@ -1026,11 +580,8 @@ export function buildEnemyMesh(
       return;
     }
     proneActive = true;
-    isSwinging = true;
-    lastSwingVariant = 'prone';
+    weapon.setSwingingState(true, 'prone');
     const e = p * p * (3 - 2 * p);
-    // Pivot around her head/top-cap so her feet sweep backward (-Z) while her head drops straight down
-    // to floor level (0.30m) staring horizontally (+Z) under the bed at the player.
     const headHalfLen = BEAN_LENGTH * 0.5;
     const angle = e * Math.PI * 0.5;
     const headY = THREE.MathUtils.lerp(BEAN_CENTER_Y + headHalfLen, BEAN_RADIUS, e);
@@ -1039,13 +590,12 @@ export function buildEnemyMesh(
     bean.rotation.set(angle, 0, 0);
     bean.updateMatrix();
     eyesGroup.position.set(0, headY + 0.08 * (1 - e), headZ + 0.242);
-    // Drag her bat flat on the floor beside her right shoulder
-    weaponPivot.position.set(
+    weapon.pivot.position.set(
       THREE.MathUtils.lerp(-0.34, -0.36, e),
       THREE.MathUtils.lerp(0.96, 0.14, e),
       THREE.MathUtils.lerp(0.14, 0.20, e),
     );
-    weaponPivot.rotation.set(
+    weapon.pivot.rotation.set(
       THREE.MathUtils.lerp(-0.18, 1.48, e),
       THREE.MathUtils.lerp(-0.14, -0.22, e),
       THREE.MathUtils.lerp(-0.32, -0.08, e),
@@ -1055,8 +605,8 @@ export function buildEnemyMesh(
   return {
     root,
     setPose,
-    setAttackSwing,
-    setPullReach,
+    setAttackSwing: weapon.setAttackSwing,
+    setPullReach: weapon.setPullReach,
     setPronePeek,
     setFovRays,
     setVisible: (visible: boolean) => {
@@ -1089,14 +639,8 @@ export function buildEnemyMesh(
       lidSeamGeom.dispose();
       eyelidMat.dispose();
       lidSeamMat.dispose();
-      fovGeometry.dispose();
-      fovMaterial.dispose();
-      batGeom.dispose();
-      batMat.dispose();
-      gripGeom.dispose();
-      gripMat.dispose();
-      stainGeom.dispose();
-      stainMat.dispose();
+      fov.dispose();
+      weapon.dispose();
     },
   };
 }

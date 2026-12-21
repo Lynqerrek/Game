@@ -216,7 +216,7 @@ export const EscalationMeter = memo(function EscalationMeter({
         tapeRef.current.style.transform = `translateX(${shiftPct}%)`;
       }
       if (needleRef.current) {
-        needleRef.current.style.left = `clamp(5px, ${pct}%, calc(100% - 5px))`;
+        needleRef.current.style.left = `clamp(2cqw, ${pct}%, calc(100% - 2cqw))`;
       }
       if (viewportRef.current) {
         const active = tapeBlurPx > 0.04;
@@ -287,9 +287,9 @@ export const EscalationMeter = memo(function EscalationMeter({
       anim.blurPulse *= Math.exp(-dt * 8.8);
       if (anim.blurPulse < 0.03) anim.blurPulse = 0;
 
-      const speedBlur = Math.min(1.15, Math.abs(anim.velocity) * 2.15);
-      const tapeBlur = Math.min(1.45, Math.max(speedBlur, anim.blurPulse));
-      const textBlur = Math.min(0.85, anim.blurPulse * 0.68 + speedBlur * 0.25);
+      const speedBlur = Math.min(0.65, Math.abs(anim.velocity) * 1.25);
+      const tapeBlur = Math.min(0.75, Math.max(speedBlur, anim.blurPulse * 0.55));
+      const textBlur = 0;
 
       applyVisuals(anim.displayLevel, tapeBlur, textBlur, anim.velocity);
 
@@ -330,21 +330,21 @@ export const EscalationMeter = memo(function EscalationMeter({
 
   return (
     <div
-      className="font-bitcount pointer-events-none fixed top-[min(2vh,1.7vw)] left-1/2 z-20 w-[clamp(290px,31.5vw,430px)] -translate-x-1/2 select-none"
+      className="font-tactical @container pointer-events-none fixed left-[calc(2.2vh_-_min(27vh,22vw)*0.06)] top-[calc(2.2vh+min(27vh,22vw)+0.6vh)] z-20 w-[calc(min(27vh,22vw)*0.62)] select-none"
       aria-label={`Enemy escalation ${tier}`}
     >
       {/* Top alert status box */}
       <div
-        className={`flex items-center gap-3.5 rounded-[3px] border bg-black/86 px-4 py-[8px] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
+        className={`flex items-center justify-center gap-[4cqw] rounded-[2cqw] border bg-black/92 px-[3.5cqw] py-[3cqw] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
         style={{
-          boxShadow: status.alertActive ? 'inset 0 0 14px rgba(255, 66, 82, 0.16)' : 'none',
+          boxShadow: status.alertActive ? 'inset 0 0 8px rgba(255, 66, 82, 0.2)' : 'none',
         }}
       >
         <svg
-          width="19"
-          height="18"
+          width="11"
+          height="10"
           viewBox="0 0 22 20"
-          className={`shrink-0 transition-[filter,transform] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
+          className={`h-[9.5cqw] w-[10.5cqw] shrink-0 transition-[filter,transform] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
           style={{ filter: status.glow !== 'none' ? `drop-shadow(${status.glow})` : undefined }}
           aria-hidden="true"
         >
@@ -358,10 +358,10 @@ export const EscalationMeter = memo(function EscalationMeter({
         </svg>
         <span
           ref={statusTextRef}
-          className={`text-[clamp(16px,2.25vh,22px)] font-normal leading-none tracking-[0.26em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
+          className={`whitespace-nowrap text-[9.5cqw] font-bold leading-none tracking-[0.04em] transition-[color,text-shadow] duration-300 ${status.alertActive ? 'esc-alert-breathe' : ''}`}
           style={{
             color: status.color,
-            textShadow: status.glow !== 'none' ? `0 0 3px ${status.color}66` : undefined,
+            textShadow: status.glow !== 'none' ? `0 0 2px ${status.color}88` : undefined,
           }}
         >
           {status.label}
@@ -371,7 +371,7 @@ export const EscalationMeter = memo(function EscalationMeter({
       {/* Horizontally scrolling ruler + sliding marker + tier tape viewport */}
       <div
         ref={viewportRef}
-        className="relative mt-[3px] overflow-hidden rounded-[3px]"
+        className="relative mt-[1.5cqw] overflow-hidden rounded-[2cqw]"
       >
         <div
           ref={tapeRef}
@@ -382,17 +382,17 @@ export const EscalationMeter = memo(function EscalationMeter({
           }}
         >
           {/* Ruler tick track locked to tape coordinates */}
-          <div className="relative h-[22px] w-full bg-gradient-to-b from-black/62 to-black/78">
+          <div className="relative h-[8.5cqw] w-full bg-gradient-to-b from-black/80 to-black/92">
             <div
               ref={needleRef}
-              className="absolute bottom-[5px] z-10 -translate-x-1/2"
-              style={{ left: `clamp(5px, ${initialPct}%, calc(100% - 5px))` }}
+              className="absolute bottom-[1.4cqw] z-10 -translate-x-1/2"
+              style={{ left: `clamp(2cqw, ${initialPct}%, calc(100% - 2cqw))` }}
             >
               <div className="relative flex flex-col items-center">
                 {/* Outer wrapper gates visibility/opacity independently of inner keyframe animation */}
                 <div
                   ref={upArrowRef}
-                  className="absolute left-[9px] bottom-[2px] flex items-center transition-opacity duration-150"
+                  className="absolute left-[4.2cqw] bottom-[0.8cqw] flex items-center transition-opacity duration-150"
                   style={{
                     color: needleColor,
                     opacity: initialRising ? 1 : 0,
@@ -400,14 +400,14 @@ export const EscalationMeter = memo(function EscalationMeter({
                   }}
                   aria-hidden="true"
                 >
-                  <svg width="14" height="11" viewBox="0 0 14 10" className="esc-trend-right">
+                  <svg viewBox="0 0 14 10" className="esc-trend-right h-[5.8cqw] w-[7.2cqw]">
                     <polygon points="0,1 5.5,5 0,9" fill="currentColor" />
                     <polygon points="6.5,1 12,5 6.5,9" fill="currentColor" />
                   </svg>
                 </div>
                 <div
                   ref={downArrowRef}
-                  className="absolute right-[9px] bottom-[2px] flex items-center transition-opacity duration-150"
+                  className="absolute right-[4.2cqw] bottom-[0.8cqw] flex items-center transition-opacity duration-150"
                   style={{
                     color: '#8ab8d4',
                     opacity: initialFalling ? 1 : 0,
@@ -415,17 +415,16 @@ export const EscalationMeter = memo(function EscalationMeter({
                   }}
                   aria-hidden="true"
                 >
-                  <svg width="14" height="11" viewBox="0 0 14 10" className="esc-trend-left">
+                  <svg viewBox="0 0 14 10" className="esc-trend-left h-[5.8cqw] w-[7.2cqw]">
                     <polygon points="14,1 8.5,5 14,9" fill="currentColor" />
                     <polygon points="7.5,1 2,5 7.5,9" fill="currentColor" />
                   </svg>
                 </div>
                 <svg
-                  width="7"
-                  height="14"
                   viewBox="0 0 6 13"
+                  className="h-[6.5cqw] w-[3.6cqw]"
                   style={{
-                    filter: `drop-shadow(0 0 4px ${needleColor})`,
+                    filter: `drop-shadow(0 0 3px ${needleColor})`,
                   }}
                   aria-hidden="true"
                 >
@@ -453,16 +452,16 @@ export const EscalationMeter = memo(function EscalationMeter({
               return (
                 <span
                   key={idx}
-                  className="absolute bottom-[1px] -translate-x-1/2"
+                  className="absolute bottom-[0.8cqw] -translate-x-1/2"
                   style={{
                     left: `${leftPct}%`,
-                    width: isMajor ? '3.5px' : isMid ? '2.5px' : '2px',
-                    height: isMajor ? '9px' : isMid ? '6px' : '3.5px',
+                    width: isMajor ? '1.6cqw' : isMid ? '1.1cqw' : '0.75cqw',
+                    height: isMajor ? '4cqw' : isMid ? '2.5cqw' : '1.4cqw',
                     backgroundColor: isMajor
-                      ? 'rgba(241, 245, 249, 0.96)'
+                      ? 'rgba(248, 250, 252, 0.98)'
                       : isMid
-                        ? 'rgba(205, 220, 232, 0.72)'
-                        : 'rgba(180, 198, 214, 0.5)',
+                        ? 'rgba(220, 232, 242, 0.8)'
+                        : 'rgba(190, 208, 224, 0.56)',
                   }}
                   aria-hidden="true"
                 />
@@ -471,24 +470,24 @@ export const EscalationMeter = memo(function EscalationMeter({
           </div>
 
           {/* Scrolling segmented tier strip — shows active tier + peeking neighbor edge(s) */}
-          <div className="flex w-full gap-[3px] pt-[1px]">
+          <div className="flex w-full gap-[1cqw] pt-[0.8cqw]">
             {SEGMENTS.map((seg) => {
               const isActive = enabled && seg.id === tier;
               return (
                 <div
                   key={seg.id}
                   style={{ width: `${seg.widthPct}%` }}
-                  className={`relative flex h-[34px] items-center justify-center overflow-hidden rounded-[3px] border pl-[0.36em] text-[clamp(13px,1.88vh,18px)] font-normal leading-none tracking-[0.36em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative flex h-[13.5cqw] items-center justify-center overflow-hidden rounded-[2cqw] border pl-[0.08em] text-[8.8cqw] font-bold uppercase leading-none tracking-[0.08em] transition-[border-color,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isActive
                       ? `${seg.activeBorder} ${seg.activeBg} ${seg.activeText} ${seg.activeGlow}`
-                      : 'border-[#2d333b] bg-black/82 text-[#596471]'
+                      : 'border-[#38414d] bg-black/90 text-[#8694a3]'
                   }`}
                 >
                   <span
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.4cqw] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                     style={{
                       backgroundColor: seg.markerColor,
-                      opacity: isActive ? 0.85 : 0,
+                      opacity: isActive ? 0.9 : 0,
                       transform: isActive ? 'scaleX(1)' : 'scaleX(0.3)',
                     }}
                     aria-hidden="true"

@@ -90,19 +90,19 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
       {/* OG center dot reticle + high-contrast IM Fell English SC prompts */}
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
         <div
-          className="h-[clamp(5px,min(0.75vh,0.6vw),16px)] w-[clamp(5px,min(0.75vh,0.6vw),16px)] rounded-full bg-white/95 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75)] transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="h-[min(0.75vh,0.6vw)] w-[min(0.75vh,0.6vw)] rounded-full bg-white/95 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75)] transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ transform: state.isCrouched ? 'scale(0.8)' : 'scale(1)' }}
         />
         {centerPrompt && (
           <div
             key={centerPrompt}
-            className="font-fell-sc readable-center-text hud-prompt-in mt-[min(1.5vh,1.25vw)] text-[clamp(14px,min(2.8vh,2.25vw),58px)] leading-none tracking-wide"
+            className="font-fell-sc readable-center-text hud-prompt-in mt-[min(1.5vh,1.25vw)] text-[min(2.8vh,2.25vw)] leading-none tracking-wide"
           >
             {centerPrompt}
           </div>
         )}
         {showTrapBar && (
-          <div className="hud-prompt-in mt-[min(1.2vh,1vw)] h-[clamp(6px,0.9vh,12px)] w-[clamp(140px,22vw,280px)] overflow-hidden rounded-sm border border-black/80 bg-black/75 shadow-[0_0_8px_rgba(0,0,0,0.6)]">
+          <div className="hud-prompt-in mt-[min(1.2vh,1vw)] h-[min(0.95vh,0.75vw)] w-[min(22vh,18vw)] overflow-hidden rounded-sm border border-black/80 bg-black/75 shadow-[0_0_8px_rgba(0,0,0,0.6)]">
             <div
               className="h-full bg-red-600 transition-[width] duration-100 ease-out"
               style={{
@@ -113,14 +113,14 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
           </div>
         )}
         {showTrapAutoFree && (
-          <div className="hud-prompt-in mt-[min(0.8vh,0.7vw)] flex flex-col items-center gap-[4px]">
-            <div className="h-[3px] w-[clamp(112px,17vw,220px)] overflow-hidden rounded-[2px] bg-black/75 ring-1 ring-white/15">
+          <div className="hud-prompt-in mt-[min(0.8vh,0.7vw)] flex flex-col items-center gap-[min(0.5vh,0.4vw)]">
+            <div className="h-[min(0.35vh,0.28vw)] w-[min(17vh,14vw)] overflow-hidden rounded-[2px] bg-black/75 ring-1 ring-white/15">
               <div
                 className="h-full bg-slate-200/85 transition-[width] duration-250 ease-linear"
                 style={{ width: `${Math.round((1 - trapAutoProgress) * 100)}%` }}
               />
             </div>
-            <span className="font-tactical text-[clamp(10px,1.25vh,13px)] leading-none tracking-[0.12em] text-slate-200/90 [text-shadow:0_1px_4px_rgba(0,0,0,0.95)]">
+            <span className="font-tactical text-[min(1.3vh,1.05vw)] leading-none tracking-[0.12em] text-slate-200/90 [text-shadow:0_1px_4px_rgba(0,0,0,0.95)]">
               Auto-free in {trapAutoRemaining}s
             </span>
           </div>
@@ -129,7 +129,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
 
       {showExitPrompt && (
         <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
-          <div className="font-fell-sc readable-center-text hud-prompt-in text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
+          <div className="font-fell-sc readable-center-text hud-prompt-in text-[min(2.45vh,1.95vw)] leading-none tracking-wide">
             {resolvedPrompts.exitHide}
           </div>
         </div>
@@ -137,7 +137,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
 
       {showDropPrompt && (
         <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
-          <div className="font-fell-sc readable-center-text hud-prompt-in text-[clamp(13px,min(2.45vh,1.95vw),50px)] leading-none tracking-wide">
+          <div className="font-fell-sc readable-center-text hud-prompt-in text-[min(2.45vh,1.95vw)] leading-none tracking-wide">
             {resolvedPrompts.drop}
           </div>
         </div>

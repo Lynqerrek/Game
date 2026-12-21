@@ -238,7 +238,7 @@ export default function App() {
           type="button"
           onClick={handleToggleAi}
           aria-pressed={aiState.enabled}
-          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/88 px-[min(1.4vh,1.15vw)] py-[min(0.62vh,0.5vw)] text-[clamp(11px,min(1.95vh,1.55vw),40px)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${aiToneClass}`}
+          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/88 px-[min(1.4vh,1.15vw)] py-[min(0.62vh,0.5vw)] text-[min(1.95vh,1.55vw)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${aiToneClass}`}
         >
           {aiLabel}
         </button>
@@ -247,7 +247,7 @@ export default function App() {
           type="button"
           onClick={handleToggleGhost}
           aria-pressed={aiState.ghostMode}
-          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/88 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${
+          className={`font-fell-sc cursor-pointer rounded-[2px] border bg-[#0d1017]/88 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${
             aiState.ghostMode
               ? 'text-slate-100 border-white/50'
               : 'text-slate-400 border-white/15'
@@ -259,7 +259,7 @@ export default function App() {
         {aiState.enabled && !aiState.ghostMode && aiState.canAttack && !aiState.caught && (
           <div
             role="status"
-            className="font-fell-sc hud-prompt-in esc-alert-breathe pointer-events-none rounded-[2px] border border-white/35 bg-[#0d1017]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[clamp(10px,min(1.55vh,1.25vw),32px)] leading-none tracking-wider text-slate-100"
+            className="font-fell-sc hud-prompt-in esc-alert-breathe pointer-events-none rounded-[2px] border border-white/35 bg-[#0d1017]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider text-slate-100"
           >
             In Range (1.0m)
           </div>
@@ -308,15 +308,15 @@ export default function App() {
           role="alertdialog"
           aria-modal="true"
           aria-label="Caught"
-          className="caught-dialog fixed inset-0 z-50 flex flex-col items-center justify-center gap-6"
+          className="caught-dialog fixed inset-0 z-50 flex flex-col items-center justify-center gap-[min(3vh,2.4vw)]"
         >
-          <div className="font-fell-sc readable-center-text text-[clamp(40px,8vw,104px)] tracking-[0.2em] text-red-100">
+          <div className="font-fell-sc readable-center-text text-[min(11vh,8vw)] tracking-[0.2em] text-red-100">
             Caught
           </div>
           <button
             type="button"
             onClick={handleRetry}
-            className="font-fell-sc cursor-pointer rounded-[2px] border border-red-200/50 bg-[#180608]/90 px-9 py-3 text-[clamp(14px,2.2vw,24px)] tracking-widest text-red-50 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-red-100 hover:bg-[#2c0b10] active:scale-[0.98] focus:outline-none"
+            className="font-fell-sc cursor-pointer rounded-[2px] border border-red-200/50 bg-[#180608]/90 px-[min(4.2vh,3.4vw)] py-[min(1.4vh,1.15vw)] text-[min(2.8vh,2.2vw)] tracking-widest text-red-50 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-red-100 hover:bg-[#2c0b10] active:scale-[0.98] focus:outline-none"
           >
             {state.isUsingGamepad ? 'Restart [A / Start]' : 'Restart [R]'}
           </button>

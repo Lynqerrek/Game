@@ -37,14 +37,14 @@ const SEGMENTS: readonly TierSegment[] = [
   },
   {
     id: 'hunting',
-    label: 'Hunt',
+    label: 'Agitated',
     widthPct: 25,
     activeText: 'text-[#f2d3c4]',
     markerColor: 'rgba(242, 211, 196, 0.95)',
   },
   {
     id: 'paranoid',
-    label: 'Max',
+    label: 'Deranged',
     widthPct: 20,
     activeText: 'text-[#f4baba]',
     markerColor: 'rgba(244, 186, 186, 0.96)',
@@ -296,17 +296,34 @@ export const EscalationMeter = memo(function EscalationMeter({
     >
       {/* Minimal bare status label with faint hairline underline */}
       <div className="flex items-center justify-center gap-[3.5cqw] border-b border-white/20 pb-[2.8cqw] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-        {status.alertActive && (
-          <svg
-            viewBox="0 0 10 18"
-            className="esc-alert-breathe h-[9cqw] w-[5cqw] shrink-0"
-            style={{ color: status.color }}
-            aria-hidden="true"
-          >
-            <polygon points="5,0.5 7,1.5 6.2,11.5 3.8,11.5 3,1.5" fill="currentColor" />
-            <circle cx="5" cy="15.2" r="1.6" fill="currentColor" />
-          </svg>
-        )}
+        {status.alertActive &&
+          (enabled && state === 'search' ? (
+            <svg
+              viewBox="0 0 12 18"
+              className="esc-alert-breathe h-[9cqw] w-[6cqw] shrink-0"
+              style={{ color: status.color }}
+              aria-hidden="true"
+            >
+              <path
+                d="M2.2 5.4 C2.2 2.4 4.1 1.2 6.2 1.2 C8.5 1.2 10.1 2.7 10.1 4.9 C10.1 7.0 8.5 8.0 7.1 8.9 C6.3 9.4 6.0 10.1 6.0 11.4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+              />
+              <circle cx="6" cy="15.2" r="1.6" fill="currentColor" />
+            </svg>
+          ) : (
+            <svg
+              viewBox="0 0 10 18"
+              className="esc-alert-breathe h-[9cqw] w-[5cqw] shrink-0"
+              style={{ color: status.color }}
+              aria-hidden="true"
+            >
+              <polygon points="5,0.5 7,1.5 6.2,11.5 3.8,11.5 3,1.5" fill="currentColor" />
+              <circle cx="5" cy="15.2" r="1.6" fill="currentColor" />
+            </svg>
+          ))}
         <span
           ref={statusTextRef}
           className={`whitespace-nowrap text-[10.5cqw] leading-none tracking-[0.12em] transition-colors duration-300 ${SHADOW_TEXT} ${
@@ -468,7 +485,7 @@ export const EscalationMeter = memo(function EscalationMeter({
                   aria-hidden="true"
                 />
                 <span
-                  className={`text-[10.8cqw] leading-none tracking-[0.14em] transition-[color,opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${SHADOW_TEXT} ${
+                  className={`whitespace-nowrap text-[10.8cqw] leading-none tracking-[0.14em] transition-[color,opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${SHADOW_TEXT} ${
                     isActive ? `${seg.activeText} opacity-100 translate-x-[0.8cqw]` : 'text-white/35'
                   }`}
                 >

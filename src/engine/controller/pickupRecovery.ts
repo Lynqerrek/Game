@@ -17,7 +17,7 @@ import {
 } from './pickupPhysics';
 import { PlayerMotionState } from './state';
 
-const PROBE_RADII = [0.55, 0.95, 1.45, 2.0] as const;
+const PROBE_RADII = [0.55, 0.95, 1.15, 1.35, 1.65, 2.0] as const;
 const PROBE_ANGLES = 12;
 const PROBE_COS = Array.from({ length: PROBE_ANGLES }, (_, i) =>
   Math.cos((i * Math.PI * 2) / PROBE_ANGLES),

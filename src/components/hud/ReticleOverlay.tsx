@@ -1,10 +1,9 @@
-import { memo, useMemo } from 'react';
-import { DEFAULT_HUD_PROMPTS, HudPromptConfig } from '../../engine/modding/config';
+import { memo } from 'react';
+import { DEFAULT_HUD_PROMPTS, HudPromptConfig } from '../../engine/config';
 import { ControllerState } from '../../engine/types';
 
 interface ReticleOverlayProps {
   state: ControllerState;
-  prompts?: Partial<HudPromptConfig>;
 }
 
 function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null {
@@ -28,11 +27,8 @@ function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null 
   return null;
 }
 
-export const ReticleOverlay = memo(function ReticleOverlay({ state, prompts }: ReticleOverlayProps) {
-  const resolvedPrompts = useMemo(
-    () => (prompts ? { ...DEFAULT_HUD_PROMPTS, ...prompts } : DEFAULT_HUD_PROMPTS),
-    [prompts],
-  );
+export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOverlayProps) {
+  const resolvedPrompts = DEFAULT_HUD_PROMPTS;
   const centerPrompt = getCenterPrompt(state, resolvedPrompts);
   const showExitPrompt =
     state.isHiding &&

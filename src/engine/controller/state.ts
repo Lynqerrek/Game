@@ -1,4 +1,4 @@
-import { DEFAULT_PLAYER_SPAWN, PlayerSpawnConfig } from '../modding/config';
+import { DEFAULT_PLAYER_SPAWN, PlayerSpawnConfig } from '../config';
 import { ControllerState } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 

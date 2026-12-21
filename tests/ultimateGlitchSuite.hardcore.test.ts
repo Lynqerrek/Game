@@ -17,13 +17,6 @@ import { LADDER_DOWN_FRAMES, LADDER_FRAMES } from '../src/engine/controller/ladd
 import type { DropImpactEvent } from '../src/engine/controller/pickupDrop';
 import { VAULT_FRAMES } from '../src/engine/controller/vaultFrames';
 import type { ColliderBox } from '../src/engine/types';
-import {
-  clearRegisteredMods,
-  composeMods,
-  DEFAULT_CONTROLLER_CONSTANTS,
-  registerMod,
-  resetControllerConstants,
-} from '../src/engine/modding';
 import { buildEnemyMesh } from '../src/engine/scene/enemyMesh';
 import { assertAllFinite, createFullSceneRig, maxHorizontalPenetration } from './helpers/testHarness';
 
@@ -830,21 +823,9 @@ describe('Ultimate Glitch & Invariant Suite', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // 10. Modding cleanup & resting prop invariants
+  // 10. Resting prop invariants
   // ---------------------------------------------------------------------------
-  it('restores modding constants cleanly after duplicate registration/clearing and starts all hiding props sealed', () => {
-    clearRegisteredMods();
-    clearRegisteredMods();
-    const u1 = registerMod({ id: 'dup', config: { constants: { WALK_SPEED: 3.3 } } });
-    const u2 = registerMod({ id: 'dup', config: { constants: { WALK_SPEED: 5.5 } } });
-    const composed = composeMods();
-    assert.ok(composed.config.constants.WALK_SPEED > 0);
-    u1();
-    u2();
-    clearRegisteredMods();
-    resetControllerConstants();
-    assert.equal(CONTROLLER_CONSTANTS.WALK_SPEED, DEFAULT_CONTROLLER_CONSTANTS.WALK_SPEED);
-
+  it('starts all hiding props and doors sealed', () => {
     const rig = createFullSceneRig();
     try {
       for (const l of rig.built.lockers) {

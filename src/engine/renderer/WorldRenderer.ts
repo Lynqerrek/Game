@@ -1,33 +1,14 @@
 import * as THREE from 'three';
 import { setCabinetDoorAngles } from '../controller/cabinetFrames';
-import {
-  applyControllerConstants,
-  CONTROLLER_CONSTANTS,
-} from '../controller/constants';
+import { CONTROLLER_CONSTANTS } from '../controller/constants';
 import type { DropImpactEvent } from '../controller/pickupDrop';
-import {
-  type CameraMode,
-  type CameraModPatch,
-  type CameraModSnapshot,
-  finiteClamp,
-  type MovementModifiers,
-} from '../controller/modOverrides';
 import { StealthController } from '../controller/StealthController';
 import { createDefaultControllerState } from '../controller/state';
 import {
-  CheatsConfig,
-  FlashlightConfig,
-  LightingConfig,
-  ModConfigOverrides,
-  ResolvedWorldConfig,
-} from '../modding/config';
-import { createModEventBus, ModEventBus } from '../modding/events';
-import {
-  buildEnemyMeshForBlueprint,
-  createEnemyAIFromBlueprint,
-  type CustomEnemyBlueprint,
-} from '../modding/aiFactory';
-import { composeMods, GameMod, ModRuntimeContext, ModSceneContext } from '../modding/registry';
+  DEFAULT_AI_CONFIG,
+  DEFAULT_LIGHTING_CONFIG,
+  DEFAULT_RENDERER_CONFIG,
+} from '../config';
 import { EnemyAIState, SimpleEnemyAI } from '../ai/SimpleEnemyAI';
 import { computeItemImpactNoise } from '../ai/sound';
 import { hasLineOfSight3D } from '../ai/vision';
@@ -38,14 +19,11 @@ import type {
   SimpleEnemyAIOptions,
 } from '../ai/types';
 import { buildEnemyMesh, EnemyMeshHandle } from '../scene/enemyMesh';
-import { getMap, type MapDefinition } from '../scene/maps';
-import { ScenePropDescriptor } from '../scene/propRegistry';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ColliderBox, ControllerState } from '../types';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
 import { applySceneFog, setupSceneLighting, setupViewModelLighting } from './lighting';
 import { createPickupGlowPass } from './pickupGlowPass';
-import { createShaderPipeline, type ShaderPipeline } from './shaderPipeline';
 
 const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isPointerLocked',
@@ -104,96 +82,23 @@ export interface AiHudState {
   caughtVariant: CaughtVariant;
 }
 
-export interface ModTelemetryAi {
-  id: string;
-  name: string;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  state: EnemyAIState;
-  dist: number;
-  screenX: number;
-  screenY: number;
-  onScreen: boolean;
-}
-
-export interface ModTelemetrySnapshot {
-  player: {
-    x: number;
-    y: number;
-    z: number;
-    yaw: number;
-    speed: number;
-    isCrouched: boolean;
-    isHidden: boolean;
-    fps: number;
-  };
-  flashlight: {
-    enabled: boolean;
-    on: boolean;
-    battery: number;
-  };
-  ais: ModTelemetryAi[];
-}
-
 export interface WorldEngineOptions {
-  mods?: readonly GameMod[];
-  config?: ModConfigOverrides;
-  map?: MapDefinition;
-  mapId?: string;
-  sceneLayout?: readonly ScenePropDescriptor[];
-  includeArena?: boolean;
-  extendScene?: (ctx: ModSceneContext) => void;
-  includeRegisteredMods?: boolean;
   aiEnabled?: boolean;
   ghostMode?: boolean;
   onAiChange?: (ai: AiHudState) => void;
-  onTelemetry?: (snap: ModTelemetrySnapshot) => void;
 }
 
 export interface WorldEngineHandle {
   controller: StealthController;
   enemyAI: EnemyAIController;
   enemyMesh: EnemyMeshHandle;
-  extraAIs: readonly EnemyAIController[];
-  mapId: string;
-  events: ModEventBus;
-  services: Map<string, unknown>;
-  config: ResolvedWorldConfig;
-  getContext: () => ModRuntimeContext;
   emitNoise: (x: number, z: number, options?: EnemyNoiseOptions) => boolean;
-  spawnAI: (spec: CustomEnemyBlueprint) => EnemyAIController;
-  removeAI: (id: string) => boolean;
-  clearExtraAIs: () => void;
   setAiEnabled: (enabled: boolean) => void;
   isAiEnabled: () => boolean;
   toggleAi: () => boolean;
   setGhostMode: (ghost: boolean) => void;
   isGhostMode: () => boolean;
   toggleGhostMode: () => boolean;
-  applyLighting: (overrides: ModConfigOverrides['lighting']) => void;
-  forceAllAiState: (state: EnemyAIState) => void;
-  resetAllAIs: () => void;
-  pingNoiseAtPlayer: (loudness?: number, radius?: number) => boolean;
-  setCameraFov: (fov: number) => void;
-  getCameraState: () => CameraModSnapshot;
-  setCameraMod: (patch: CameraModPatch) => void;
-  setCameraPosition: (x: number, y: number, z: number) => void;
-  lookCameraAt: (x: number, y: number, z: number) => void;
-  triggerCameraShake: (intensity: number, durationSec?: number, freq?: number) => void;
-  resetCamera: () => void;
-  setMovementModifiers: (patch: Partial<MovementModifiers>) => void;
-  resetMovementModifiers: () => void;
-  shaders: ShaderPipeline;
-  setCheats: (patch: Partial<CheatsConfig>) => void;
-  getCheats: () => Readonly<CheatsConfig>;
-  setFlashlight: (patch: Partial<FlashlightConfig>) => void;
-  toggleFlashlight: () => boolean;
-  teleportPlayer: (x: number, y: number, z: number, yaw?: number) => void;
-  teleportPlayerToNearestAi: () => boolean;
-  bringAllAIsToPlayer: () => void;
-  setOverlayPreviewActive: (active: boolean) => void;
   dispose: () => void;
 }
 
@@ -202,45 +107,9 @@ export function createWorldEngine(
   onStateChange: (state: ControllerState) => void,
   options: WorldEngineOptions = {},
 ): WorldEngineHandle {
-  const composed = composeMods(
-    options.mods,
-    options.config,
-    options.includeRegisteredMods !== false,
-  );
-  const events = createModEventBus();
-  const services = new Map<string, unknown>();
-  const { config } = composed;
-  const resolvedMap =
-    options.map ?? composed.map ?? getMap(options.mapId ?? composed.mapId ?? config.mapId);
-  const activeMapId = resolvedMap?.id ?? options.mapId ?? composed.mapId ?? config.mapId ?? 'default-arena';
-  config.mapId = activeMapId;
-  if (resolvedMap && resolvedMap.id !== 'default-arena') {
-    if (resolvedMap.playerSpawn) {
-      config.spawn = { ...config.spawn, ...resolvedMap.playerSpawn };
-    }
-    if (resolvedMap.arenaMin !== undefined) config.ai.arenaMin = resolvedMap.arenaMin;
-    if (resolvedMap.arenaMax !== undefined) config.ai.arenaMax = resolvedMap.arenaMax;
-    if (resolvedMap.waypoints && resolvedMap.waypoints.length > 0) {
-      config.ai.waypoints = [...resolvedMap.waypoints];
-    }
-    if (resolvedMap.lighting) {
-      config.lighting = {
-        ...config.lighting,
-        ...resolvedMap.lighting,
-        keyLight: resolvedMap.lighting.keyLight
-          ? { ...config.lighting.keyLight, ...resolvedMap.lighting.keyLight }
-          : config.lighting.keyLight,
-        rimLight: resolvedMap.lighting.rimLight
-          ? { ...config.lighting.rimLight, ...resolvedMap.lighting.rimLight }
-          : config.lighting.rimLight,
-      };
-    }
-  }
-  const prevConstants = { ...CONTROLLER_CONSTANTS };
-  applyControllerConstants(config.constants);
-
   const isSoftwareGl = detectSoftwareGl();
-  const rendererCfg = config.renderer;
+  const rendererCfg = DEFAULT_RENDERER_CONFIG;
+  const lightingCfg = DEFAULT_LIGHTING_CONFIG;
 
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl && rendererCfg.antialias,
@@ -249,7 +118,7 @@ export function createWorldEngine(
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = config.lighting.toneMappingExposure;
+  renderer.toneMappingExposure = lightingCfg.toneMappingExposure;
   renderer.setPixelRatio(
     isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, rendererCfg.maxPixelRatio),
   );
@@ -270,11 +139,10 @@ export function createWorldEngine(
   container.appendChild(canvas);
 
   const scene = new THREE.Scene();
-  applySceneFog(scene, config.lighting);
+  applySceneFog(scene, lightingCfg);
 
-  const lighting = setupSceneLighting(scene, renderer, isSoftwareGl, config.lighting);
+  const lighting = setupSceneLighting(scene, renderer, isSoftwareGl, lightingCfg);
   const glowPass = createPickupGlowPass();
-  const shaderPipeline = createShaderPipeline(renderer, lastW, lastH);
 
   const camera = new THREE.PerspectiveCamera(
     CONTROLLER_CONSTANTS.FOV,
@@ -284,127 +152,9 @@ export function createWorldEngine(
   );
   scene.add(camera);
 
-  // Camera-mounted 3D flashlight (SpotLight + target + soft fill PointLight)
-  const runtimeFlashlight: FlashlightConfig = { ...config.flashlight };
-  const runtimeCheats: CheatsConfig = { ...config.cheats };
-  const camDefaultNear = rendererCfg.cameraNear;
-  const camDefaultFar = rendererCfg.cameraFar;
-  const camDefaultVmFov = CONTROLLER_CONSTANTS.VIEWMODEL_FOV;
-  const camMod = {
-    mode: 'first-person' as CameraMode,
-    fov: null as number | null,
-    viewModelFov: null as number | null,
-    near: null as number | null,
-    far: null as number | null,
-    zoom: null as number | null,
-    aspect: null as number | null,
-    offsetX: 0,
-    offsetY: 0,
-    offsetZ: 0,
-    roll: 0,
-    thirdPersonDistance: 3.6,
-    thirdPersonCollision: true,
-    freecamSpeed: 6.5,
-    hideViewModel: null as boolean | null,
-    detachedX: config.spawn.posX,
-    detachedY: config.spawn.feetY + CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT,
-    detachedZ: config.spawn.posZ,
-    detachedYaw: config.spawn.yaw,
-    detachedPitch: 0,
-    shakeIntensity: 0,
-    shakeDuration: 0,
-    shakeTimer: 0,
-    shakeFreq: 28,
-    shakeClock: 0,
-  };
-  const camFwdVec = new THREE.Vector3();
-  const camRightVec = new THREE.Vector3();
-  let freecamFrozePlayer = false;
-  let savedLightingConfig: LightingConfig = {
-    ...config.lighting,
-    keyLight: { ...config.lighting.keyLight, position: [...config.lighting.keyLight.position] as [number, number, number] },
-    rimLight: { ...config.lighting.rimLight, position: [...config.lighting.rimLight.position] as [number, number, number] },
-  };
-  let fullbrightActive = false;
-  let flashlightBattery = 100;
-  let flashlightFlickerClock = 0;
-  let flashlightFlickerFactor = 1;
-
-  const flSpot = new THREE.SpotLight(
-    runtimeFlashlight.color,
-    runtimeFlashlight.intensity,
-    runtimeFlashlight.distance,
-    runtimeFlashlight.angle,
-    runtimeFlashlight.penumbra,
-    1.35,
-  );
-  flSpot.position.set(0.14, -0.08, -0.1);
-  flSpot.castShadow = false;
-  const flTarget = new THREE.Object3D();
-  flTarget.position.set(0.02, -0.06, -10);
-  camera.add(flSpot);
-  camera.add(flTarget);
-  flSpot.target = flTarget;
-
-  const flFill = new THREE.PointLight(
-    runtimeFlashlight.color,
-    runtimeFlashlight.intensity * 0.16,
-    Math.max(4, runtimeFlashlight.distance * 0.3),
-    2,
-  );
-  flFill.position.set(0, 0, -0.2);
-  camera.add(flFill);
-
-  const syncFlashlightVisuals = () => {
-    const active = runtimeFlashlight.enabled && runtimeFlashlight.on && flashlightBattery > 0.25;
-    flSpot.visible = active;
-    flFill.visible = active;
-    flSpot.color.setHex(runtimeFlashlight.color);
-    flFill.color.setHex(runtimeFlashlight.color);
-    flSpot.distance = Math.max(2, runtimeFlashlight.distance);
-    flSpot.angle = Math.max(0.1, Math.min(1.4, runtimeFlashlight.angle));
-    flSpot.penumbra = Math.max(0, Math.min(1, runtimeFlashlight.penumbra));
-    flFill.distance = Math.max(3, runtimeFlashlight.distance * 0.3);
-    const lowBatScale = flashlightBattery < 18 ? Math.max(0.25, flashlightBattery / 18) : 1;
-    const inten = active ? runtimeFlashlight.intensity * flashlightFlickerFactor * lowBatScale : 0;
-    flSpot.intensity = inten;
-    flFill.intensity = inten * 0.16;
-  };
-  syncFlashlightVisuals();
-
-  const applyFullbrightState = (enabled: boolean) => {
-    if (enabled === fullbrightActive) return;
-    fullbrightActive = enabled;
-    if (enabled) {
-      lighting.applyLighting({
-        ...savedLightingConfig,
-        fogMode: 'none',
-        fogDensity: 0,
-        hemiIntensity: Math.max(2.2, savedLightingConfig.hemiIntensity),
-        toneMappingExposure: Math.max(1.5, savedLightingConfig.toneMappingExposure),
-      });
-    } else {
-      lighting.applyLighting(savedLightingConfig);
-    }
-  };
-  if (runtimeCheats.fullbright) {
-    applyFullbrightState(true);
-  }
-
-  const onFlashlightKey = (e: KeyboardEvent) => {
-    if (e.repeat || !runtimeFlashlight.enabled) return;
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
-    if (e.code === runtimeFlashlight.keyCode) {
-      runtimeFlashlight.on = !runtimeFlashlight.on;
-      syncFlashlightVisuals();
-    }
-  };
-  window.addEventListener('keydown', onFlashlightKey);
-
   // Dedicated viewmodel scene & fixed-FOV camera so held items never clip into walls or warp with world FOV
   const viewModelScene = new THREE.Scene();
-  setupViewModelLighting(viewModelScene, lighting.envTex, config.lighting);
+  setupViewModelLighting(viewModelScene, lighting.envTex, lightingCfg);
   const viewModelCamera = new THREE.PerspectiveCamera(
     CONTROLLER_CONSTANTS.VIEWMODEL_FOV,
     lastW / lastH,
@@ -413,19 +163,7 @@ export function createWorldEngine(
   );
   viewModelScene.add(viewModelCamera);
 
-  const built = buildMovementTestScene(scene, renderer, {
-    map: resolvedMap,
-    layout: options.sceneLayout ?? composed.sceneLayout,
-    includeArena: options.includeArena ?? composed.includeArena,
-    extendScene:
-      composed.extendScene || options.extendScene
-        ? (ctx) => {
-            const enriched: ModSceneContext = { ...ctx, config, events, services };
-            composed.extendScene?.(enriched);
-            options.extendScene?.(enriched);
-          }
-        : undefined,
-  });
+  const built = buildMovementTestScene(scene, renderer);
   const controller = new StealthController(
     camera,
     canvas,
@@ -439,20 +177,12 @@ export function createWorldEngine(
     built.chests,
     built.pickups,
     viewModelCamera,
-    {
-      config,
-      createSystems: composed.hasMods ? composed.applySystemOverrides : undefined,
-      hooks: composed.hooks,
-      scene,
-    },
   );
-  const aiCfg = config.ai;
-  const enemyMesh =
-    composed.createEnemyMesh?.(scene, config) ??
-    buildEnemyMesh(scene, {
-      fovHalfAngleRad: aiCfg.fovHalfAngleRad,
-      sightRange: aiCfg.sightRangeStand,
-    });
+  const aiCfg = DEFAULT_AI_CONFIG;
+  const enemyMesh = buildEnemyMesh(scene, {
+    fovHalfAngleRad: aiCfg.fovHalfAngleRad,
+    sightRange: aiCfg.sightRangeStand,
+  });
   enemyMesh.setFovVisible(aiCfg.showFovCone);
 
   const aiOptions: SimpleEnemyAIOptions = {
@@ -496,52 +226,7 @@ export function createWorldEngine(
     doors: built.doors,
     mesh: enemyMesh,
   };
-  const enemyAI = composed.createEnemyAI
-    ? composed.createEnemyAI(built.colliders, aiOptions, {
-        doors: built.doors,
-        mesh: enemyMesh,
-        config,
-      })
-    : new SimpleEnemyAI(built.colliders, aiOptions);
-
-  const extraEntries: Array<{
-    ai: EnemyAIController;
-    mesh: EnemyMeshHandle;
-    lastX: number;
-    lastY: number;
-    lastZ: number;
-    lastGazeYaw: number;
-  }> = [];
-  const initialBlueprints: CustomEnemyBlueprint[] = [
-    ...composed.extraAIs,
-    ...(resolvedMap?.aiSpawns ?? []),
-  ];
-  for (let i = 0; i < initialBlueprints.length; i++) {
-    const bp = initialBlueprints[i];
-    const exMesh = buildEnemyMeshForBlueprint(
-      scene,
-      bp,
-      aiCfg.sightRangeStand,
-      aiCfg.fovHalfAngleRad,
-    );
-    const exAI = createEnemyAIFromBlueprint(built.colliders, built.doors, exMesh, bp, {
-      enabled: options.aiEnabled ?? aiCfg.enabled,
-      ghostMode: options.ghostMode ?? aiCfg.ghostMode,
-      waypoints: aiCfg.waypoints,
-      arenaMin: aiCfg.arenaMin,
-      arenaMax: aiCfg.arenaMax,
-      navCellSize: aiCfg.navCellSize,
-    });
-    const exPos = exAI.getPosition();
-    extraEntries.push({
-      ai: exAI,
-      mesh: exMesh,
-      lastX: exPos.x,
-      lastY: exPos.y,
-      lastZ: exPos.z,
-      lastGazeYaw: exPos.yaw,
-    });
-  }
+  const enemyAI = new SimpleEnemyAI(built.colliders, aiOptions);
 
   let prevAiEnabled = enemyAI.isEnabled();
   let prevAiState: EnemyAIState = enemyAI.getState();
@@ -620,79 +305,18 @@ export function createWorldEngine(
   let caughtProneTargetZ = 0;
   let prevHardLanding = false;
   let lastAiSnapshot: EnemyAISnapshot | null = null;
-  const lastExtraSnapshots: Array<EnemyAISnapshot | null> = extraEntries.map(() => null);
-  const extraAIList: EnemyAIController[] = extraEntries.map((e) => e.ai);
-  const extraMeshList: EnemyMeshHandle[] = extraEntries.map((e) => e.mesh);
-  const allAIList: EnemyAIController[] = [enemyAI, ...extraAIList];
   const impactBuffer: DropImpactEvent[] = [];
   const frameProjScreenMat = new THREE.Matrix4();
   const frameFrustum = new THREE.Frustum();
   const fovCullSphere = new THREE.Sphere();
-  const engineHooks = composed.engineHooks;
 
-  const modContext = controller.getModContext();
-  const emitNoiseInternal = (
-    x: number,
-    z: number,
-    noiseOpts?: EnemyNoiseOptions,
-    bypassSilent = false,
-  ): boolean => {
-    if (runtimeCheats.silent && !bypassSilent) return false;
-    let heard = enemyAI.alertToNoise(x, z, noiseOpts);
-    for (let i = 0; i < extraEntries.length; i++) {
-      if (extraEntries[i].ai.alertToNoise(x, z, noiseOpts)) heard = true;
-    }
-    engineHooks?.onNoise?.(x, z, noiseOpts, heard, modContext);
-    if (events.hasListeners('ai:noise')) {
-      events.emit('ai:noise', { x, z, options: noiseOpts, heard });
-    }
-    return heard;
-  };
   const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean =>
-    emitNoiseInternal(x, z, noiseOpts, false);
-  modContext.renderer = renderer;
-  modContext.enemyAI = enemyAI;
-  modContext.enemyMesh = enemyMesh;
-  modContext.extraAIs = extraAIList;
-  modContext.extraEnemyMeshes = extraMeshList;
-  modContext.allAIs = allAIList;
-  modContext.events = events;
-  modContext.services = services;
-  modContext.emitNoise = emitNoise;
-  modContext.getAiSnapshot = () => lastAiSnapshot;
-  modContext.getAllAiSnapshots = () => {
-    const out: EnemyAISnapshot[] = [];
-    if (lastAiSnapshot) out.push(lastAiSnapshot);
-    for (let i = 0; i < lastExtraSnapshots.length; i++) {
-      const s = lastExtraSnapshots[i];
-      if (s) out.push(s);
-    }
-    return out;
-  };
+    enemyAI.alertToNoise(x, z, noiseOpts);
 
   let lastAiX = enemyAI.getPosition().x;
   let lastAiY = enemyAI.getPosition().y;
   let lastAiZ = enemyAI.getPosition().z;
   let lastAiGazeYaw = enemyAI.getPosition().yaw;
-  const buildCurrentSnapshot = (): EnemyAISnapshot => {
-    const pos = enemyAI.getPosition();
-    return {
-      enabled: enemyAI.isEnabled(),
-      state: enemyAI.getState(),
-      x: pos.x,
-      y: pos.y,
-      z: pos.z,
-      yaw: pos.yaw,
-      gazeYaw: lastAiSnapshot?.gazeYaw ?? pos.yaw,
-      eyeYawOffset: lastAiSnapshot?.eyeYawOffset ?? 0,
-      eyePitch: lastAiSnapshot?.eyePitch ?? 0,
-      eyeBlink: lastAiSnapshot?.eyeBlink ?? 0,
-      eyeFocus: lastAiSnapshot?.eyeFocus ?? 0,
-      canAttack: false,
-      ghostMode: enemyAI.isGhostMode(),
-      distanceToPlayer: lastAiSnapshot?.distanceToPlayer ?? Infinity,
-    };
-  };
 
   const emitAiChange = (
     enabled: boolean,
@@ -701,7 +325,6 @@ export function createWorldEngine(
     ghostMode: boolean,
     caught: boolean,
     caughtPhase: CaughtPhase,
-    snapshot?: EnemyAISnapshot,
   ) => {
     if (
       enabled === prevAiEnabled &&
@@ -713,8 +336,6 @@ export function createWorldEngine(
     ) {
       return;
     }
-    const oldState = prevAiState;
-    const oldCanAttack = prevAiCanAttack;
     prevAiEnabled = enabled;
     prevAiState = state;
     prevAiCanAttack = canAttack;
@@ -730,17 +351,6 @@ export function createWorldEngine(
       caughtPhase,
       caughtVariant,
     });
-    const eventSnap =
-      (events.hasListeners('ai:stateChange') && state !== oldState) ||
-      (events.hasListeners('ai:attackRange') && canAttack !== oldCanAttack)
-        ? snapshot ?? buildCurrentSnapshot()
-        : undefined;
-    if (eventSnap && state !== oldState && events.hasListeners('ai:stateChange')) {
-      events.emit('ai:stateChange', { prev: oldState, next: state, snapshot: eventSnap });
-    }
-    if (eventSnap && canAttack !== oldCanAttack && events.hasListeners('ai:attackRange')) {
-      events.emit('ai:attackRange', { inRange: canAttack, distance: eventSnap.distanceToPlayer });
-    }
   };
   options.onAiChange?.({
     enabled: prevAiEnabled,
@@ -751,11 +361,6 @@ export function createWorldEngine(
     caughtPhase: prevCaughtPhase,
     caughtVariant,
   });
-
-  const cleanupMods = composed.initAll(modContext);
-  if (events.hasListeners('mod:ready')) {
-    events.emit('mod:ready', undefined);
-  }
 
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
@@ -768,12 +373,10 @@ export function createWorldEngine(
     if (w === lastW && h === lastH) return;
     lastW = w;
     lastH = h;
-    const aspect = camMod.aspect ?? w / h;
-    camera.aspect = aspect;
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
     viewModelCamera.aspect = w / h;
     viewModelCamera.updateProjectionMatrix();
-    shaderPipeline.setSize(w, h);
     renderer.setSize(w, h);
   };
   const resizeObserver = new ResizeObserver(handleResize);
@@ -781,12 +384,6 @@ export function createWorldEngine(
   window.addEventListener('resize', handleResize);
 
   let lastTime = performance.now();
-  let lastTelemetryTime = 0;
-  let runtimeTelemetryForced = false;
-  let fpsSmooth = 60;
-  const espProjVec = new THREE.Vector3();
-  const espCamFwd = new THREE.Vector3();
-  const espToAi = new THREE.Vector3();
   let frameId = 0;
   let cancelScheduledDraw: (() => void) | null = null;
   let prevRecoveryCount = controller.getItemRecoveryCount();
@@ -919,10 +516,8 @@ export function createWorldEngine(
         camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-cdt * 10));
         camera.updateProjectionMatrix();
 
-        engineHooks?.onBeforeRender?.(cdt, modContext);
         renderer.clear();
         renderer.render(scene, camera);
-        engineHooks?.onAfterRender?.(cdt, modContext);
 
         if (isSoftwareGl) {
           cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
@@ -979,7 +574,6 @@ export function createWorldEngine(
           false,
           true,
           nextPhase,
-          lastAiSnapshot ?? undefined,
         );
       }
 
@@ -1353,10 +947,8 @@ export function createWorldEngine(
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-cdt * 10.5));
       camera.updateProjectionMatrix();
 
-      engineHooks?.onBeforeRender?.(cdt, modContext);
       renderer.clear();
       renderer.render(scene, camera);
-      engineHooks?.onAfterRender?.(cdt, modContext);
 
       if (isSoftwareGl) {
         cancelScheduledDraw = scheduleAfterDraw(renderer, isDisposed, setTimer, tick);
@@ -1368,213 +960,12 @@ export function createWorldEngine(
     }
 
     const state = controller.update(dt);
-    const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
-
-    // Apply opt-in camera modding rig (zero side-effects when at default vanilla state)
-    const camModActive =
-      camMod.mode !== 'first-person' ||
-      camMod.fov !== null ||
-      camMod.viewModelFov !== null ||
-      camMod.near !== null ||
-      camMod.far !== null ||
-      camMod.zoom !== null ||
-      camMod.aspect !== null ||
-      camMod.offsetX !== 0 ||
-      camMod.offsetY !== 0 ||
-      camMod.offsetZ !== 0 ||
-      camMod.roll !== 0 ||
-      camMod.shakeTimer > 0;
-    if (camModActive) {
-      let projDirty = false;
-      if (camMod.fov !== null && Math.abs(camera.fov - camMod.fov) > 0.005) {
-        camera.fov = camMod.fov;
-        projDirty = true;
-      }
-      if (camMod.near !== null && Math.abs(camera.near - camMod.near) > 1e-4) {
-        camera.near = camMod.near;
-        projDirty = true;
-      }
-      if (camMod.far !== null && Math.abs(camera.far - camMod.far) > 1e-3) {
-        camera.far = camMod.far;
-        projDirty = true;
-      }
-      if (camMod.zoom !== null && Math.abs(camera.zoom - camMod.zoom) > 1e-4) {
-        camera.zoom = camMod.zoom;
-        projDirty = true;
-      }
-      if (camMod.aspect !== null && Math.abs(camera.aspect - camMod.aspect) > 1e-4) {
-        camera.aspect = camMod.aspect;
-        projDirty = true;
-      }
-      if (projDirty) camera.updateProjectionMatrix();
-      if (camMod.viewModelFov !== null && Math.abs(viewModelCamera.fov - camMod.viewModelFov) > 0.005) {
-        viewModelCamera.fov = camMod.viewModelFov;
-        viewModelCamera.updateProjectionMatrix();
-      }
-
-      if (camMod.mode === 'freecam') {
-        const angles = controller.getLookAngles();
-        camMod.detachedYaw = angles.yaw;
-        camMod.detachedPitch = angles.pitch;
-        const held = controller.getHeldKeys();
-        const kb = config.keybindings;
-        let fIn = 0;
-        let rIn = 0;
-        let uIn = 0;
-        for (const k of kb.moveForward) if (held.has(k)) { fIn += 1; break; }
-        for (const k of kb.moveBackward) if (held.has(k)) { fIn -= 1; break; }
-        for (const k of kb.moveRight) if (held.has(k)) { rIn += 1; break; }
-        for (const k of kb.moveLeft) if (held.has(k)) { rIn -= 1; break; }
-        if (held.has('Space') || held.has('KeyE')) uIn += 1;
-        if (held.has('ShiftLeft') || held.has('KeyQ') || held.has('KeyC')) uIn -= 1;
-        const moveLen = Math.hypot(fIn, rIn, uIn);
-        if (moveLen > 1) {
-          fIn /= moveLen;
-          rIn /= moveLen;
-          uIn /= moveLen;
-        }
-        camera.rotation.set(angles.pitch, angles.yaw, 0, 'YXZ');
-        camera.getWorldDirection(camFwdVec);
-        camRightVec.set(Math.cos(angles.yaw), 0, -Math.sin(angles.yaw));
-        const stepDist = camMod.freecamSpeed * clampedDt;
-        camMod.detachedX += (camFwdVec.x * fIn + camRightVec.x * rIn) * stepDist;
-        camMod.detachedY += (camFwdVec.y * fIn + uIn) * stepDist;
-        camMod.detachedZ += (camFwdVec.z * fIn + camRightVec.z * rIn) * stepDist;
-        camera.position.set(camMod.detachedX, camMod.detachedY, camMod.detachedZ);
-        camera.rotation.set(angles.pitch, angles.yaw, camMod.roll, 'YXZ');
-      } else if (camMod.mode === 'fixed') {
-        camera.position.set(camMod.detachedX, camMod.detachedY, camMod.detachedZ);
-        camera.rotation.set(camMod.detachedPitch, camMod.detachedYaw, camMod.roll, 'YXZ');
-      } else if (camMod.mode === 'third-person') {
-        const baseYaw = camera.rotation.y;
-        const sinY = Math.sin(baseYaw);
-        const cosY = Math.cos(baseYaw);
-        const originX = camera.position.x + cosY * camMod.offsetX - sinY * camMod.offsetZ;
-        const originY = camera.position.y + camMod.offsetY;
-        const originZ = camera.position.z - sinY * camMod.offsetX - cosY * camMod.offsetZ;
-        camera.getWorldDirection(camFwdVec);
-        const bdx = -camFwdVec.x;
-        const bdy = -camFwdVec.y;
-        const bdz = -camFwdVec.z;
-        let pullDist = camMod.thirdPersonDistance;
-        if (camMod.thirdPersonCollision && pullDist > 0.05) {
-          const cols = built.colliders;
-          for (let i = 0; i < cols.length; i++) {
-            const c = cols[i];
-            if (c.disabled || c.maxY <= originY - 0.15 || c.minY >= originY + 0.15) continue;
-            let tmin = 0;
-            let tmax = pullDist;
-            if (Math.abs(bdx) < 1e-6) {
-              if (originX < c.minX || originX > c.maxX) continue;
-            } else {
-              const inv = 1 / bdx;
-              let t1 = (c.minX - originX) * inv;
-              let t2 = (c.maxX - originX) * inv;
-              if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-              if (t1 > tmin) tmin = t1;
-              if (t2 < tmax) tmax = t2;
-              if (tmin > tmax) continue;
-            }
-            if (Math.abs(bdy) < 1e-6) {
-              if (originY < c.minY || originY > c.maxY) continue;
-            } else {
-              const inv = 1 / bdy;
-              let t1 = (c.minY - originY) * inv;
-              let t2 = (c.maxY - originY) * inv;
-              if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-              if (t1 > tmin) tmin = t1;
-              if (t2 < tmax) tmax = t2;
-              if (tmin > tmax) continue;
-            }
-            if (Math.abs(bdz) < 1e-6) {
-              if (originZ < c.minZ || originZ > c.maxZ) continue;
-            } else {
-              const inv = 1 / bdz;
-              let t1 = (c.minZ - originZ) * inv;
-              let t2 = (c.maxZ - originZ) * inv;
-              if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-              if (t1 > tmin) tmin = t1;
-              if (t2 < tmax) tmax = t2;
-              if (tmin > tmax) continue;
-            }
-            if (tmin >= 0 && tmin < pullDist) {
-              pullDist = Math.max(0.25, tmin - 0.18);
-            }
-          }
-        }
-        camera.position.set(originX + bdx * pullDist, originY + bdy * pullDist, originZ + bdz * pullDist);
-        if (camMod.roll !== 0) camera.rotation.z += camMod.roll;
-      } else {
-        if (camMod.offsetX !== 0 || camMod.offsetY !== 0 || camMod.offsetZ !== 0) {
-          const sinY = Math.sin(camera.rotation.y);
-          const cosY = Math.cos(camera.rotation.y);
-          camera.position.x += cosY * camMod.offsetX - sinY * camMod.offsetZ;
-          camera.position.y += camMod.offsetY;
-          camera.position.z += -sinY * camMod.offsetX - cosY * camMod.offsetZ;
-        }
-        if (camMod.roll !== 0) camera.rotation.z += camMod.roll;
-      }
-
-      if (camMod.shakeTimer > 0) {
-        camMod.shakeTimer = Math.max(0, camMod.shakeTimer - clampedDt);
-        camMod.shakeClock += clampedDt * camMod.shakeFreq;
-        const decay = camMod.shakeDuration > 0 ? camMod.shakeTimer / camMod.shakeDuration : 0;
-        const mag = camMod.shakeIntensity * decay * decay;
-        camera.position.x += Math.sin(camMod.shakeClock * 1.13) * 0.08 * mag;
-        camera.position.y += Math.cos(camMod.shakeClock * 1.71) * 0.08 * mag;
-        camera.rotation.x += Math.sin(camMod.shakeClock * 2.07) * 0.035 * mag;
-        camera.rotation.y += Math.cos(camMod.shakeClock * 1.49) * 0.035 * mag;
-        camera.rotation.z += Math.sin(camMod.shakeClock * 1.91) * 0.045 * mag;
-      }
-    }
-
     const playerPose = controller.getPlayerPose();
-    if (dt > 0.0005) {
-      const instFps = 1 / dt;
-      fpsSmooth = fpsSmooth * 0.9 + instFps * 0.1;
-    }
-
-    // Update 3D camera-mounted flashlight battery & flicker
-    if (runtimeFlashlight.enabled) {
-      if (runtimeFlashlight.on && runtimeFlashlight.batteryDrain > 0) {
-        flashlightBattery = Math.max(0, flashlightBattery - runtimeFlashlight.batteryDrain * clampedDt);
-        if (flashlightBattery <= 0) {
-          runtimeFlashlight.on = false;
-        }
-      } else if (!runtimeFlashlight.on && flashlightBattery < 100) {
-        const recharge = runtimeFlashlight.batteryDrain > 0 ? Math.max(2.5, runtimeFlashlight.batteryDrain * 1.6) : 10;
-        flashlightBattery = Math.min(100, flashlightBattery + recharge * clampedDt);
-      }
-      if (runtimeFlashlight.flicker && runtimeFlashlight.on) {
-        flashlightFlickerClock += clampedDt;
-        const n =
-          Math.sin(flashlightFlickerClock * 23.7) *
-          Math.sin(flashlightFlickerClock * 41.3);
-        if (n > 0.78) {
-          flashlightFlickerFactor = 0.25 + (n - 0.78) * 1.2;
-        } else if (n < -0.84) {
-          flashlightFlickerFactor = 0.08;
-        } else {
-          flashlightFlickerFactor = 0.92 + Math.sin(flashlightFlickerClock * 9.5) * 0.08;
-        }
-      } else {
-        flashlightFlickerFactor = 1;
-      }
-      syncFlashlightVisuals();
-    }
-
-    const aiTargetPose = runtimeCheats.invisible
-      ? { ...playerPose, isHidden: true }
-      : playerPose;
 
     // Standard doors are silent (they only block sight). Dropped items & hard landings draw the AI.
     if (controller.drainItemImpactEvents(impactBuffer) > 0) {
       for (let i = 0; i < impactBuffer.length; i++) {
         const ev = impactBuffer[i];
-        engineHooks?.onItemImpact?.(ev, modContext);
-        if (events.hasListeners('item:impact')) {
-          events.emit('item:impact', ev);
-        }
         const noise = computeItemImpactNoise(ev.speed, ev.kind);
         emitNoise(ev.x, ev.z, {
           y: ev.y,
@@ -1588,13 +979,6 @@ export function createWorldEngine(
 
     // Hard landings attract the AI from across the house (pure AI system trigger, no audio)
     if (state.isHardLanding && !prevHardLanding) {
-      if (events.hasListeners('player:hardLanding')) {
-        events.emit('player:hardLanding', {
-          x: playerPose.posX,
-          y: playerPose.feetY,
-          z: playerPose.posZ,
-        });
-      }
       emitNoise(playerPose.posX, playerPose.posZ, {
         y: playerPose.feetY,
         radius: 22.0,
@@ -1623,23 +1007,21 @@ export function createWorldEngine(
     enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
 
     const holdPrimaryForHide =
-      (playerPose.isHidden &&
-        hideStandPose.has(enemyAI) &&
-        lastAiSnapshot !== null &&
-        enemyAI.isEnabled() &&
-        !enemyAI.isGhostMode()) ||
-      (runtimeCheats.freezeAIs && lastAiSnapshot !== null);
-    const aiSnapshot = holdPrimaryForHide ? lastAiSnapshot! : enemyAI.update(dt, aiTargetPose);
+      playerPose.isHidden &&
+      hideStandPose.has(enemyAI) &&
+      lastAiSnapshot !== null &&
+      enemyAI.isEnabled() &&
+      !enemyAI.isGhostMode();
+    const aiSnapshot = holdPrimaryForHide ? lastAiSnapshot! : enemyAI.update(dt, playerPose);
     lastAiSnapshot = aiSnapshot;
     lastAiX = aiSnapshot.x;
     lastAiY = aiSnapshot.y;
     lastAiZ = aiSnapshot.z;
     lastAiGazeYaw = aiSnapshot.gazeYaw;
-    engineHooks?.onAiUpdate?.(aiSnapshot, holdPrimaryForHide ? 0 : dt, modContext);
-    let anyChasing =
+    const anyChasing =
       aiSnapshot.enabled && !aiSnapshot.ghostMode && aiSnapshot.state === 'chase';
-    let anyCanAttack = aiSnapshot.canAttack;
-    let highestState: EnemyAIState = aiSnapshot.state;
+    const anyCanAttack = aiSnapshot.canAttack;
+    const highestState: EnemyAIState = aiSnapshot.state;
 
     if (!enemyAI.isIntangible()) {
       controller.resolveExternalCircleCollider(
@@ -1651,7 +1033,7 @@ export function createWorldEngine(
       );
     }
 
-    let attackerSnap: EnemyAISnapshot | null =
+    const attackerSnap: EnemyAISnapshot | null =
       aiSnapshot.enabled &&
       !aiSnapshot.ghostMode &&
       aiSnapshot.canAttack &&
@@ -1660,70 +1042,8 @@ export function createWorldEngine(
         Boolean(aiSnapshot.traits?.includes('blind')))
         ? aiSnapshot
         : null;
-    let attackerEyeHeight = liveAiCfg.eyeHeight;
-    let attackerMeshRef: EnemyMeshHandle | null = attackerSnap ? enemyMesh : null;
-
-    for (let i = 0; i < extraEntries.length; i++) {
-      const ex = extraEntries[i];
-      const exCfg = ex.ai.getConfig();
-      const exRange = exCfg.sightRangeStand;
-      if (exRange > 0) {
-        const exOffset = exRange * Math.cos(exCfg.fovHalfAngleRad);
-        fovCullSphere.center.set(
-          ex.lastX + Math.sin(ex.lastGazeYaw) * exOffset,
-          ex.lastY + 0.025,
-          ex.lastZ + Math.cos(ex.lastGazeYaw) * exOffset,
-        );
-        fovCullSphere.radius = exRange * Math.sin(exCfg.fovHalfAngleRad) + 1.5;
-        ex.ai.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
-      } else {
-        ex.ai.setFovCulled(true);
-      }
-      const prevExSnap = lastExtraSnapshots[i];
-      const holdExForHide =
-        (playerPose.isHidden &&
-          hideStandPose.has(ex.ai) &&
-          prevExSnap !== null &&
-          ex.ai.isEnabled() &&
-          !ex.ai.isGhostMode()) ||
-        (runtimeCheats.freezeAIs && prevExSnap !== null);
-      const exSnap = holdExForHide ? prevExSnap! : ex.ai.update(dt, aiTargetPose);
-      lastExtraSnapshots[i] = exSnap;
-      ex.lastX = exSnap.x;
-      ex.lastY = exSnap.y;
-      ex.lastZ = exSnap.z;
-      ex.lastGazeYaw = exSnap.gazeYaw;
-      engineHooks?.onAiUpdate?.(exSnap, holdExForHide ? 0 : dt, modContext);
-      if (exSnap.enabled && !exSnap.ghostMode) {
-        if (exSnap.state === 'chase') {
-          anyChasing = true;
-          highestState = 'chase';
-        } else if (exSnap.state === 'search' && highestState !== 'chase') {
-          highestState = 'search';
-        }
-        if (
-          exSnap.canAttack &&
-          !attackerSnap &&
-          (exSnap.state === 'chase' ||
-            exSnap.state === 'search' ||
-            Boolean(exSnap.traits?.includes('blind')))
-        ) {
-          attackerSnap = exSnap;
-          attackerEyeHeight = exCfg.eyeHeight;
-          attackerMeshRef = ex.mesh;
-        }
-        if (exSnap.canAttack) anyCanAttack = true;
-      }
-      if (!ex.ai.isIntangible()) {
-        controller.resolveExternalCircleCollider(
-          exSnap.x,
-          exSnap.y,
-          exSnap.z,
-          ex.ai.getRadius(),
-          ex.ai.getHeight(),
-        );
-      }
-    }
+    const attackerEyeHeight = liveAiCfg.eyeHeight;
+    const attackerMeshRef: EnemyMeshHandle | null = attackerSnap ? enemyMesh : null;
 
     // Witness tracking: record if any enabled, non-ghost AI literally sees the player climbing into a hiding spot
     // (works from patrol, search, OR chase, and survives the final frames when the closing door/bed blocks LOS).
@@ -1739,7 +1059,7 @@ export function createWorldEngine(
       fovCos: number,
       sightRange: number,
     ) => {
-      if (!snap.enabled || snap.ghostMode || runtimeCheats.invisible) {
+      if (!snap.enabled || snap.ghostMode) {
         sawHideMemory.delete(ai);
         hideWaitTimer.delete(ai);
         hideWaitTarget.delete(ai);
@@ -1847,25 +1167,13 @@ export function createWorldEngine(
       Math.cos(liveAiCfg.fovHalfAngleRad),
       liveAiCfg.sightRangeStand,
     );
-    for (let i = 0; i < extraEntries.length; i++) {
-      const exSnap = lastExtraSnapshots[i];
-      if (!exSnap) continue;
-      const exCfg = extraEntries[i].ai.getConfig();
-      checkWitnessHide(
-        extraEntries[i].ai,
-        exSnap,
-        exCfg.eyeHeight,
-        Math.cos(exCfg.fovHalfAngleRad),
-        exCfg.sightRangeStand,
-      );
-    }
 
     // Pull-out & fake-out check: AI navigates around hiding spots (no clipping!), walks cleanly
     // onto the front spot facing in, holds a dramatic anxious 2.4–4.6s stare with creeping lean,
     // crooked head-tilts, breathing, and twitching bat, then either grabs you or turns and leaves.
     let activeStandAnxiety = 0;
     let activeStandTime = 0;
-    if (playerPose.isHidden && !attackerSnap && !runtimeCheats.godMode && !runtimeCheats.invisible) {
+    if (playerPose.isHidden && !attackerSnap) {
       const HIDE_ENGAGE_RANGE = 1.65;
       const stepDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
 
@@ -2211,30 +1519,12 @@ export function createWorldEngine(
         return null;
       };
 
-      let pullResult = evaluatePullSnap(enemyAI, aiSnapshot, enemyMesh);
-      let pullerEye = liveAiCfg.eyeHeight;
-      let pullerMesh: EnemyMeshHandle | null = pullResult ? enemyMesh : null;
-      if (!pullResult) {
-        for (let i = 0; i < extraEntries.length; i++) {
-          const exSnap = lastExtraSnapshots[i];
-          if (exSnap) {
-            const res = evaluatePullSnap(extraEntries[i].ai, exSnap, extraEntries[i].mesh);
-            if (res) {
-              pullResult = res;
-              pullerEye = extraEntries[i].ai.getConfig().eyeHeight;
-              pullerMesh = extraEntries[i].mesh;
-              break;
-            }
-          }
-        }
-      }
+      const pullResult = evaluatePullSnap(enemyAI, aiSnapshot, enemyMesh);
+      const pullerEye = liveAiCfg.eyeHeight;
+      const pullerMesh: EnemyMeshHandle | null = pullResult ? enemyMesh : null;
       if (pullResult) {
         const { snap: puller, standX, standZ, spot } = pullResult;
-        const standingPose = hideStandPose.get(
-          pullerMesh === enemyMesh
-            ? enemyAI
-            : extraEntries.find((e) => e.mesh === pullerMesh)?.ai ?? enemyAI,
-        );
+        const standingPose = hideStandPose.get(enemyAI);
         caughtAttackerStartRotX = standingPose?.leanX ?? 0;
         caughtAttackerStartRotZ = standingPose?.headRoll ?? 0;
         if (spot.kind === 'bed') {
@@ -2313,7 +1603,7 @@ export function createWorldEngine(
       }
     }
 
-    if (!isCaught && attackerSnap && !playerPose.isHidden && !runtimeCheats.godMode && !runtimeCheats.invisible) {
+    if (!isCaught && attackerSnap && !playerPose.isHidden) {
       // If player is caught mid-entering/exiting a crate/locker/cabinet/bed, FIRST pull them out!
       const animSpot = isHideAnimating
         ? controller.getActiveHideSpotInfo(
@@ -2463,10 +1753,6 @@ export function createWorldEngine(
       if (!playerPose.isHidden) {
         enemyMesh.root.rotation.x = 0;
         enemyMesh.root.rotation.z = 0;
-        for (let i = 0; i < extraMeshList.length; i++) {
-          extraMeshList[i].root.rotation.x = 0;
-          extraMeshList[i].root.rotation.z = 0;
-        }
       }
     }
 
@@ -2478,7 +1764,6 @@ export function createWorldEngine(
       aiSnapshot.ghostMode,
       isCaught,
       isCaught ? 'hit' : 'none',
-      aiSnapshot,
     );
 
     const recoveryCount = controller.getItemRecoveryCount();
@@ -2499,9 +1784,6 @@ export function createWorldEngine(
     }
     prevRecoveryCount = recoveryCount;
 
-    engineHooks?.onBeforeRender?.(dt, modContext);
-    shaderPipeline.tickMaterials(clampedDt);
-    const useShaderPass = shaderPipeline.beginSceneRender();
     renderer.clear();
     if (rendererCfg.pickupGlowEnabled && built.pickups.length > 0) {
       glowPass.hideProxySprites(built.pickups);
@@ -2511,95 +1793,16 @@ export function createWorldEngine(
     } else {
       renderer.render(scene, camera);
     }
-    const showViewModel =
-      camMod.hideViewModel === null
-        ? camMod.mode === 'first-person' && controller.isViewModelVisible()
-        : !camMod.hideViewModel && controller.isViewModelVisible();
-    if (showViewModel) {
+    if (controller.isViewModelVisible()) {
       viewModelCamera.quaternion.copy(camera.quaternion);
       viewModelCamera.updateMatrixWorld();
       renderer.clearDepth();
       renderer.render(viewModelScene, viewModelCamera);
     }
-    if (useShaderPass) {
-      shaderPipeline.endAndPresent(clampedDt);
-    }
-    engineHooks?.onAfterRender?.(dt, modContext);
 
     if (hasStateChanged(state, prevState)) {
       Object.assign(prevState, state);
-      composed.hooks?.onStateChange?.(state, modContext);
-      if (events.hasListeners('player:stateChange')) {
-        events.emit('player:stateChange', state);
-      }
       onStateChange({ ...state });
-    }
-
-    const needsTelemetry =
-      Boolean(options.onTelemetry) &&
-      (runtimeTelemetryForced ||
-        runtimeCheats.aiEsp ||
-        runtimeCheats.showMinimap ||
-        runtimeCheats.showCoords ||
-        config.overlays.length > 0 ||
-        runtimeFlashlight.enabled);
-    if (needsTelemetry && now - lastTelemetryTime >= 40) {
-      lastTelemetryTime = now;
-      camera.getWorldDirection(espCamFwd);
-      const ais: ModTelemetryAi[] = [];
-      const pushAi = (ai: EnemyAIController, snap: EnemyAISnapshot) => {
-        const h = ai.getHeight();
-        espProjVec.set(snap.x, snap.y + h * 0.55, snap.z);
-        espToAi.subVectors(espProjVec, camera.position);
-        const inFront = espToAi.dot(espCamFwd) > 0.1;
-        espProjVec.project(camera);
-        const sx = (espProjVec.x * 0.5 + 0.5) * lastW;
-        const sy = (-espProjVec.y * 0.5 + 0.5) * lastH;
-        const onScreen =
-          inFront &&
-          espProjVec.z >= -1 &&
-          espProjVec.z <= 1 &&
-          sx >= -60 &&
-          sx <= lastW + 60 &&
-          sy >= -60 &&
-          sy <= lastH + 60;
-        ais.push({
-          id: ai.getId(),
-          name: ai.getLabel() ?? ai.getId(),
-          x: snap.x,
-          y: snap.y,
-          z: snap.z,
-          yaw: snap.yaw,
-          state: snap.state,
-          dist: Math.hypot(snap.x - playerPose.posX, snap.z - playerPose.posZ),
-          screenX: sx,
-          screenY: sy,
-          onScreen,
-        });
-      };
-      pushAi(enemyAI, aiSnapshot);
-      for (let i = 0; i < extraEntries.length; i++) {
-        const s = lastExtraSnapshots[i];
-        if (s) pushAi(extraEntries[i].ai, s);
-      }
-      options.onTelemetry?.({
-        player: {
-          x: playerPose.posX,
-          y: playerPose.feetY,
-          z: playerPose.posZ,
-          yaw: playerPose.lookYaw,
-          speed: controller.getHorizontalSpeed(),
-          isCrouched: playerPose.isCrouched,
-          isHidden: playerPose.isHidden,
-          fps: Math.round(fpsSmooth),
-        },
-        flashlight: {
-          enabled: runtimeFlashlight.enabled,
-          on: runtimeFlashlight.on,
-          battery: Math.round(flashlightBattery),
-        },
-        ais,
-      });
     }
 
     if (isSoftwareGl) {
@@ -2612,106 +1815,13 @@ export function createWorldEngine(
 
   frameId = requestAnimationFrame(tick);
 
-  const removeAI = (id: string): boolean => {
-    const idx = extraEntries.findIndex((e) => e.ai.getId?.() === id);
-    if (idx < 0) return false;
-    const [removed] = extraEntries.splice(idx, 1);
-    removed.mesh.dispose();
-    sawHideMemory.delete(removed.ai);
-    hideWaitTimer.delete(removed.ai);
-    hideWaitTarget.delete(removed.ai);
-    hideStandPose.delete(removed.ai);
-    hideFakeCheckCooldown.delete(removed.ai);
-    hideLeavePose.delete(removed.ai);
-    hidePathNudge.delete(removed.ai);
-    if (caughtAttackerMesh === removed.mesh) {
-      caughtAttackerMesh = null;
-    }
-    lastExtraSnapshots.splice(idx, 1);
-    extraAIList.splice(idx, 1);
-    extraMeshList.splice(idx, 1);
-    const allIdx = allAIList.indexOf(removed.ai);
-    if (allIdx >= 0) allAIList.splice(allIdx, 1);
-    return true;
-  };
-
-  const spawnAI = (spec: CustomEnemyBlueprint): EnemyAIController => {
-    if (spec.id) {
-      removeAI(spec.id);
-    }
-    const exMesh = buildEnemyMeshForBlueprint(
-      scene,
-      spec,
-      aiCfg.sightRangeStand,
-      aiCfg.fovHalfAngleRad,
-    );
-    const exAI = createEnemyAIFromBlueprint(built.colliders, built.doors, exMesh, spec, {
-      enabled: enemyAI.isEnabled(),
-      ghostMode: enemyAI.isGhostMode(),
-      waypoints: aiCfg.waypoints,
-      arenaMin: aiCfg.arenaMin,
-      arenaMax: aiCfg.arenaMax,
-      navCellSize: aiCfg.navCellSize,
-    });
-    const exPos = exAI.getPosition();
-    extraEntries.push({
-      ai: exAI,
-      mesh: exMesh,
-      lastX: exPos.x,
-      lastY: exPos.y,
-      lastZ: exPos.z,
-      lastGazeYaw: exPos.yaw,
-    });
-    lastExtraSnapshots.push(null);
-    extraAIList.push(exAI);
-    extraMeshList.push(exMesh);
-    allAIList.push(exAI);
-    return exAI;
-  };
-
-  const clearExtraAIs = () => {
-    while (extraEntries.length > 0) {
-      const target = extraEntries[extraEntries.length - 1];
-      const id = target.ai.getId?.();
-      if (id) {
-        removeAI(id);
-      } else {
-        extraEntries.pop();
-        target.mesh.dispose();
-        sawHideMemory.delete(target.ai);
-        hideWaitTimer.delete(target.ai);
-        hideWaitTarget.delete(target.ai);
-        hideStandPose.delete(target.ai);
-        hideFakeCheckCooldown.delete(target.ai);
-        hideLeavePose.delete(target.ai);
-        hidePathNudge.delete(target.ai);
-        if (caughtAttackerMesh === target.mesh) caughtAttackerMesh = null;
-        lastExtraSnapshots.pop();
-        extraAIList.pop();
-        extraMeshList.pop();
-        const allIdx = allAIList.indexOf(target.ai);
-        if (allIdx >= 0) allAIList.splice(allIdx, 1);
-      }
-    }
-  };
-
   return {
     controller,
     enemyAI,
     enemyMesh,
-    extraAIs: extraAIList,
-    mapId: activeMapId,
-    events,
-    services,
-    config,
-    getContext: () => modContext,
     emitNoise,
-    spawnAI,
-    removeAI,
-    clearExtraAIs,
     setAiEnabled: (enabled: boolean) => {
       enemyAI.setEnabled(enabled);
-      for (let i = 0; i < extraEntries.length; i++) extraEntries[i].ai.setEnabled(enabled);
       if (!enabled) controller.setChased(false);
       emitAiChange(
         enemyAI.isEnabled(),
@@ -2720,13 +1830,11 @@ export function createWorldEngine(
         enemyAI.isGhostMode(),
         isCaught,
         prevCaughtPhase,
-        buildCurrentSnapshot(),
       );
     },
     isAiEnabled: () => enemyAI.isEnabled(),
     toggleAi: () => {
       const next = enemyAI.toggle();
-      for (let i = 0; i < extraEntries.length; i++) extraEntries[i].ai.setEnabled(next);
       if (!next) controller.setChased(false);
       emitAiChange(
         next,
@@ -2735,13 +1843,11 @@ export function createWorldEngine(
         enemyAI.isGhostMode(),
         isCaught,
         prevCaughtPhase,
-        buildCurrentSnapshot(),
       );
       return next;
     },
     setGhostMode: (ghost: boolean) => {
       enemyAI.setGhostMode(ghost);
-      for (let i = 0; i < extraEntries.length; i++) extraEntries[i].ai.setGhostMode(ghost);
       if (ghost) controller.setChased(false);
       emitAiChange(
         enemyAI.isEnabled(),
@@ -2750,13 +1856,11 @@ export function createWorldEngine(
         enemyAI.isGhostMode(),
         isCaught,
         prevCaughtPhase,
-        buildCurrentSnapshot(),
       );
     },
     isGhostMode: () => enemyAI.isGhostMode(),
     toggleGhostMode: () => {
       const next = enemyAI.toggleGhostMode();
-      for (let i = 0; i < extraEntries.length; i++) extraEntries[i].ai.setGhostMode(next);
       if (next) controller.setChased(false);
       emitAiChange(
         enemyAI.isEnabled(),
@@ -2765,385 +1869,9 @@ export function createWorldEngine(
         next,
         isCaught,
         prevCaughtPhase,
-        buildCurrentSnapshot(),
       );
       return next;
     },
-    applyLighting: (overrides: ModConfigOverrides['lighting']) => {
-      if (!overrides) return;
-      const merged: LightingConfig = {
-        ...savedLightingConfig,
-        ...overrides,
-        keyLight: overrides.keyLight
-          ? { ...savedLightingConfig.keyLight, ...overrides.keyLight }
-          : savedLightingConfig.keyLight,
-        rimLight: overrides.rimLight
-          ? { ...savedLightingConfig.rimLight, ...overrides.rimLight }
-          : savedLightingConfig.rimLight,
-      };
-      savedLightingConfig = merged;
-      if (fullbrightActive) {
-        lighting.applyLighting({
-          ...merged,
-          fogMode: 'none',
-          fogDensity: 0,
-          hemiIntensity: Math.max(2.2, merged.hemiIntensity),
-          toneMappingExposure: Math.max(1.5, merged.toneMappingExposure),
-        });
-      } else {
-        lighting.applyLighting(merged);
-      }
-    },
-    forceAllAiState: (state: EnemyAIState) => {
-      enemyAI.forceState?.(state);
-      for (let i = 0; i < extraEntries.length; i++) {
-        extraEntries[i].ai.forceState?.(state);
-      }
-      emitAiChange(
-        enemyAI.isEnabled(),
-        enemyAI.getState(),
-        false,
-        enemyAI.isGhostMode(),
-        isCaught,
-        prevCaughtPhase,
-        buildCurrentSnapshot(),
-      );
-    },
-    resetAllAIs: () => {
-      enemyAI.resetToSpawn?.(true);
-      for (let i = 0; i < extraEntries.length; i++) {
-        extraEntries[i].ai.resetToSpawn?.(true);
-      }
-      hideStandPose.clear();
-      hideLeavePose.clear();
-      hideWaitTimer.clear();
-      hideWaitTarget.clear();
-      emitAiChange(
-        enemyAI.isEnabled(),
-        enemyAI.getState(),
-        false,
-        enemyAI.isGhostMode(),
-        isCaught,
-        prevCaughtPhase,
-        buildCurrentSnapshot(),
-      );
-    },
-    pingNoiseAtPlayer: (loudness = 1.0, radius = 24.0) => {
-      const p = controller.getPlayerPose();
-      return emitNoiseInternal(
-        p.posX,
-        p.posZ,
-        {
-          y: p.feetY,
-          loudness,
-          radius,
-          kind: 'custom',
-        },
-        true,
-      );
-    },
-    setCameraFov: (fov: number) => {
-      if (!Number.isFinite(fov)) return;
-      const clamped = Math.max(10, Math.min(150, fov));
-      CONTROLLER_CONSTANTS.FOV = clamped;
-      camMod.fov = clamped;
-      camera.fov = clamped;
-      camera.updateProjectionMatrix();
-    },
-    getCameraState: (): CameraModSnapshot => {
-      const mv = controller.getMovementModifiers();
-      const lk = controller.getLookModifiers();
-      return {
-        mode: camMod.mode,
-        x: camera.position.x,
-        y: camera.position.y,
-        z: camera.position.z,
-        yaw: camMod.mode === 'fixed' ? camMod.detachedYaw : camera.rotation.y,
-        pitch: camMod.mode === 'fixed' ? camMod.detachedPitch : camera.rotation.x,
-        roll: camMod.roll,
-        fov: camera.fov,
-        viewModelFov: viewModelCamera.fov,
-        near: camera.near,
-        far: camera.far,
-        zoom: camera.zoom,
-        aspect: camera.aspect,
-        offsetX: camMod.offsetX,
-        offsetY: camMod.offsetY,
-        offsetZ: camMod.offsetZ,
-        thirdPersonDistance: camMod.thirdPersonDistance,
-        thirdPersonCollision: camMod.thirdPersonCollision,
-        freecamSpeed: camMod.freecamSpeed,
-        shakeActive: camMod.shakeTimer > 0,
-        bobScale: mv.bobScale,
-        sensitivityScale: lk.sensitivityScale,
-        invertX: lk.invertX,
-        invertY: lk.invertY,
-        lockLook: lk.lockLook,
-      };
-    },
-    setCameraMod: (patch: CameraModPatch) => {
-      if (patch.mode !== undefined) {
-        const nextMode = patch.mode;
-        if (nextMode !== camMod.mode) {
-          if (nextMode === 'freecam' || nextMode === 'fixed') {
-            camMod.detachedX = camera.position.x;
-            camMod.detachedY = camera.position.y;
-            camMod.detachedZ = camera.position.z;
-            const angles = controller.getLookAngles();
-            camMod.detachedYaw = angles.yaw;
-            camMod.detachedPitch = angles.pitch;
-          }
-          if (nextMode === 'freecam') {
-            if (!controller.getMovementModifiers().frozen) {
-              controller.setMovementFrozen(true);
-              freecamFrozePlayer = true;
-            }
-          } else if (freecamFrozePlayer) {
-            controller.setMovementFrozen(false);
-            freecamFrozePlayer = false;
-          }
-          camMod.mode = nextMode;
-        }
-      }
-      if (patch.fov !== undefined) {
-        if (patch.fov === null) {
-          camMod.fov = null;
-        } else {
-          camMod.fov = finiteClamp(patch.fov, camera.fov, 10, 150);
-          camera.fov = camMod.fov;
-          camera.updateProjectionMatrix();
-        }
-      }
-      if (patch.viewModelFov !== undefined) {
-        if (patch.viewModelFov === null) {
-          camMod.viewModelFov = null;
-          viewModelCamera.fov = camDefaultVmFov;
-          viewModelCamera.updateProjectionMatrix();
-        } else {
-          camMod.viewModelFov = finiteClamp(patch.viewModelFov, viewModelCamera.fov, 10, 150);
-          viewModelCamera.fov = camMod.viewModelFov;
-          viewModelCamera.updateProjectionMatrix();
-        }
-      }
-      if (patch.near !== undefined) {
-        camMod.near = patch.near === null ? null : finiteClamp(patch.near, camera.near, 0.01, 20);
-        camera.near = camMod.near ?? camDefaultNear;
-        camera.updateProjectionMatrix();
-      }
-      if (patch.far !== undefined) {
-        camMod.far = patch.far === null ? null : finiteClamp(patch.far, camera.far, 1, 2000);
-        camera.far = camMod.far ?? camDefaultFar;
-        camera.updateProjectionMatrix();
-      }
-      if (patch.zoom !== undefined) {
-        camMod.zoom = patch.zoom === null ? null : finiteClamp(patch.zoom, camera.zoom, 0.1, 10);
-        camera.zoom = camMod.zoom ?? 1;
-        camera.updateProjectionMatrix();
-      }
-      if (patch.aspect !== undefined) {
-        camMod.aspect = patch.aspect === null ? null : finiteClamp(patch.aspect, lastW / lastH, 0.2, 5);
-        camera.aspect = camMod.aspect ?? lastW / lastH;
-        camera.updateProjectionMatrix();
-      }
-      if (patch.offsetX !== undefined) camMod.offsetX = finiteClamp(patch.offsetX, camMod.offsetX, -20, 20);
-      if (patch.offsetY !== undefined) camMod.offsetY = finiteClamp(patch.offsetY, camMod.offsetY, -20, 20);
-      if (patch.offsetZ !== undefined) camMod.offsetZ = finiteClamp(patch.offsetZ, camMod.offsetZ, -20, 20);
-      if (patch.roll !== undefined) camMod.roll = finiteClamp(patch.roll, camMod.roll, -Math.PI, Math.PI);
-      if (patch.thirdPersonDistance !== undefined) {
-        camMod.thirdPersonDistance = finiteClamp(patch.thirdPersonDistance, camMod.thirdPersonDistance, 0.3, 25);
-      }
-      if (patch.thirdPersonCollision !== undefined) {
-        camMod.thirdPersonCollision = Boolean(patch.thirdPersonCollision);
-      }
-      if (patch.freecamSpeed !== undefined) {
-        camMod.freecamSpeed = finiteClamp(patch.freecamSpeed, camMod.freecamSpeed, 0.2, 50);
-      }
-      if (patch.hideViewModel !== undefined) {
-        camMod.hideViewModel = patch.hideViewModel === null ? null : Boolean(patch.hideViewModel);
-      }
-      if (patch.bobScale !== undefined || patch.fovDynamicScale !== undefined) {
-        controller.setMovementModifiers({
-          ...(patch.bobScale !== undefined ? { bobScale: patch.bobScale } : {}),
-          ...(patch.fovDynamicScale !== undefined ? { fovDynamicScale: patch.fovDynamicScale } : {}),
-        });
-      }
-      if (
-        patch.sensitivityScale !== undefined ||
-        patch.invertX !== undefined ||
-        patch.invertY !== undefined ||
-        patch.lockLook !== undefined ||
-        patch.maxPitchRad !== undefined ||
-        patch.turnRollScale !== undefined
-      ) {
-        controller.setLookModifiers({
-          ...(patch.sensitivityScale !== undefined ? { sensitivityScale: patch.sensitivityScale } : {}),
-          ...(patch.invertX !== undefined ? { invertX: patch.invertX } : {}),
-          ...(patch.invertY !== undefined ? { invertY: patch.invertY } : {}),
-          ...(patch.lockLook !== undefined ? { lockLook: patch.lockLook } : {}),
-          ...(patch.maxPitchRad !== undefined ? { maxPitchRad: patch.maxPitchRad } : {}),
-          ...(patch.turnRollScale !== undefined ? { turnRollScale: patch.turnRollScale } : {}),
-        });
-      }
-    },
-    setCameraPosition: (x: number, y: number, z: number) => {
-      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
-      camMod.detachedX = x;
-      camMod.detachedY = y;
-      camMod.detachedZ = z;
-      if (camMod.mode === 'first-person') {
-        camMod.mode = 'fixed';
-      }
-      camera.position.set(x, y, z);
-    },
-    lookCameraAt: (x: number, y: number, z: number) => {
-      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
-      const ox = camMod.mode === 'fixed' || camMod.mode === 'freecam' ? camMod.detachedX : camera.position.x;
-      const oy = camMod.mode === 'fixed' || camMod.mode === 'freecam' ? camMod.detachedY : camera.position.y;
-      const oz = camMod.mode === 'fixed' || camMod.mode === 'freecam' ? camMod.detachedZ : camera.position.z;
-      const dx = x - ox;
-      const dy = y - oy;
-      const dz = z - oz;
-      const horiz = Math.hypot(dx, dz);
-      if (horiz < 1e-5 && Math.abs(dy) < 1e-5) return;
-      const yaw = Math.atan2(-dx, -dz);
-      const pitch = Math.atan2(dy, Math.max(1e-5, horiz));
-      if (camMod.mode === 'fixed') {
-        camMod.detachedYaw = yaw;
-        camMod.detachedPitch = pitch;
-        camera.rotation.set(pitch, yaw, camMod.roll, 'YXZ');
-      } else {
-        controller.setLookAngles(yaw, pitch);
-      }
-    },
-    triggerCameraShake: (intensity: number, durationSec = 0.35, freq = 28) => {
-      if (!Number.isFinite(intensity) || intensity <= 0) {
-        camMod.shakeTimer = 0;
-        camMod.shakeIntensity = 0;
-        return;
-      }
-      camMod.shakeIntensity = Math.min(5, intensity);
-      camMod.shakeDuration = finiteClamp(durationSec, 0.35, 0.02, 30);
-      camMod.shakeTimer = camMod.shakeDuration;
-      camMod.shakeFreq = finiteClamp(freq, 28, 1, 120);
-    },
-    resetCamera: () => {
-      if (freecamFrozePlayer) {
-        controller.setMovementFrozen(false);
-        freecamFrozePlayer = false;
-      }
-      camMod.mode = 'first-person';
-      camMod.fov = null;
-      camMod.viewModelFov = null;
-      camMod.near = null;
-      camMod.far = null;
-      camMod.zoom = null;
-      camMod.aspect = null;
-      camMod.offsetX = 0;
-      camMod.offsetY = 0;
-      camMod.offsetZ = 0;
-      camMod.roll = 0;
-      camMod.thirdPersonDistance = 3.6;
-      camMod.thirdPersonCollision = true;
-      camMod.freecamSpeed = 6.5;
-      camMod.hideViewModel = null;
-      camMod.shakeIntensity = 0;
-      camMod.shakeDuration = 0;
-      camMod.shakeTimer = 0;
-      camMod.shakeFreq = 28;
-      CONTROLLER_CONSTANTS.FOV = prevConstants.FOV;
-      camera.fov = prevConstants.FOV;
-      camera.near = camDefaultNear;
-      camera.far = camDefaultFar;
-      camera.zoom = 1;
-      camera.aspect = lastW / lastH;
-      camera.updateProjectionMatrix();
-      viewModelCamera.fov = camDefaultVmFov;
-      viewModelCamera.aspect = lastW / lastH;
-      viewModelCamera.updateProjectionMatrix();
-      controller.resetLookModifiers();
-      controller.setMovementModifiers({ bobScale: 1, fovDynamicScale: 1 });
-    },
-    setMovementModifiers: (patch: Partial<MovementModifiers>) => {
-      controller.setMovementModifiers(patch);
-    },
-    resetMovementModifiers: () => {
-      controller.resetMovementModifiers();
-      CONTROLLER_CONSTANTS.GRAVITY = prevConstants.GRAVITY;
-      CONTROLLER_CONSTANTS.WALK_SPEED = prevConstants.WALK_SPEED;
-      CONTROLLER_CONSTANTS.CROUCH_SPEED = prevConstants.CROUCH_SPEED;
-    },
-    setCheats: (patch: Partial<CheatsConfig>) => {
-      Object.assign(runtimeCheats, patch);
-      controller.setCheats({
-        noclip: runtimeCheats.noclip,
-        speedHack: runtimeCheats.speedHack,
-        noFallStun: runtimeCheats.noFallStun,
-      });
-      if (patch.fullbright !== undefined) {
-        applyFullbrightState(Boolean(patch.fullbright));
-      }
-      if (runtimeCheats.invisible || runtimeCheats.godMode) {
-        controller.setChased(false);
-      }
-    },
-    getCheats: () => ({ ...runtimeCheats }),
-    setFlashlight: (patch: Partial<FlashlightConfig>) => {
-      Object.assign(runtimeFlashlight, patch);
-      if (patch.enabled === true && flashlightBattery < 1) {
-        flashlightBattery = 100;
-      }
-      syncFlashlightVisuals();
-    },
-    toggleFlashlight: () => {
-      if (!runtimeFlashlight.enabled) {
-        runtimeFlashlight.enabled = true;
-        runtimeFlashlight.on = true;
-      } else {
-        runtimeFlashlight.on = !runtimeFlashlight.on;
-      }
-      if (flashlightBattery < 1) flashlightBattery = 100;
-      syncFlashlightVisuals();
-      return runtimeFlashlight.enabled && runtimeFlashlight.on;
-    },
-    teleportPlayer: (x: number, y: number, z: number, yaw?: number) => {
-      controller.teleportTo(x, y, z, yaw);
-    },
-    teleportPlayerToNearestAi: () => {
-      const p = controller.getPlayerPose();
-      let best: { x: number; y: number; z: number; yaw: number } | null = null;
-      let bestDist = Infinity;
-      for (let i = 0; i < allAIList.length; i++) {
-        const pos = allAIList[i].getPosition();
-        const d = Math.hypot(pos.x - p.posX, pos.z - p.posZ);
-        if (d < bestDist) {
-          bestDist = d;
-          best = pos;
-        }
-      }
-      if (!best) return false;
-      const offsetX = -Math.sin(best.yaw) * 2.2;
-      const offsetZ = -Math.cos(best.yaw) * 2.2;
-      controller.teleportTo(best.x + offsetX, best.y, best.z + offsetZ, Math.atan2(offsetX, offsetZ));
-      return true;
-    },
-    bringAllAIsToPlayer: () => {
-      const p = controller.getPlayerPose();
-      for (let i = 0; i < allAIList.length; i++) {
-        const angle = (i / Math.max(1, allAIList.length)) * Math.PI * 2;
-        const tx = p.posX + Math.sin(p.lookYaw + angle * 0.4) * (2.6 + i * 0.6);
-        const tz = p.posZ + Math.cos(p.lookYaw + angle * 0.4) * (2.6 + i * 0.6);
-        const faceYaw = Math.atan2(p.posX - tx, p.posZ - tz);
-        allAIList[i].syncPose?.(tx, p.feetY, tz, faceYaw);
-      }
-      hideStandPose.clear();
-      hideLeavePose.clear();
-      hideWaitTimer.clear();
-      hideWaitTarget.clear();
-    },
-    setOverlayPreviewActive: (active: boolean) => {
-      runtimeTelemetryForced = active;
-    },
-    shaders: shaderPipeline,
     dispose: () => {
       disposed = true;
       cancelScheduledDraw?.();
@@ -3152,23 +1880,12 @@ export function createWorldEngine(
       clearTimeout(frameId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
-      window.removeEventListener('keydown', onFlashlightKey);
-      camera.remove(flSpot);
-      camera.remove(flTarget);
-      camera.remove(flFill);
-      flSpot.dispose();
-      flFill.dispose();
-      cleanupMods();
-      events.clear();
       controller.dispose();
       enemyMesh.dispose();
-      for (let i = 0; i < extraEntries.length; i++) extraEntries[i].mesh.dispose();
       built.dispose();
-      shaderPipeline.dispose();
       glowPass.dispose();
       lighting.dispose();
       renderer.dispose();
-      applyControllerConstants(prevConstants);
       if (canvas.parentElement === container) {
         container.removeChild(canvas);
       }

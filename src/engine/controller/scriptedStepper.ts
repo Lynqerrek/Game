@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_KEYBINDINGS, hasAnyKey, KeybindingsConfig } from '../modding/config';
+import { DEFAULT_KEYBINDINGS, hasAnyKey, KeybindingsConfig } from '../config';
 import { ColliderBox, ControllerState } from '../types';
 import type { ControllerSystems } from './actionRouter';
 import { collectNearbyColliders } from './collision';

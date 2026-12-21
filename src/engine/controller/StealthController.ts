@@ -35,22 +35,9 @@ import { LadderHandler } from './ladder';
 import { stepFreeLocomotion } from './locomotion';
 import { LockerHandler } from './locker';
 import { RaySyncState } from './math';
-import {
-  applyLookModifiersPatch,
-  applyMovementModifiersPatch,
-  createDefaultLookModifiers,
-  createDefaultMovementModifiers,
-  type LookModifiers,
-  type MovementModifiers,
-} from './modOverrides';
 import { PickupHandler } from './pickup';
 import type { DropImpactEvent } from './pickupDrop';
-import {
-  cloneDefaultWorldConfig,
-  KeybindingsConfig,
-  ResolvedWorldConfig,
-} from '../modding/config';
-import type { ControllerModHooks, ModRuntimeContext } from '../modding/registry';
+import { DEFAULT_KEYBINDINGS } from '../config';
 import {
   createDefaultControllerState,
   createInitialMotionState,
@@ -58,13 +45,6 @@ import {
 } from './state';
 import { StunHandler } from './stun';
 import { VaultHandler } from './vault';
-
-export interface ControllerOptions {
-  config?: ResolvedWorldConfig;
-  createSystems?: (defaults: ControllerSystems) => ControllerSystems;
-  hooks?: ControllerModHooks;
-  scene?: THREE.Scene;
-}
 
 export class StealthController {
   public static readonly FOV = CONTROLLER_CONSTANTS.FOV;
@@ -79,22 +59,10 @@ export class StealthController {
   private readonly raycaster = new THREE.Raycaster();
   private readonly raySync: RaySyncState = { ready: false };
 
-  private readonly config: ResolvedWorldConfig;
-  private readonly hooks?: ControllerModHooks;
   private readonly state: PlayerMotionState;
   private readonly publicState: ControllerState = createDefaultControllerState();
   private readonly systems: ControllerSystems;
   private readonly input: ControllerInputHandler;
-  private readonly modContext: ModRuntimeContext;
-  private readonly runtimeCheats: {
-    noclip: boolean;
-    speedHack: number;
-    noFallStun: boolean;
-  };
-  private readonly moveMods: MovementModifiers = createDefaultMovementModifiers();
-  private readonly lookMods: LookModifiers = createDefaultLookModifiers();
-  private airJumpsUsed = 0;
-  private jumpKeyWasDown = false;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -109,19 +77,11 @@ export class StealthController {
     chests: HidingChest[] = [],
     pickups: PickupItem[] = [],
     viewModelCamera: THREE.PerspectiveCamera = camera,
-    options: ControllerOptions = {},
   ) {
     this.camera = camera;
     this.viewModelCamera = viewModelCamera;
     this.colliders = colliders;
-    this.config = options.config ?? cloneDefaultWorldConfig();
-    this.hooks = options.hooks;
-    this.state = createInitialMotionState(this.config.spawn);
-    this.runtimeCheats = {
-      noclip: this.config.cheats.noclip,
-      speedHack: this.config.cheats.speedHack,
-      noFallStun: this.config.cheats.noFallStun,
-    };
+    this.state = createInitialMotionState();
     this.refs = {
       colliders,
       vaultWalls,
@@ -134,7 +94,7 @@ export class StealthController {
       pickups,
     };
 
-    const defaultSystems: ControllerSystems = {
+    this.systems = {
       vault: new VaultHandler(),
       stun: new StunHandler(),
       locker: new LockerHandler(),
@@ -144,19 +104,6 @@ export class StealthController {
       ladder: new LadderHandler(),
       door: new DoorHandler(),
       pickup: new PickupHandler(),
-    };
-    this.systems = options.createSystems
-      ? options.createSystems(defaultSystems)
-      : defaultSystems;
-
-    this.modContext = {
-      scene: options.scene,
-      camera: this.camera,
-      viewModelCamera: this.viewModelCamera,
-      state: this.state,
-      systems: this.systems,
-      refs: this.refs,
-      config: this.config,
     };
 
     this.camera.fov = CONTROLLER_CONSTANTS.FOV;
@@ -170,8 +117,6 @@ export class StealthController {
       domElement,
       {
         canToggleCrouch: () =>
-          this.moveMods.allowCrouch &&
-          this.moveMods.forceCrouch === null &&
           !sys.vault.isVaulting &&
           !sys.ladder.isClimbing &&
           !sys.stun.isStunned &&
@@ -184,44 +129,20 @@ export class StealthController {
         },
         canInteract: () => !isAnyScriptedActionAnimating(sys),
         onInteract: (trigger) => {
-          if (this.hooks?.onInteract?.(trigger, this.modContext) === true) return;
-          const prevDoorRev = sys.door.revision;
-          const prevHasHeld = sys.pickup.heldItem !== null;
           routeInteractTrigger(trigger, this.camera, this.raycaster, this.state, sys, refs);
-          if (
-            trigger === 'space' &&
-            this.moveMods.jumpEnabled &&
-            this.moveMods.jumpKey === 'Space' &&
-            !this.moveMods.frozen &&
-            !isAnyScriptedActionAnimating(sys) &&
-            !isInsideAnyHidingSpot(sys) &&
-            sys.door.revision === prevDoorRev &&
-            (sys.pickup.heldItem !== null) === prevHasHeld
-          ) {
-            this.jump();
-          }
         },
-        canLook: () => !sys.stun.isStunned && !this.lookMods.lockLook,
-        onLookDelta: (dx, dy) => routeLookDelta(dx, dy, this.state, sys, this.lookMods),
+        canLook: () => !sys.stun.isStunned,
+        onLookDelta: (dx, dy) => routeLookDelta(dx, dy, this.state, sys),
         canDrop: () => !isAnyScriptedActionAnimating(sys) && !isInsideAnyHidingSpot(sys),
         onDrop: () => {
           sys.pickup.tryDrop(this.state, this.colliders);
         },
       },
-      this.config.keybindings,
+      DEFAULT_KEYBINDINGS,
     );
 
     sys.pickup.attachToCamera(this.viewModelCamera);
     routeCameraSync(this.camera, this.state, sys);
-  }
-
-  public getModContext(): ModRuntimeContext {
-    return this.modContext;
-  }
-
-  public setKeybindings(bindings: Partial<KeybindingsConfig>): void {
-    this.config.keybindings = { ...this.config.keybindings, ...bindings };
-    this.input.setKeybindings(bindings);
   }
 
   public setChased(chased: boolean): void {
@@ -230,197 +151,6 @@ export class StealthController {
 
   public isChased(): boolean {
     return this.state.isChased;
-  }
-
-  public setCheats(patch: {
-    noclip?: boolean;
-    speedHack?: number;
-    noFallStun?: boolean;
-  }): void {
-    if (patch.noclip !== undefined) {
-      this.runtimeCheats.noclip = Boolean(patch.noclip);
-      if (this.runtimeCheats.noclip) {
-        this.systems.stun.reset();
-      }
-    }
-    if (patch.speedHack !== undefined && Number.isFinite(patch.speedHack)) {
-      this.runtimeCheats.speedHack = Math.max(0.1, Math.min(10, patch.speedHack));
-    }
-    if (patch.noFallStun !== undefined) {
-      this.runtimeCheats.noFallStun = Boolean(patch.noFallStun);
-      if (this.runtimeCheats.noFallStun) {
-        this.systems.stun.reset();
-        this.state.fallPeakY = this.state.feetY;
-      }
-    }
-  }
-
-  public getCheats(): Readonly<{ noclip: boolean; speedHack: number; noFallStun: boolean }> {
-    return this.runtimeCheats;
-  }
-
-  public getMovementModifiers(): Readonly<MovementModifiers> {
-    return { ...this.moveMods };
-  }
-
-  public setMovementModifiers(patch: Partial<MovementModifiers>): void {
-    applyMovementModifiersPatch(this.moveMods, patch);
-    if (patch.forceCrouch === true) {
-      this.state.wantCrouch = true;
-    } else if (patch.forceCrouch === false) {
-      this.state.wantCrouch = false;
-    }
-  }
-
-  public resetMovementModifiers(): void {
-    Object.assign(this.moveMods, createDefaultMovementModifiers());
-    this.airJumpsUsed = 0;
-  }
-
-  public getLookModifiers(): Readonly<LookModifiers> {
-    return { ...this.lookMods };
-  }
-
-  public setLookModifiers(patch: Partial<LookModifiers>): void {
-    applyLookModifiersPatch(this.lookMods, patch);
-  }
-
-  public resetLookModifiers(): void {
-    Object.assign(this.lookMods, createDefaultLookModifiers());
-  }
-
-  public getLookAngles(): { yaw: number; pitch: number } {
-    return { yaw: this.state.yaw, pitch: this.state.pitch };
-  }
-
-  public setLookAngles(yaw?: number, pitch?: number): void {
-    const maxPitch = this.lookMods.maxPitchRad ?? CONTROLLER_CONSTANTS.MAX_PITCH;
-    if (typeof yaw === 'number' && Number.isFinite(yaw)) {
-      this.state.yaw = yaw;
-    }
-    if (typeof pitch === 'number' && Number.isFinite(pitch)) {
-      this.state.pitch = THREE.MathUtils.clamp(pitch, -maxPitch, maxPitch);
-    }
-    routeCameraSync(this.camera, this.state, this.systems);
-  }
-
-  public setVelocity(vx?: number, vy?: number, vz?: number): void {
-    if (typeof vx === 'number' && Number.isFinite(vx)) this.state.velX = vx;
-    if (typeof vy === 'number' && Number.isFinite(vy)) {
-      this.state.velY = Math.max(CONTROLLER_CONSTANTS.TERMINAL_FALL_SPEED, Math.min(40, vy));
-      if (vy > 0) this.state.isGrounded = false;
-    }
-    if (typeof vz === 'number' && Number.isFinite(vz)) this.state.velZ = vz;
-  }
-
-  public addVelocity(dvx: number, dvy: number, dvz: number): void {
-    if (Number.isFinite(dvx)) this.state.velX += dvx;
-    if (Number.isFinite(dvy)) {
-      this.state.velY = Math.max(
-        CONTROLLER_CONSTANTS.TERMINAL_FALL_SPEED,
-        Math.min(40, this.state.velY + dvy),
-      );
-      if (dvy > 0) this.state.isGrounded = false;
-    }
-    if (Number.isFinite(dvz)) this.state.velZ += dvz;
-  }
-
-  public isGrounded(): boolean {
-    return this.state.isGrounded;
-  }
-
-  public getHeldKeys(): ReadonlySet<string> {
-    return this.input.keys;
-  }
-
-  public jump(strength?: number): boolean {
-    if (
-      this.moveMods.frozen ||
-      isAnyScriptedActionAnimating(this.systems) ||
-      isInsideAnyHidingSpot(this.systems)
-    ) {
-      return false;
-    }
-    const power =
-      typeof strength === 'number' && Number.isFinite(strength)
-        ? Math.max(0, Math.min(40, strength))
-        : this.moveMods.jumpStrength;
-    if (this.state.isGrounded) {
-      this.state.velY = power;
-      this.state.isGrounded = false;
-      this.state.fallPeakY = this.state.feetY;
-      this.airJumpsUsed = 0;
-      return true;
-    }
-    if (this.moveMods.airJumpEnabled && this.airJumpsUsed < this.moveMods.maxAirJumps) {
-      this.state.velY = power;
-      this.state.fallPeakY = this.state.feetY;
-      this.airJumpsUsed++;
-      return true;
-    }
-    return false;
-  }
-
-  public setForceCrouch(crouch: boolean | null): void {
-    this.moveMods.forceCrouch = crouch;
-    if (crouch === true) this.state.wantCrouch = true;
-    else if (crouch === false) this.state.wantCrouch = false;
-  }
-
-  public setMovementFrozen(frozen: boolean): void {
-    this.moveMods.frozen = Boolean(frozen);
-    if (frozen) {
-      this.state.velX = 0;
-      this.state.velY = 0;
-      this.state.velZ = 0;
-    }
-  }
-
-  public teleportTo(x: number, y: number, z: number, yaw?: number): void {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
-    const sys = this.systems;
-    // Release any active hiding spot safely
-    if (sys.locker.phase !== 'none') {
-      if (sys.locker.activeLocker) sys.locker.activeLocker.doorCollider.disabled = true;
-      sys.locker.phase = 'none';
-      sys.locker.activeLocker = null;
-    }
-    if (sys.cabinet.phase !== 'none') {
-      if (sys.cabinet.activeCabinet) sys.cabinet.activeCabinet.doorCollider.disabled = true;
-      sys.cabinet.phase = 'none';
-      sys.cabinet.activeCabinet = null;
-    }
-    if (sys.chest.phase !== 'none') {
-      if (sys.chest.activeChest) sys.chest.activeChest.lidCollider.disabled = true;
-      sys.chest.phase = 'none';
-      sys.chest.activeChest = null;
-    }
-    if (sys.bed.phase !== 'none') {
-      sys.bed.phase = 'none';
-      sys.bed.activeBed = null;
-    }
-    sys.stun.reset();
-    this.state.posX = x;
-    this.state.feetY = y;
-    this.state.posZ = z;
-    if (yaw !== undefined && Number.isFinite(yaw)) this.state.yaw = yaw;
-    this.state.velX = 0;
-    this.state.velY = 0;
-    this.state.velZ = 0;
-    this.state.fallPeakY = y;
-    this.state.limpTimer = 0;
-    this.state.limpYaw = 0;
-    routeCameraSync(this.camera, this.state, sys);
-  }
-
-  public clearStun(): void {
-    this.systems.stun.reset();
-    this.state.limpTimer = 0;
-    this.state.limpYaw = 0;
-  }
-
-  public getHorizontalSpeed(): number {
-    return Math.hypot(this.state.velX, this.state.velZ);
   }
 
   private resetPublicState(): ControllerState {
@@ -455,7 +185,6 @@ export class StealthController {
     this.systems.pickup.updateHeld(dt, this.state, isConcealed);
     this.systems.pickup.updateGlow(dt, this.refs.pickups, isConcealed);
     ps.hasHeldItem = this.systems.pickup.heldItem !== null;
-    this.hooks?.onAfterUpdate?.(dt, ps, this.modContext);
     return ps;
   }
 
@@ -1050,7 +779,6 @@ export class StealthController {
   }
 
   public dispose(): void {
-    this.hooks?.onDispose?.(this.modContext);
     this.systems.pickup.dispose();
     this.input.dispose();
   }
@@ -1060,8 +788,6 @@ export class StealthController {
     const s = this.state;
     const sys = this.systems;
     const refs = this.refs;
-
-    this.hooks?.onBeforeUpdate?.(dt, this.modContext);
 
     s.wantSquint = !isAnyScriptedActionAnimating(sys) && this.input.isRightMouseDown;
     if (dt > 0) {
@@ -1089,24 +815,11 @@ export class StealthController {
         this.nearbyColliders,
         sys,
         ps,
-        this.config.keybindings,
+        DEFAULT_KEYBINDINGS,
       )
     ) {
       routeCameraSync(this.camera, s, sys);
       return this.finishUpdate(dt, ps, true);
-    }
-
-    if (s.isGrounded) this.airJumpsUsed = 0;
-    if (this.moveMods.jumpEnabled && !this.moveMods.frozen) {
-      const jumpDown = this.input.keys.has(this.moveMods.jumpKey);
-      if (this.moveMods.autoBunnyHop && jumpDown && s.isGrounded) {
-        this.jump();
-      } else if (this.moveMods.jumpKey !== 'Space' && jumpDown && !this.jumpKeyWasDown) {
-        this.jump();
-      }
-      this.jumpKeyWasDown = jumpDown;
-    } else {
-      this.jumpKeyWasDown = false;
     }
 
     const effectiveCrouch = stepFreeLocomotion(
@@ -1119,9 +832,7 @@ export class StealthController {
       refs.doors,
       sys.door,
       sys.stun,
-      this.config.keybindings,
-      this.runtimeCheats,
-      this.moveMods,
+      DEFAULT_KEYBINDINGS,
     );
 
     sys.pickup.recordSafeAnchor(s, this.colliders);

@@ -1,4 +1,4 @@
-import { DEFAULT_KEYBINDINGS, KeybindingsConfig } from '../modding/config';
+import { DEFAULT_KEYBINDINGS, KeybindingsConfig } from '../config';
 
 export type InteractTrigger = 'space' | 'e' | 'f' | 'w' | 'r';
 

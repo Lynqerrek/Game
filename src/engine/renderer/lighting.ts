@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { DEFAULT_LIGHTING_CONFIG, LightingConfig } from '../modding/config';
+import { DEFAULT_LIGHTING_CONFIG, LightingConfig } from '../config';
 
 export interface SceneLightingHandle {
   envTex: THREE.Texture;

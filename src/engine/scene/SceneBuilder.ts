@@ -11,7 +11,6 @@ import {
   VaultWall,
 } from '../types';
 import { buildArenaGeometry } from './arena';
-import { buildMapGeometry, type MapDefinition } from './maps';
 import { createSharedSceneMaterials } from './meshHelpers';
 import {
   DEFAULT_SCENE_LAYOUT,
@@ -19,17 +18,12 @@ import {
   ScenePropDescriptor,
   spawnSceneProp,
 } from './propRegistry';
-import type { ModSceneContext } from '../modding/registry';
 
 export interface SceneBuildOptions {
   /** Override the declarative prop layout (defaults to DEFAULT_SCENE_LAYOUT). */
   layout?: readonly ScenePropDescriptor[];
-  /** Set to false to build a completely custom map without the default test arena. */
+  /** Set to false to omit the default test arena geometry. */
   includeArena?: boolean;
-  /** Optional declarative map definition (geometry, lights, props, bounds). */
-  map?: MapDefinition;
-  /** Optional mod hook invoked after base props are placed. */
-  extendScene?: (ctx: ModSceneContext) => void;
 }
 
 export interface BuiltScene {
@@ -84,15 +78,7 @@ export function buildMovementTestScene(
     pickups,
   };
 
-  const activeMap = options.map;
-  const shouldIncludeArena =
-    options.includeArena !== undefined
-      ? options.includeArena
-      : activeMap?.includeArena !== undefined
-        ? activeMap.includeArena
-        : true;
-
-  if (shouldIncludeArena) {
+  if (options.includeArena !== false) {
     buildArenaGeometry({
       scene,
       maxAnisotropy,
@@ -103,29 +89,9 @@ export function buildMovementTestScene(
     });
   }
 
-  if (activeMap) {
-    buildMapGeometry({ scene, maxAnisotropy, track, materials, colliders }, activeMap);
-  }
-
-  const baseProps: readonly ScenePropDescriptor[] =
-    options.layout ??
-    (activeMap
-      ? activeMap.includeDefaultProps !== false
-        ? [...DEFAULT_SCENE_LAYOUT, ...(activeMap.props ?? [])]
-        : (activeMap.props ?? [])
-      : DEFAULT_SCENE_LAYOUT);
+  const baseProps: readonly ScenePropDescriptor[] = options.layout ?? DEFAULT_SCENE_LAYOUT;
   for (let i = 0; i < baseProps.length; i++) {
     spawnSceneProp(baseProps[i], env);
-  }
-
-  if (options.extendScene) {
-    options.extendScene({
-      ...env,
-      renderer,
-      spawnProp: (descriptor) => {
-        spawnSceneProp(descriptor, env);
-      },
-    });
   }
 
   return {

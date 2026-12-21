@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ColliderBox } from '../types';
 import { makeCreakBoardTexture } from './textures';
 
 export interface CreakSpotSpec {
@@ -48,7 +49,8 @@ export function buildCreakSpots(
   scene: THREE.Scene,
   maxAnisotropy: number,
   track: <T extends THREE.BufferGeometry | THREE.Material | THREE.Texture>(item: T) => T,
-  specs: readonly CreakSpotSpec[] = DEFAULT_CREAK_SPOTS
+  specs: readonly CreakSpotSpec[] = DEFAULT_CREAK_SPOTS,
+  colliders?: ColliderBox[],
 ): CreakSpot[] {
   const tex = track(makeCreakBoardTexture(maxAnisotropy));
   const mat = track(
@@ -59,7 +61,7 @@ export function buildCreakSpots(
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-    })
+    }),
   );
 
   const spots: CreakSpot[] = [];
@@ -68,23 +70,41 @@ export function buildCreakSpots(
     const geo = track(new THREE.BoxGeometry(spec.width, CREAK_BOARD_THICKNESS, spec.depth));
     const mesh = new THREE.Mesh(geo, mat);
     const baseY = spec.y + CREAK_BOARD_THICKNESS * 0.5 + 0.002;
+    const topY = baseY + CREAK_BOARD_THICKNESS * 0.5;
     const rotY = spec.rotationY ?? 0;
+    const halfW = spec.width * 0.5;
+    const halfD = spec.depth * 0.5;
     mesh.position.set(spec.x, baseY, spec.z);
     mesh.rotation.y = rotY;
     mesh.castShadow = false;
     mesh.receiveShadow = true;
     mesh.name = `creak_spot_${spec.id}`;
-    mesh.userData.noGlowOcclude = true;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     scene.add(mesh);
+
+    if (colliders) {
+      const absCos = Math.abs(Math.cos(rotY));
+      const absSin = Math.abs(Math.sin(rotY));
+      const aabbHalfX = halfW * absCos + halfD * absSin;
+      const aabbHalfZ = halfW * absSin + halfD * absCos;
+      colliders.push({
+        minX: spec.x - aabbHalfX,
+        maxX: spec.x + aabbHalfX,
+        minY: spec.y,
+        maxY: topY,
+        minZ: spec.z - aabbHalfZ,
+        maxZ: spec.z + aabbHalfZ,
+        collisionMask: 'item',
+      });
+    }
 
     spots.push({
       ...spec,
       mesh,
       cooldown: 0,
-      halfW: spec.width * 0.5,
-      halfD: spec.depth * 0.5,
+      halfW,
+      halfD,
       cosR: Math.cos(-rotY),
       sinR: Math.sin(-rotY),
       flexTimer: 0,

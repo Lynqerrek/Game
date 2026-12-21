@@ -406,6 +406,18 @@ export function createWorldEngine(
     lastTime = now;
 
     if (caughtSeq.active) {
+      if (
+        prevState.isTrapped ||
+        prevState.canRemoveTrap ||
+        (prevState.trapEscapeProgress ?? 0) > 0
+      ) {
+        prevState.isTrapped = false;
+        prevState.canRemoveTrap = false;
+        prevState.trapEscapeProgress = 0;
+        pendingTrapTaps = 0;
+        controller.setTrapped(false);
+        onStateChange({ ...prevState });
+      }
       const nextPhase = caughtSeq.step(dt, camera);
       if (nextPhase !== null && nextPhase !== prevCaughtPhase) {
         emitAiChange(prevAiEnabled, 'chase', true, false, true, nextPhase);
@@ -811,6 +823,14 @@ export function createWorldEngine(
       if (escTrendHoldTimer <= 0) {
         nextEscDelta = 0;
       }
+    }
+
+    if (caughtSeq.active) {
+      state.isTrapped = false;
+      state.canRemoveTrap = false;
+      state.trapEscapeProgress = 0;
+      pendingTrapTaps = 0;
+      controller.setTrapped(false);
     }
 
     controller.setChased(anyChasing && !caughtSeq.active);

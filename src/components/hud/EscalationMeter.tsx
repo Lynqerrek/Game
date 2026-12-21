@@ -63,9 +63,14 @@ const SEGMENTS: readonly TierSegment[] = [
   },
 ];
 
-// Major ticks aligned cleanly to segment boundaries (0%, 25%, 55%, 80%, 100%)
-const MAJOR_TICKS = new Set([0, 5, 11, 16, 20]);
-const TOTAL_TICKS = 21;
+// Wide tape scrolled horizontally inside the viewport so only the active tier + neighbor edge(s) appear.
+const TAPE_SCALE = 2.6;
+const TAPE_WIDTH_PCT = TAPE_SCALE * 100; // 260%
+const MAX_SHIFT_TAPE_PCT = ((TAPE_SCALE - 1) / TAPE_SCALE) * 100; // ~61.538% of tape width
+
+// Major ticks aligned cleanly to segment boundaries (0%, 25%, 55%, 80%, 100% of tape)
+const MAJOR_TICKS = new Set([0, 10, 22, 32, 40]);
+const TOTAL_TICKS = 41;
 
 function resolveStatus(
   enabled: boolean,
@@ -144,6 +149,8 @@ export const EscalationMeter = memo(function EscalationMeter({
 }: EscalationMeterProps) {
   const clamped = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
   const pct = clamped * 100;
+  // Shifts tape left smoothly from 0% to -MAX_SHIFT_TAPE_PCT so marker, ticks & tier boxes stay locked together.
+  const tapeShiftPct = -(clamped * MAX_SHIFT_TAPE_PCT);
   const status = resolveStatus(enabled, state, tier);
   const needleColor = status.alertActive
     ? '#ff4252'
@@ -156,11 +163,11 @@ export const EscalationMeter = memo(function EscalationMeter({
       className="font-tactical pointer-events-none fixed top-[min(1.8vh,1.5vw)] left-1/2 z-20 w-[clamp(220px,24vw,320px)] -translate-x-1/2 select-none"
       aria-label={`Enemy escalation ${Math.round(pct)}% (${tier})`}
     >
-      {/* Top alert status box matching screenshot with smooth state transitions */}
+      {/* Top alert status box matching screenshot */}
       <div
         className={`flex items-center gap-2 rounded-[2px] border bg-black/80 px-2.5 py-[3.5px] backdrop-blur-[2px] transition-[border-color,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${status.border}`}
         style={{
-          boxShadow: status.alertActive ? `inset 0 0 12px rgba(255, 66, 82, 0.14)` : 'none',
+          boxShadow: status.alertActive ? 'inset 0 0 12px rgba(255, 66, 82, 0.14)' : 'none',
         }}
       >
         <svg
@@ -190,99 +197,122 @@ export const EscalationMeter = memo(function EscalationMeter({
         </span>
       </div>
 
-      {/* Ruler tick track + smoothly gliding exclamation marker + animated directional chevrons */}
-      <div className="relative mt-[2px] h-[18px] w-full bg-gradient-to-b from-black/62 to-black/78">
+      {/* Horizontally scrolling ruler + sliding marker + tier tape viewport */}
+      <div className="relative mt-[2px] overflow-hidden">
         <div
-          className="absolute bottom-[5px] z-10 -translate-x-1/2 transition-[left] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{ left: `${pct}%` }}
+          className="will-change-transform transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{
+            width: `${TAPE_WIDTH_PCT}%`,
+            transform: `translateX(${tapeShiftPct}%)`,
+          }}
         >
-          <div className="relative flex flex-col items-center">
-            {showRising && (
-              <div
-                className="esc-trend-right absolute right-[8px] bottom-[2px] flex items-center"
-                style={{ color: needleColor }}
-                aria-hidden="true"
-              >
-                <svg width="11" height="10" viewBox="0 0 12 10">
-                  <polygon points="0,1 5,5 0,9" fill="currentColor" />
-                  <polygon points="5.5,1 10.5,5 5.5,9" fill="currentColor" />
-                </svg>
-              </div>
-            )}
-            {showFalling && (
-              <div
-                className="esc-trend-left absolute left-[8px] bottom-[2px] flex items-center"
-                style={{ color: '#8ab8d4' }}
-                aria-hidden="true"
-              >
-                <svg width="11" height="10" viewBox="0 0 12 10">
-                  <polygon points="11,1 6,5 11,9" fill="currentColor" />
-                  <polygon points="5.5,1 0.5,5 5.5,9" fill="currentColor" />
-                </svg>
-              </div>
-            )}
-            <svg
-              width="6"
-              height="13"
-              viewBox="0 0 6 13"
-              style={{
-                filter: `drop-shadow(0 0 4px ${needleColor})`,
-              }}
-              aria-hidden="true"
+          {/* Ruler tick track locked to tape coordinates */}
+          <div className="relative h-[18px] w-full bg-gradient-to-b from-black/62 to-black/78">
+            <div
+              className="absolute bottom-[5px] z-10 -translate-x-1/2 transition-[left] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{ left: `clamp(4px, ${pct}%, calc(100% - 4px))` }}
             >
-              <polygon points="1,0 5,0 4.2,8.5 1.8,8.5" fill={needleColor} className="transition-colors duration-300" />
-              <rect x="1.8" y="10" width="2.4" height="2.4" fill={needleColor} className="transition-colors duration-300" />
-            </svg>
+              <div className="relative flex flex-col items-center">
+                {showRising && (
+                  <div
+                    className="esc-trend-right absolute right-[8px] bottom-[2px] flex items-center"
+                    style={{ color: needleColor }}
+                    aria-hidden="true"
+                  >
+                    <svg width="11" height="10" viewBox="0 0 12 10">
+                      <polygon points="0,1 5,5 0,9" fill="currentColor" />
+                      <polygon points="5.5,1 10.5,5 5.5,9" fill="currentColor" />
+                    </svg>
+                  </div>
+                )}
+                {showFalling && (
+                  <div
+                    className="esc-trend-left absolute left-[8px] bottom-[2px] flex items-center"
+                    style={{ color: '#8ab8d4' }}
+                    aria-hidden="true"
+                  >
+                    <svg width="11" height="10" viewBox="0 0 12 10">
+                      <polygon points="11,1 6,5 11,9" fill="currentColor" />
+                      <polygon points="5.5,1 0.5,5 5.5,9" fill="currentColor" />
+                    </svg>
+                  </div>
+                )}
+                <svg
+                  width="6"
+                  height="13"
+                  viewBox="0 0 6 13"
+                  style={{
+                    filter: `drop-shadow(0 0 4px ${needleColor})`,
+                  }}
+                  aria-hidden="true"
+                >
+                  <polygon
+                    points="1,0 5,0 4.2,8.5 1.8,8.5"
+                    fill={needleColor}
+                    className="transition-colors duration-300"
+                  />
+                  <rect
+                    x="1.8"
+                    y="10"
+                    width="2.4"
+                    height="2.4"
+                    fill={needleColor}
+                    className="transition-colors duration-300"
+                  />
+                </svg>
+              </div>
+            </div>
+
+            {Array.from({ length: TOTAL_TICKS }, (_, idx) => {
+              const isMajor = MAJOR_TICKS.has(idx);
+              const leftPct = (idx / (TOTAL_TICKS - 1)) * 100;
+              return (
+                <span
+                  key={idx}
+                  className="absolute bottom-[1px] -translate-x-1/2"
+                  style={{
+                    left: `${leftPct}%`,
+                    width: isMajor ? '2px' : '1px',
+                    height: isMajor ? '5px' : '2px',
+                    backgroundColor: isMajor
+                      ? 'rgba(241, 245, 249, 0.95)'
+                      : 'rgba(180, 198, 214, 0.52)',
+                  }}
+                  aria-hidden="true"
+                />
+              );
+            })}
+          </div>
+
+          {/* Scrolling segmented tier strip — shows active tier + peeking neighbor edge(s) */}
+          <div className="flex w-full gap-[2px]">
+            {SEGMENTS.map((seg) => {
+              const isActive = enabled && seg.id === tier;
+              return (
+                <div
+                  key={seg.id}
+                  style={{ width: `${seg.widthPct}%` }}
+                  className={`relative flex h-[24px] items-center justify-center overflow-hidden rounded-[2px] border text-[clamp(10px,1.4vh,13px)] font-semibold leading-none tracking-[0.08em] backdrop-blur-[2px] transition-[border-color,background-color,color,filter] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    isActive
+                      ? `${seg.activeBorder} ${seg.activeBg} ${seg.activeText} ${seg.activeGlow}`
+                      : 'border-[#2d333b] bg-black/75 text-[#596471]'
+                  }`}
+                >
+                  <span
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{
+                      backgroundColor: seg.markerColor,
+                      opacity: isActive ? 0.85 : 0,
+                      transform: isActive ? 'scaleX(1)' : 'scaleX(0.3)',
+                    }}
+                    aria-hidden="true"
+                  />
+                  {seg.label}
+                </div>
+              );
+            })}
           </div>
         </div>
-
-        {/* Minor and major tick marks */}
-        {Array.from({ length: TOTAL_TICKS }, (_, idx) => {
-          const isMajor = MAJOR_TICKS.has(idx);
-          const leftPct = (idx / (TOTAL_TICKS - 1)) * 100;
-          return (
-            <span
-              key={idx}
-              className="absolute bottom-[1px] -translate-x-1/2 transition-opacity duration-300"
-              style={{
-                left: `${leftPct}%`,
-                width: isMajor ? '2px' : '1px',
-                height: isMajor ? '5px' : '2px',
-                backgroundColor: isMajor ? 'rgba(241, 245, 249, 0.95)' : 'rgba(180, 198, 214, 0.52)',
-              }}
-              aria-hidden="true"
-            />
-          );
-        })}
-      </div>
-
-      {/* Segmented tier bar with smooth active highlight transitions */}
-      <div className="flex w-full gap-[2px]">
-        {SEGMENTS.map((seg) => {
-          const isActive = enabled && seg.id === tier;
-          return (
-            <div
-              key={seg.id}
-              style={{ width: `${seg.widthPct}%` }}
-              className={`relative flex h-[22px] items-center justify-center overflow-hidden rounded-[2px] border text-[clamp(9px,1.25vh,11.5px)] font-semibold leading-none tracking-[0.06em] backdrop-blur-[2px] transition-[border-color,background-color,color,filter] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                isActive
-                  ? `${seg.activeBorder} ${seg.activeBg} ${seg.activeText} ${seg.activeGlow}`
-                  : 'border-[#2d333b] bg-black/75 text-[#596471]'
-              }`}
-            >
-              <span
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{
-                  backgroundColor: seg.markerColor,
-                  opacity: isActive ? 0.85 : 0,
-                  transform: isActive ? 'scaleX(1)' : 'scaleX(0.3)',
-                }}
-                aria-hidden="true"
-              />
-              {seg.label}
-            </div>
-          );
-        })}
       </div>
 
       {/* Diagonal hatch strip */}

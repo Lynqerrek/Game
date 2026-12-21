@@ -90,7 +90,7 @@ export function buildMovementTestScene(
       colliders,
       vaultWalls,
     });
-    creakSpots = buildCreakSpots(scene, maxAnisotropy, track);
+    creakSpots = buildCreakSpots(scene, maxAnisotropy, track, undefined, colliders);
   }
 
   const baseProps: readonly ScenePropDescriptor[] = options.layout ?? DEFAULT_SCENE_LAYOUT;

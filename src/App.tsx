@@ -87,12 +87,24 @@ export default function App() {
   };
 
   const handleRetry = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      isTrapped: false,
+      canRemoveTrap: false,
+      trapEscapeProgress: 0,
+      isHardLanding: false,
+      isSquinting: false,
+      isFalling: false,
+    }));
     setAiState((prev) => ({
       ...prev,
       caught: false,
       caughtPhase: 'none',
       caughtVariant: 'sideswing',
       canAttack: false,
+      escalationLevel: 0,
+      escalationTier: 'calm',
+      escalationDelta: 0,
     }));
     setEngineEpoch((e) => e + 1);
   }, []);

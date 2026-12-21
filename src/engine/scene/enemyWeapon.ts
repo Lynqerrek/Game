@@ -16,7 +16,12 @@ export interface EnemyWeaponHandle {
   pivot: THREE.Group;
   isSwinging: () => boolean;
   setSwingingState: (swinging: boolean, variant: string | null) => void;
-  updateIdlePosture: (mood: 'idle' | 'patrol' | 'search' | 'chase', tremorPhase: number, eyeCanAttack: boolean) => void;
+  updateIdlePosture: (
+    mood: 'idle' | 'patrol' | 'search' | 'chase',
+    tremorPhase: number,
+    eyeCanAttack: boolean,
+    escalationLevel?: number,
+  ) => void;
   setPullReach: (progress: number) => void;
   setAttackSwing: (elapsedSec: number, side?: number, variant?: WeaponSwingVariant) => void;
   dispose: () => void;
@@ -208,10 +213,33 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
     mood,
     tremorPhase,
     eyeCanAttack,
+    escalationLevel = 0,
   ) => {
     if (isSwinging) return;
-    const sway = Math.sin(tremorPhase * 0.16) * 0.045;
-    const twitch = mood === 'chase' && eyeCanAttack ? Math.sin(tremorPhase * 1.9) * 0.06 : 0;
+    const esc = Number.isFinite(escalationLevel) ? THREE.MathUtils.clamp(escalationLevel, 0, 1) : 0;
+    const agitated = THREE.MathUtils.smoothstep(esc, 0.45, 0.78);
+    const deranged = THREE.MathUtils.smoothstep(esc, 0.75, 0.96);
+    const isActive = mood !== 'idle';
+    const ag = isActive ? agitated : 0;
+    const dg = isActive ? deranged : 0;
+
+    const swaySpeed = 0.16 + ag * 0.14 + dg * 0.24;
+    const sway = Math.sin(tremorPhase * swaySpeed) * (0.045 + ag * 0.03 + dg * 0.04);
+    const twitch =
+      mood === 'chase' && eyeCanAttack
+        ? Math.sin(tremorPhase * 1.9) * 0.06
+        : 0;
+    // Erratic impatient bat twitches / spasmodic tremor when agitated or deranged
+    const spasm =
+      dg > 0.01
+        ? (Math.sin(tremorPhase * 2.85) * 0.55 + Math.sin(tremorPhase * 6.4 + 1.3) * 0.45) * 0.095 * dg
+        : 0;
+    const agTwitch =
+      ag > 0.01
+        ? Math.pow(Math.max(0, Math.sin(tremorPhase * 0.62)), 6) * 0.14 * ag
+        : 0;
+    const handShake = dg > 0.01 ? Math.sin(tremorPhase * 8.3) * 0.012 * dg : 0;
+
     let px = -0.34;
     let py = 0.94;
     let pz = 0.12;
@@ -239,6 +267,16 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       rx = 0.32;
       ry = 0.0;
       rz = -0.18;
+    }
+
+    if (isActive && (ag > 0.005 || dg > 0.005)) {
+      px += handShake + ag * 0.02 + dg * 0.03;
+      py += ag * 0.08 + dg * 0.12 + Math.abs(spasm) * 0.25;
+      pz += ag * 0.04 + dg * 0.07;
+      rx -= ag * 0.34 + dg * 0.42 + agTwitch;
+      rx += spasm;
+      ry -= ag * 0.10 + dg * 0.12;
+      rz -= ag * 0.10 + dg * 0.16 + spasm * 0.65;
     }
     let dirty = false;
     if (

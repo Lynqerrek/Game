@@ -33,6 +33,7 @@ export interface EnemyMeshHandle {
     eyeConvergence?: number,
     eyeTired?: number,
     eyeCanAttack?: boolean,
+    escalationLevel?: number,
   ) => void;
   setAttackSwing?: (
     elapsedSec: number,
@@ -65,6 +66,10 @@ const IRIS_AMBER = new THREE.Color(0xf0b24e);
 const IRIS_RED = new THREE.Color(0xe61919);
 const IRIS_CORE_RED = new THREE.Color(0xff2a2a);
 const IRIS_GLINT_RED = new THREE.Color(0xff9a9a);
+const BODY_AGITATED_TINT = new THREE.Color(0x9a644b);
+const BODY_DERANGED_TINT = new THREE.Color(0x6e312e);
+const FOV_COLOR_AGITATED = new THREE.Color(0xe89a56);
+const FOV_COLOR_DERANGED = new THREE.Color(0xe05248);
 
 // Slightly taller than the player's 1.58m standing height (total = 1.06 + 2 * 0.30 = 1.66m)
 const BEAN_RADIUS = 0.30;
@@ -373,6 +378,10 @@ export function buildEnemyMesh(
   const targetIris = IRIS_WHITE.clone();
   const targetCore = IRIS_WHITE.clone();
   const targetGlint = IRIS_WHITE.clone();
+  const blendedBody = instPatrolColor.clone();
+  const targetBody = instPatrolColor.clone();
+  let lastEscalationVisual = 0;
+  let bodyPoseActive = false;
 
   let explicitFovVisible = true;
   let isCulled = false;
@@ -403,6 +412,7 @@ export function buildEnemyMesh(
     eyeConvergence = 0,
     eyeTired = 0,
     eyeCanAttack = false,
+    escalationLevel = 0,
   ) => {
     if (x !== lastRootX || y !== lastRootY || z !== lastRootZ || yaw !== lastRootYaw) {
       root.position.set(x, y, z);
@@ -412,7 +422,13 @@ export function buildEnemyMesh(
       lastRootZ = z;
       lastRootYaw = yaw;
     }
-    tremorPhase += 0.37;
+    const safeEsc = Number.isFinite(escalationLevel)
+      ? THREE.MathUtils.clamp(escalationLevel, 0, 1)
+      : 0;
+    const isActiveMood = mood !== 'idle';
+    const agitatedT = isActiveMood ? THREE.MathUtils.smoothstep(safeEsc, 0.48, 0.78) : 0;
+    const derangedT = isActiveMood ? THREE.MathUtils.smoothstep(safeEsc, 0.74, 0.96) : 0;
+    tremorPhase += 0.37 + agitatedT * 0.14 + derangedT * 0.28;
 
     const safeYaw = Number.isFinite(eyeYawOffset) ? eyeYawOffset : 0;
     const safePitch = Number.isFinite(eyePitch) ? eyePitch : 0;
@@ -455,77 +471,170 @@ export function buildEnemyMesh(
     if (fovDirty) fovCone.updateMatrix();
 
     if (!isCulled) {
+      // Body & eye-head posture: progressive forward hunch, erratic side cocking, and restless tremor
+      if (!proneActive) {
+        if (agitatedT > 0.005 || derangedT > 0.005) {
+          bodyPoseActive = true;
+          const t = tremorPhase;
+          // Heavy forward stalker lean when agitated/deranged
+          const hunchPitch = agitatedT * 0.09 + derangedT * 0.14;
+          // Unhinged snapped head/body cocking wave (distinct asymmetric jolts)
+          const rawCock = Math.sin(t * 0.29) + Math.sin(t * 0.71 + 1.4) * 0.55;
+          const snappedCock = Math.sign(rawCock) * Math.pow(Math.abs(rawCock) / 1.55, 0.55);
+          const tiltZ = agitatedT * Math.sin(t * 0.38) * 0.045 + derangedT * snappedCock * 0.16;
+          // Fast visceral shudder / tremor at high escalation
+          const jitterX = (Math.sin(t * 7.3) * 0.6 + Math.cos(t * 11.9) * 0.4) * derangedT * 0.014;
+          const jitterZ = Math.sin(t * 9.7 + 0.8) * derangedT * 0.012;
+          const jitterRoll = Math.sin(t * 8.1) * derangedT * 0.025;
+          const heaveY =
+            Math.abs(Math.sin(t * (0.42 + agitatedT * 0.25 + derangedT * 0.45))) *
+            (agitatedT * 0.018 + derangedT * 0.032);
+          const forwardShift = Math.sin(hunchPitch) * 0.32;
+
+          bean.position.set(jitterX, BEAN_CENTER_Y - heaveY * 0.4, forwardShift * 0.25 + jitterZ);
+          bean.rotation.set(hunchPitch, 0, tiltZ + jitterRoll);
+          bean.updateMatrix();
+
+          // Keep eyes locked naturally onto the forward-hunched, tilted capsule face
+          const eyeLiftOffset = 1.44 - BEAN_CENTER_Y;
+          const sinP = Math.sin(hunchPitch);
+          const cosP = Math.cos(hunchPitch);
+          const finalRoll = tiltZ + jitterRoll;
+          const exBase = jitterX - Math.sin(finalRoll) * eyeLiftOffset;
+          const eyBase = BEAN_CENTER_Y - heaveY * 0.4 + cosP * eyeLiftOffset * Math.cos(finalRoll);
+          const ezBase = forwardShift * 0.25 + jitterZ + sinP * eyeLiftOffset + 0.242 * cosP;
+          eyesGroup.position.set(exBase, eyBase, ezBase);
+          eyesGroup.rotation.set(hunchPitch, 0, finalRoll);
+          eyesGroup.updateMatrix();
+        } else if (bodyPoseActive) {
+          bodyPoseActive = false;
+          bean.position.set(0, BEAN_CENTER_Y, 0);
+          bean.rotation.set(0, 0, 0);
+          bean.updateMatrix();
+          eyesGroup.position.set(0, 1.44, 0.242);
+          eyesGroup.rotation.set(0, 0, 0);
+          eyesGroup.updateMatrix();
+        }
+      }
+
       // Keep the center circle naturally ROUND; contract down to a tense pinpoint near attack range
       const attackTighten = eyeCanAttack ? 0.16 : 0;
       const sizeBase =
         mood === 'chase'
-          ? Math.max(0.68, 1.04 - focusT * 0.18 - attackTighten + shockT * 0.10)
+          ? Math.max(0.62, 1.04 - focusT * 0.18 - attackTighten + shockT * 0.10 - derangedT * 0.12)
           : mood === 'search'
-            ? 1.02 - focusT * 0.08
-            : 0.96 + awarenessT * 0.10;
+            ? Math.max(0.68, 1.02 - focusT * 0.08 - agitatedT * 0.10 - derangedT * 0.14)
+            : Math.max(0.72, 0.96 + awarenessT * 0.10 - agitatedT * 0.08 - derangedT * 0.12);
 
-      // Asymmetric brow/eyelid posture: uneven squint when suspicious, wide shock on spot, heavy droop when tired
+      // Asymmetric brow/eyelid posture: uneven squint when suspicious, wide manic stare when deranged
       const squintT =
         mood === 'chase'
-          ? THREE.MathUtils.clamp(focusT * 0.28, 0, 0.28)
-          : THREE.MathUtils.clamp(focusT * 0.20 + awarenessT * 0.34, 0, 0.44);
+          ? THREE.MathUtils.clamp(focusT * 0.28 + agitatedT * 0.18 - derangedT * 0.34, 0, 0.44)
+          : THREE.MathUtils.clamp(
+              focusT * 0.20 + awarenessT * 0.34 + agitatedT * 0.22 - derangedT * 0.36,
+              0,
+              0.48,
+            );
       const hidePupilUnderShutLid = blinkT >= 0.82;
 
-      // Subtle nervous pupil micro-tremor during search/suspicion or close attack tension
+      // Nervous pupil micro-tremor grows jagged and unmistakable in Agitated/Deranged
       const tremorAmp =
-        eyeCanAttack
-          ? 0.0011
-          : mood === 'search' || (mood === 'patrol' && awarenessT > 0.2)
-            ? 0.00075
-            : 0;
-      const tx = tremorAmp > 0 ? Math.sin(tremorPhase * 2.7) * tremorAmp : 0;
-      const ty = tremorAmp > 0 ? Math.cos(tremorPhase * 3.1) * tremorAmp : 0;
+        derangedT > 0.05
+          ? 0.0012 + derangedT * 0.0028 + (eyeCanAttack ? 0.0008 : 0)
+          : eyeCanAttack
+            ? 0.0011
+            : agitatedT > 0.05
+              ? 0.0009 + agitatedT * 0.0011
+              : mood === 'search' || (mood === 'patrol' && awarenessT > 0.2)
+                ? 0.00075
+                : 0;
+      const tx =
+        tremorAmp > 0
+          ? (Math.sin(tremorPhase * 2.7) * 0.65 + Math.sin(tremorPhase * 7.1) * 0.35) * tremorAmp
+          : 0;
+      const ty =
+        tremorAmp > 0
+          ? (Math.cos(tremorPhase * 3.1) * 0.65 + Math.cos(tremorPhase * 6.3) * 0.35) * tremorAmp
+          : 0;
 
       const pupilVis = !hidePupilUnderShutLid;
       for (let i = 0; i < eyeballPivots.length; i++) {
         const side = i === 0 ? -1 : 1;
         // Subtle two-eye convergence inward toward the nose bridge when staring closely
         const vergence = -side * convT * 0.09;
-        const nextEy = clampedEyeYaw - side * MOUNT_YAW + vergence;
+        // Slight erratic eye dart jitter when deranged
+        const dartYaw = derangedT > 0.1 ? Math.sin(tremorPhase * (1.7 + i * 0.4)) * derangedT * 0.06 : 0;
+        const dartPitch = derangedT > 0.1 ? Math.cos(tremorPhase * (2.1 - i * 0.35)) * derangedT * 0.04 : 0;
+        const nextEy = clampedEyeYaw - side * MOUNT_YAW + vergence + dartYaw;
+        const nextEx = clampedEyePitch + dartPitch;
         const ep = eyeballPivots[i];
         let epDirty = false;
         if (Math.abs(ep.rotation.y - nextEy) > 1e-4) {
           ep.rotation.y = nextEy;
           epDirty = true;
         }
-        if (Math.abs(ep.rotation.x - clampedEyePitch) > 1e-4) {
-          ep.rotation.x = clampedEyePitch;
+        if (Math.abs(ep.rotation.x - nextEx) > 1e-4) {
+          ep.rotation.x = nextEx;
           epDirty = true;
         }
         if (epDirty) ep.updateMatrix();
         if (ep.visible !== pupilVis) ep.visible = pupilVis;
 
+        // Manic asymmetric pupil sizing when deranged (one pinpoint, one slightly wider!)
+        const eyeSize =
+          derangedT > 0.05
+            ? Math.max(0.50, sizeBase * (1 + side * derangedT * 0.24))
+            : sizeBase;
         const ps = pupilScales[i];
         let psDirty = false;
         if (Math.abs(ps.position.x - tx) > 1e-5 || Math.abs(ps.position.y - ty) > 1e-5) {
           ps.position.set(tx, ty, 0.0405);
           psDirty = true;
         }
-        if (Math.abs(ps.scale.x - sizeBase) > 1e-4) {
-          ps.scale.set(sizeBase, sizeBase, 1);
+        if (Math.abs(ps.scale.x - eyeSize) > 1e-4) {
+          ps.scale.set(eyeSize, eyeSize, 1);
           psDirty = true;
         }
         if (psDirty) ps.updateMatrix();
 
-        const asymTilt = mood !== 'chase' && awarenessT > 0.08 ? side * awarenessT * 0.13 : 0;
+        // Agitated narrows unevenly; Deranged peels eyes wide open with frantic lid twitch
+        const lidTwitch =
+          derangedT > 0.05
+            ? Math.sin(tremorPhase * (3.9 + i * 1.4)) * derangedT * 0.09
+            : 0;
+        const asymTilt =
+          (mood !== 'chase' && awarenessT > 0.08 ? side * awarenessT * 0.13 : 0) +
+          side * agitatedT * 0.14 -
+          side * derangedT * 0.10;
+        const manicWide = derangedT * 0.34;
         const upperOpen = THREE.MathUtils.clamp(
-          -1.16 + squintT * 0.42 + clampedEyePitch * 0.36 + tiredT * 0.28 + asymTilt - shockT * 0.22,
-          -1.32,
+          -1.16 +
+            squintT * 0.42 +
+            clampedEyePitch * 0.36 +
+            tiredT * 0.28 * (1 - derangedT) +
+            asymTilt -
+            shockT * 0.22 -
+            manicWide +
+            lidTwitch,
+          -1.46,
           -0.52,
         );
         const lowerOpen = THREE.MathUtils.clamp(
-          1.14 - squintT * 0.34 + clampedEyePitch * 0.14 - tiredT * 0.10 + shockT * 0.14,
+          1.14 -
+            squintT * 0.34 +
+            clampedEyePitch * 0.14 -
+            tiredT * 0.10 * (1 - derangedT) +
+            shockT * 0.14 +
+            manicWide * 0.72 -
+            lidTwitch * 0.4,
           0.54,
-          1.30,
+          1.44,
         );
         const nextUpperX = THREE.MathUtils.lerp(upperOpen, 0.18, blinkT);
         const nextLowerX = THREE.MathUtils.lerp(lowerOpen, -0.12, blinkT);
-        const nextUpperZ = mood !== 'chase' ? side * awarenessT * 0.10 : 0;
+        const nextUpperZ =
+          (mood !== 'chase' ? side * awarenessT * 0.10 : 0) +
+          side * (agitatedT * 0.16 + derangedT * 0.12);
         const ul = upperLids[i];
         let ulDirty = false;
         if (Math.abs(ul.rotation.x - nextUpperX) > 1e-4) {
@@ -549,42 +658,88 @@ export function buildEnemyMesh(
 
     const moodChanged = mood !== lastMood;
     const isInitial = lastMood === null;
-    if (moodChanged) {
+    const escVisualChanged = Math.abs(safeEsc - lastEscalationVisual) > 0.008;
+    if (moodChanged || escVisualChanged) {
       lastMood = mood;
+      lastEscalationVisual = safeEsc;
       if (mood === 'chase') {
-        material.color.copy(instChaseColor);
-        eyelidMat.color.copy(instChaseColor);
-        targetFovColor.copy(FOV_COLOR_CHASE);
+        targetBody.copy(instChaseColor);
       } else if (mood === 'search') {
-        material.color.copy(instSearchColor);
-        eyelidMat.color.copy(instSearchColor);
-        targetFovColor.copy(FOV_COLOR_SEARCH);
+        targetBody.copy(instSearchColor);
       } else if (mood === 'idle') {
-        material.color.copy(COLOR_DISABLED);
-        eyelidMat.color.copy(COLOR_DISABLED);
-        targetFovColor.copy(FOV_COLOR_DISABLED);
+        targetBody.copy(COLOR_DISABLED);
       } else {
-        material.color.copy(instPatrolColor);
-        eyelidMat.color.copy(instPatrolColor);
-        targetFovColor.copy(instFovPatrol);
+        targetBody.copy(instPatrolColor);
+      }
+      if (isActiveMood) {
+        if (agitatedT > 0.01) targetBody.lerp(BODY_AGITATED_TINT, agitatedT * 0.55);
+        if (derangedT > 0.01) targetBody.lerp(BODY_DERANGED_TINT, derangedT * 0.72);
       }
       if (isInitial) {
+        blendedBody.copy(targetBody);
+        material.color.copy(targetBody);
+        eyelidMat.color.copy(targetBody);
         fovMaterial.uniforms.uColor.value.copy(targetFovColor);
       }
     }
+    if (
+      Math.abs(blendedBody.r - targetBody.r) > 0.002 ||
+      Math.abs(blendedBody.g - targetBody.g) > 0.002 ||
+      Math.abs(blendedBody.b - targetBody.b) > 0.002
+    ) {
+      blendedBody.lerp(targetBody, 0.14);
+      material.color.copy(blendedBody);
+      eyelidMat.color.copy(blendedBody);
+    }
 
-    // Smooth white -> warm amber (suspicious) -> deep red (chase) iris cross-fade
-    const attackPulse = eyeCanAttack ? 0.5 + 0.5 * Math.sin(tremorPhase * 2.2) : 0;
+    // Smooth white -> warm amber (suspicious) -> deep red (chase/deranged) iris cross-fade
+    const attackPulse =
+      eyeCanAttack || derangedT > 0.15
+        ? 0.5 + 0.5 * Math.sin(tremorPhase * (2.2 + derangedT * 1.4))
+        : 0;
+    const manicFlicker =
+      derangedT > 0.1 ? (Math.sin(tremorPhase * 5.7) * 0.5 + 0.5) * derangedT : 0;
+
     if (mood === 'chase') {
       targetFovColor.copy(FOV_COLOR_CHASE);
+      if (derangedT > 0.05) {
+        targetFovColor.lerp(FOV_COLOR_DERANGED, derangedT * 0.65);
+      }
       if (!isCulled) {
         targetIris.copy(IRIS_RED);
         targetCore.copy(IRIS_CORE_RED);
         targetGlint.copy(IRIS_GLINT_RED);
         if (attackPulse > 0) {
-          targetCore.lerp(instIrisNormal, attackPulse * 0.25);
+          targetCore.lerp(instIrisNormal, attackPulse * (0.25 + derangedT * 0.18));
         }
-        pupilHaloMat.opacity = Math.min(0.22, 0.18 + attackPulse * 0.04);
+        pupilHaloMat.opacity = Math.min(0.32, 0.18 + attackPulse * 0.05 + derangedT * 0.09);
+      }
+    } else if (derangedT > 0.05) {
+      targetFovColor
+        .copy(mood === 'search' ? FOV_COLOR_SEARCH : instFovPatrol)
+        .lerp(FOV_COLOR_DERANGED, Math.min(1, derangedT * 0.85));
+      if (!isCulled) {
+        const redMix = Math.min(1, 0.35 + derangedT * 0.65);
+        targetIris.copy(IRIS_AMBER).lerp(IRIS_RED, redMix);
+        targetCore.copy(IRIS_AMBER).lerp(IRIS_CORE_RED, redMix);
+        targetGlint.copy(IRIS_GLINT_RED);
+        if (manicFlicker > 0) {
+          targetCore.lerp(instIrisNormal, manicFlicker * 0.22);
+        }
+        pupilHaloMat.opacity = Math.min(0.30, 0.16 + derangedT * 0.11 + manicFlicker * 0.03);
+      }
+    } else if (agitatedT > 0.05) {
+      const heatMix = Math.min(1, Math.max(awarenessT, agitatedT * 0.85));
+      targetFovColor
+        .copy(mood === 'search' ? FOV_COLOR_SEARCH : instFovPatrol)
+        .lerp(FOV_COLOR_AGITATED, agitatedT * 0.78);
+      if (!isCulled) {
+        targetIris.copy(instIrisNormal).lerp(IRIS_AMBER, heatMix);
+        targetIris.lerp(IRIS_RED, agitatedT * 0.38);
+        targetCore.copy(instIrisNormal).lerp(IRIS_AMBER, heatMix * 0.9);
+        targetCore.lerp(IRIS_CORE_RED, agitatedT * 0.28);
+        targetGlint.copy(instIrisNormal).lerp(IRIS_GLINT_RED, agitatedT * 0.35);
+        pupilHaloMat.opacity = 0.13 + agitatedT * 0.07;
       }
     } else if (awarenessT > 0.05) {
       const amberMix = Math.min(1, awarenessT * 1.15);
@@ -609,7 +764,7 @@ export function buildEnemyMesh(
 
     if (!isCulled) {
       // Snap cleanly on explicit instant mood switches or re-entering view; cross-fade during live gameplay
-      const instantColorSnap = (moodChanged && awarenessT === 0 && shockT === 0) || detailDirty;
+      const instantColorSnap = (moodChanged && awarenessT === 0 && shockT === 0 && safeEsc < 0.01) || detailDirty;
       const colorLerp = instantColorSnap ? 1 : 0.16;
       const epsSq = 1e-6;
       const irisDr = targetIris.r - blendedIris.r;
@@ -640,14 +795,15 @@ export function buildEnemyMesh(
       detailDirty = false;
     }
 
-    let desiredFill = (0.14 + awarenessBoost * 0.7) * pitchAlphaMult;
-    let desiredEdge = (0.26 + awarenessBoost) * pitchAlphaMult;
+    const escPulse = derangedT > 0.05 ? manicFlicker * 0.045 : 0;
+    let desiredFill = (0.14 + awarenessBoost * 0.7 + agitatedT * 0.03 + derangedT * 0.04 + escPulse) * pitchAlphaMult;
+    let desiredEdge = (0.26 + awarenessBoost + agitatedT * 0.04 + derangedT * 0.06 + escPulse * 1.2) * pitchAlphaMult;
     if (mood === 'chase') {
-      desiredFill = (0.20 + focusT * 0.05 + attackPulse * 0.03) * pitchAlphaMult;
-      desiredEdge = (0.34 + focusT * 0.05 + attackPulse * 0.04) * pitchAlphaMult;
+      desiredFill = (0.20 + focusT * 0.05 + attackPulse * 0.03 + derangedT * 0.04 + escPulse) * pitchAlphaMult;
+      desiredEdge = (0.34 + focusT * 0.05 + attackPulse * 0.04 + derangedT * 0.06 + escPulse * 1.2) * pitchAlphaMult;
     } else if (mood === 'search') {
-      desiredFill = (0.17 + awarenessBoost * 0.5) * pitchAlphaMult;
-      desiredEdge = (0.30 + awarenessBoost * 0.7) * pitchAlphaMult;
+      desiredFill = (0.17 + awarenessBoost * 0.5 + agitatedT * 0.03 + derangedT * 0.04 + escPulse) * pitchAlphaMult;
+      desiredEdge = (0.30 + awarenessBoost * 0.7 + agitatedT * 0.04 + derangedT * 0.06 + escPulse * 1.2) * pitchAlphaMult;
     } else if (mood === 'idle') {
       desiredFill = 0.05;
       desiredEdge = 0.11;
@@ -686,9 +842,9 @@ export function buildEnemyMesh(
     const showFov = explicitFovVisible && (fillOut > 0.002 || edgeOut > 0.002);
     if (fovCone.visible !== showFov) fovCone.visible = showFov;
 
-    // Subtle weapon carry posture synced to mood when not mid-attack swing
+    // Subtle weapon carry posture synced to mood + escalation when not mid-attack swing
     if (!isCulled) {
-      weapon.updateIdlePosture(mood, tremorPhase, eyeCanAttack);
+      weapon.updateIdlePosture(mood, tremorPhase, eyeCanAttack, safeEsc);
     }
   };
 
@@ -698,11 +854,13 @@ export function buildEnemyMesh(
     if (p <= 0.001) {
       if (proneActive) {
         proneActive = false;
+        bodyPoseActive = false;
         weapon.setSwingingState(false, null);
         bean.position.set(0, BEAN_CENTER_Y, 0);
         bean.rotation.set(0, 0, 0);
         bean.updateMatrix();
         eyesGroup.position.set(0, 1.44, 0.242);
+        eyesGroup.rotation.set(0, 0, 0);
         eyesGroup.updateMatrix();
       }
       return;
@@ -718,6 +876,7 @@ export function buildEnemyMesh(
     bean.rotation.set(angle, 0, 0);
     bean.updateMatrix();
     eyesGroup.position.set(0, headY + 0.08 * (1 - e), headZ + 0.242);
+    eyesGroup.rotation.set(0, 0, 0);
     eyesGroup.updateMatrix();
     weapon.pivot.position.set(
       THREE.MathUtils.lerp(-0.34, -0.36, e),

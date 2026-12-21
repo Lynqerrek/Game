@@ -2540,6 +2540,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       isBlind ? 0 : convergence,
       tiredOut,
       visualCanAttack,
+      this.escalation.getLevel(),
     );
     if (this.enabled && !isBlind) {
       this.updateFovRays();

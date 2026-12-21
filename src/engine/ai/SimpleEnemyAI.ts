@@ -1095,7 +1095,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         this.lastPlayerSeenTime = this.elapsed;
       }
       const playerSpeed = this.lastPlayerValid
-        ? Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ)
+        ? Math.sqrt(this.lastPlayerVelX * this.lastPlayerVelX + this.lastPlayerVelZ * this.lastPlayerVelZ)
         : 0;
       const escMods = this.escalation.getModifiers();
       evaluateVisibleAwareness(
@@ -1173,7 +1173,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     } else if (this.state === 'chase') {
       if (this.timeSinceSeen === 0 && this.lastPlayerValid) {
         // Compute exit-velocity lead point so eyes track well past the corner they ran behind
-        const spd = Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ);
+        const spd = Math.sqrt(this.lastPlayerVelX * this.lastPlayerVelX + this.lastPlayerVelZ * this.lastPlayerVelZ);
         if (spd > 0.35 && spd < 8) {
           this.lastSeenLeadX = clamp(
             this.lastKnownX + (this.lastPlayerVelX / spd) * 2.1,
@@ -1281,10 +1281,9 @@ export class SimpleEnemyAI implements EnemyAIController {
     let rawPlayerSpeed = 0;
     if (Number.isFinite(player.posX) && Number.isFinite(player.posZ) && dt > 1e-4) {
       if (this.prevRawPlayerValid) {
-        rawPlayerSpeed = Math.hypot(
-          player.posX - this.prevRawPlayerX,
-          player.posZ - this.prevRawPlayerZ,
-        ) / dt;
+        const rdx = player.posX - this.prevRawPlayerX;
+        const rdz = player.posZ - this.prevRawPlayerZ;
+        rawPlayerSpeed = Math.sqrt(rdx * rdx + rdz * rdz) / dt;
       }
       this.prevRawPlayerX = player.posX;
       this.prevRawPlayerZ = player.posZ;
@@ -1579,7 +1578,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.stuckTimer = 0;
 
     if (predictDirection && this.lastPlayerValid) {
-      const speed = Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ);
+      const speed = Math.sqrt(this.lastPlayerVelX * this.lastPlayerVelX + this.lastPlayerVelZ * this.lastPlayerVelZ);
       if (speed > 0.35 && speed < 8) {
         const vx = this.lastPlayerVelX / speed;
         const vz = this.lastPlayerVelZ / speed;
@@ -1737,7 +1736,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         // Sub-spot 0: calmly check ahead along the last-seen travel heading;
         // Sub-spot 1: check one nearby flank so she never pinballs back and forth.
         const velSpeed = this.lastPlayerValid
-          ? Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ)
+          ? Math.sqrt(this.lastPlayerVelX * this.lastPlayerVelX + this.lastPlayerVelZ * this.lastPlayerVelZ)
           : 0;
         const travelYaw =
           velSpeed > 0.35 && this.elapsed - this.lastPlayerSeenTime <= 10.0
@@ -1842,13 +1841,11 @@ export class SimpleEnemyAI implements EnemyAIController {
 
     // Bias patrol slightly toward the last-seen exit heading for a short window after a missed chase
     // (uses ONLY remembered sight direction, never the player's live position).
-    const useExitBias =
-      this.lastPlayerValid &&
-      this.elapsed - this.lastPlayerSeenTime <= 16.0 &&
-      Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ) > 0.35;
-    const exitSpeed = useExitBias
-      ? Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ)
-      : 0;
+    const exitSpeed =
+      this.lastPlayerValid && this.elapsed - this.lastPlayerSeenTime <= 16.0
+        ? Math.sqrt(this.lastPlayerVelX * this.lastPlayerVelX + this.lastPlayerVelZ * this.lastPlayerVelZ)
+        : 0;
+    const useExitBias = exitSpeed > 0.35;
     const exitDirX = useExitBias ? this.lastPlayerVelX / exitSpeed : 0;
     const exitDirZ = useExitBias ? this.lastPlayerVelZ / exitSpeed : 0;
 
@@ -1861,7 +1858,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       const wp = this.waypoints[i];
       const wx = wp.x - this.x;
       const wz = wp.z - this.z;
-      const dist = Math.hypot(wx, wz);
+      const dist = Math.sqrt(wx * wx + wz * wz);
       const age = Math.min(45, this.elapsed - this.waypointLastVisited[i]);
       let exitBonus = 0;
       if (useExitBias && dist > 0.5) {
@@ -1916,7 +1913,9 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.z < 11.5
     ) {
       this.balconyGlanceCooldown = 6.5;
-      const rawBPitch = -Math.atan2(4.1 - (this.y + this.config.eyeHeight), Math.max(1, Math.hypot(12.0 - this.x, -1.6 - this.z)));
+      const bdx = 12.0 - this.x;
+      const bdz = -1.6 - this.z;
+      const rawBPitch = -Math.atan2(4.1 - (this.y + this.config.eyeHeight), Math.max(1, Math.sqrt(bdx * bdx + bdz * bdz)));
       this.gaze.triggerGlanceToward(12.0, -1.6, this.x, this.z, 0.75, clamp(rawBPitch, -0.32, 0.1));
     }
 
@@ -2177,7 +2176,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     if (dt <= 0) return 0;
     const dx = targetX - this.x;
     const dz = targetZ - this.z;
-    const dist = Math.hypot(dx, dz);
+    const dist = Math.sqrt(dx * dx + dz * dz);
     if (dist < 1e-4) return 0;
 
     let moveAngle = Math.atan2(dx, dz);
@@ -2255,25 +2254,36 @@ export class SimpleEnemyAI implements EnemyAIController {
     }
 
     // Two-stage slope-aware forward probe via steering.ts
-    const probeDirBlocked = (angle: number): boolean =>
+    let targetSteerOffset = 0;
+    if (
       isProbeDirectionBlocked(
         this.x,
         this.y,
         dist,
         this.z,
-        angle,
+        moveAngle,
         this.colliders,
         this.nearbyColliders,
         this.config,
         this.doorColliders,
-      );
-
-    let targetSteerOffset = 0;
-    if (probeDirBlocked(moveAngle)) {
+      )
+    ) {
       let foundClear = false;
       for (let i = 0; i < STEER_ANGLE_OFFSETS.length; i++) {
         const offset = STEER_ANGLE_OFFSETS[i] * this.avoidSide;
-        if (!probeDirBlocked(moveAngle + offset)) {
+        if (
+          !isProbeDirectionBlocked(
+            this.x,
+            this.y,
+            dist,
+            this.z,
+            moveAngle + offset,
+            this.colliders,
+            this.nearbyColliders,
+            this.config,
+            this.doorColliders,
+          )
+        ) {
           targetSteerOffset = offset;
           foundClear = true;
           break;
@@ -2375,7 +2385,9 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.y = nextSupportY;
     }
 
-    const actualDist = Math.hypot(this.x - prevX, this.z - prevZ);
+    const adx = this.x - prevX;
+    const adz = this.z - prevZ;
+    const actualDist = Math.sqrt(adx * adx + adz * adz);
     const movedUpOrDown = Math.abs(this.y - prevY) > 0.05;
 
     if (!movedUpOrDown && actualDist < step * 0.28) {

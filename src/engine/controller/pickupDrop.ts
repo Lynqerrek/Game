@@ -41,7 +41,7 @@ export function stepWorldDrops(
   for (let i = activeDrops.length - 1; i >= 0; i--) {
     const d = activeDrops[i];
     d.age += dt;
-    const travel = Math.hypot(d.vx, d.vz) * dt + Math.abs(d.vy) * dt;
+    const travel = Math.sqrt(d.vx * d.vx + d.vz * d.vz) * dt + Math.abs(d.vy) * dt;
     const substeps = Math.max(1, Math.min(48, Math.ceil(travel / 0.025)));
     const subDt = dt / substeps;
 
@@ -100,7 +100,7 @@ export function stepWorldDrops(
         d.roll += d.spinRoll * subDt;
         d.spinYaw = THREE.MathUtils.damp(d.spinYaw, 0, 0.85, subDt);
       } else {
-        const horizSpeed = Math.hypot(d.vx, d.vz);
+        const horizSpeed = Math.sqrt(d.vx * d.vx + d.vz * d.vz);
         if (horizSpeed > 0) {
           const decel = 14.5 * subDt;
           if (horizSpeed <= decel) {
@@ -150,7 +150,7 @@ export function stepWorldDrops(
           d.spinPitch *= 0.35;
           d.spinRoll *= 0.35;
         } else if (
-          Math.hypot(d.vx, d.vz) < 0.008 &&
+          d.vx * d.vx + d.vz * d.vz < 0.000064 &&
           Math.abs(d.spinYaw) <= 0.14 &&
           Math.abs(targetPitch - d.pitch) <= 0.004 &&
           Math.abs(targetRoll - d.roll) <= 0.004 &&

@@ -201,7 +201,9 @@ export class EnemyGazeController {
     eyeHeight: number,
     duration = 0.55,
   ): void {
-    const horiz = Math.max(0.35, Math.hypot(worldX - bodyX, worldZ - bodyZ));
+    const gdx = worldX - bodyX;
+    const gdz = worldZ - bodyZ;
+    const horiz = Math.max(0.35, Math.sqrt(gdx * gdx + gdz * gdz));
     const pitch = -Math.atan2(worldY - (bodyY + eyeHeight), horiz);
     this.triggerGlanceToward(worldX, worldZ, bodyX, bodyZ, duration, pitch);
   }
@@ -368,7 +370,7 @@ export class EnemyGazeController {
       if (dx * dx + dz * dz > 0.04) {
         this.lastSeenHoldYaw = Math.atan2(dx, dz);
         this.lastSeenHoldPitch = clamp(
-          -Math.atan2(targetY - (bodyY + eyeHeight), Math.max(0.25, Math.hypot(dx, dz))),
+          -Math.atan2(targetY - (bodyY + eyeHeight), Math.max(0.25, Math.sqrt(dx * dx + dz * dz))),
           -0.52,
           0.55,
         );
@@ -407,7 +409,7 @@ export class EnemyGazeController {
       // Curious peripheral double-take: eyes dart right toward edge movement so the player feels spotted
       const dx = targetX - bodyX;
       const dz = targetZ - bodyZ;
-      const horiz = Math.hypot(dx, dz);
+      const horiz = Math.sqrt(dx * dx + dz * dz);
       if (horiz > 0.05) {
         const worldYaw = Math.atan2(dx, dz);
         desiredOffset = clamp(normalizeAngle(worldYaw - bodyYaw), -maxEyeYawRad, maxEyeYawRad);
@@ -421,7 +423,7 @@ export class EnemyGazeController {
       if (!visionVisible && hasLeadTarget) {
         const dx = leadX - bodyX;
         const dz = leadZ - bodyZ;
-        const horiz = Math.hypot(dx, dz);
+        const horiz = Math.sqrt(dx * dx + dz * dz);
         if (horiz > 0.05) {
           desiredOffset = clamp(normalizeAngle(Math.atan2(dx, dz) - bodyYaw), -maxEyeYawRad, maxEyeYawRad);
           const dy = targetY - (bodyY + eyeHeight);
@@ -435,13 +437,15 @@ export class EnemyGazeController {
         const aimZ = !visionVisible && hasCornerLookAhead ? cornerZ : targetZ;
         const dx = aimX - bodyX;
         const dz = aimZ - bodyZ;
-        const horiz = Math.hypot(dx, dz);
+        const horiz = Math.sqrt(dx * dx + dz * dz);
         if (horiz > 0.05) {
           const worldYaw = Math.atan2(dx, dz);
           desiredOffset = clamp(normalizeAngle(worldYaw - bodyYaw), -maxEyeYawRad, maxEyeYawRad);
           const dy = targetY - (bodyY + eyeHeight);
+          const tdx = targetX - bodyX;
+          const tdz = targetZ - bodyZ;
           desiredPitch = clamp(
-            -Math.atan2(dy, Math.max(0.25, Math.hypot(targetX - bodyX, targetZ - bodyZ))),
+            -Math.atan2(dy, Math.max(0.25, Math.sqrt(tdx * tdx + tdz * tdz))),
             -0.52,
             0.55,
           );
@@ -459,7 +463,7 @@ export class EnemyGazeController {
       const aimZ = hasCornerLookAhead ? cornerZ : targetZ;
       const dx = aimX - bodyX;
       const dz = aimZ - bodyZ;
-      const horiz = Math.hypot(dx, dz);
+      const horiz = Math.sqrt(dx * dx + dz * dz);
       if (horiz > 0.2) {
         const worldYaw = Math.atan2(dx, dz);
         desiredOffset = clamp(normalizeAngle(worldYaw - bodyYaw), -maxEyeYawRad, maxEyeYawRad);

@@ -1,6 +1,5 @@
-import { collectNearbyColliders } from '../controller/collision';
+import { collectVisionBlockersFast } from '../controller/collision';
 import type { ColliderBox } from '../types';
-import { isEnemyVisionBlocker } from './collision';
 import { segmentIntersectsAABB } from './math';
 import type { EnemyAIConfig, EnemyAIPlayerTarget, EnemyVisionResult } from './types';
 
@@ -25,15 +24,7 @@ function collectVisionBlockers(
   colliders: ColliderBox[],
   buffer: ColliderBox[],
 ): void {
-  collectNearbyColliders(minX, maxX, minZ, maxZ, colliders, buffer);
-  let write = 0;
-  for (let i = 0; i < buffer.length; i++) {
-    const b = buffer[i];
-    if (!isEnemyVisionBlocker(b)) continue;
-    if (b.maxY < minY || b.minY > maxY) continue;
-    buffer[write++] = b;
-  }
-  buffer.length = write;
+  collectVisionBlockersFast(minX, maxX, minY, maxY, minZ, maxZ, colliders, buffer);
 }
 
 function isSegmentClearCached(

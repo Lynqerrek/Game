@@ -279,7 +279,7 @@ export class CaughtSequenceController {
     // Attacker direction vector (player -> attacker)
     const adx = attackOriginX - this.startCamX;
     const adz = attackOriginZ - this.startCamZ;
-    const aDist = Math.hypot(adx, adz) || 1;
+    const aDist = Math.sqrt(adx * adx + adz * adz) || 1;
     const dirX = adx / aDist;
     const dirZ = adz / aDist;
 
@@ -406,7 +406,7 @@ export class CaughtSequenceController {
       const baseZ = THREE.MathUtils.lerp(attackOriginZ, this.proneTargetZ, dropEase);
       const pdx = baseX - this.startCamX;
       const pdz = baseZ - this.startCamZ;
-      const pDist = Math.hypot(pdx, pdz) || 1;
+      const pDist = Math.sqrt(pdx * pdx + pdz * pdz) || 1;
       const pDirX = pdx / pDist;
       const pDirZ = pdz / pDist;
       const lungeU = t >= 0.50 ? smooth01((t - 0.50) / 0.24) : 0;

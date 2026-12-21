@@ -82,7 +82,7 @@ export const DEFAULT_LIGHTING_CONFIG: Readonly<LightingConfig> = Object.freeze({
   shadowMapSize: 2048,
   shadowNear: 2,
   shadowFar: 55,
-  shadowExtent: 20,
+  shadowExtent: 16.5,
   shadowBias: -0.0005,
   shadowNormalBias: 0.02,
 });

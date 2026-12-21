@@ -24,7 +24,7 @@ function steerHorizontal(
 ): void {
   const dvX = wishVx - s.velX;
   const dvZ = wishVz - s.velZ;
-  const dvLen = Math.hypot(dvX, dvZ);
+  const dvLen = Math.sqrt(dvX * dvX + dvZ * dvZ);
   if (dvLen <= maxDelta || dvLen < 1e-6) {
     s.velX = wishVx;
     s.velZ = wishVz;

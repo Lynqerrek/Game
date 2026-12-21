@@ -45,6 +45,7 @@ export interface EnemyMeshHandle {
   setVisible: (visible: boolean) => void;
   setFovVisible: (visible: boolean) => void;
   setCulled?: (culled: boolean) => void;
+  setViewPosition?: (camX: number, camZ: number) => void;
   dispose: () => void;
 }
 
@@ -126,25 +127,25 @@ export function buildEnemyMesh(
 
   // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
   // in the center (white normally, red when hunting) and no haze bleeding onto the black.
-  const socketOuterGeom = new THREE.SphereGeometry(0.056, 14, 10);
+  const socketOuterGeom = new THREE.SphereGeometry(0.056, 10, 7);
   const socketOuterMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-  const socketRimGeom = new THREE.SphereGeometry(0.059, 14, 10);
+  const socketRimGeom = new THREE.SphereGeometry(0.059, 10, 7);
   const socketRimMat = new THREE.MeshBasicMaterial({ color: 0x020203 });
 
   // Small crisp center circle (~30% of eye width, matching real iris-to-sclera ratio)
-  const pupilHaloGeom = new THREE.SphereGeometry(0.0185, 10, 8);
+  const pupilHaloGeom = new THREE.SphereGeometry(0.0185, 8, 6);
   const pupilHaloMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0.12,
   });
-  const pupilOrbGeom = new THREE.SphereGeometry(0.017, 12, 8);
+  const pupilOrbGeom = new THREE.SphereGeometry(0.017, 10, 6);
   const pupilOrbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const pupilCoreGeom = new THREE.SphereGeometry(0.010, 10, 6);
+  const pupilCoreGeom = new THREE.SphereGeometry(0.010, 8, 5);
   const pupilCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const pupilGlintGeom = new THREE.SphereGeometry(0.0030, 6, 4);
+  const pupilGlintGeom = new THREE.SphereGeometry(0.0030, 4, 3);
   const pupilGlintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const scleraGlintGeom = new THREE.SphereGeometry(0.0044, 6, 4);
+  const scleraGlintGeom = new THREE.SphereGeometry(0.0044, 5, 3);
   const scleraGlintMat = new THREE.MeshBasicMaterial({
     color: 0xdbeafe,
     transparent: true,
@@ -168,8 +169,8 @@ export function buildEnemyMesh(
   const lidSeamMat = new THREE.MeshBasicMaterial({ color: 0x050507 });
   const upperLidGeom = new THREE.SphereGeometry(
     0.060,
-    12,
-    6,
+    10,
+    5,
     0.04,
     Math.PI - 0.08,
     0,
@@ -177,14 +178,14 @@ export function buildEnemyMesh(
   );
   const lowerLidGeom = new THREE.SphereGeometry(
     0.060,
-    12,
-    6,
+    10,
+    5,
     0.04,
     Math.PI - 0.08,
     Math.PI * 0.5,
     Math.PI * 0.5,
   );
-  const lidSeamGeom = new THREE.TorusGeometry(0.0603, 0.0015, 4, 12, Math.PI * 0.88);
+  const lidSeamGeom = new THREE.TorusGeometry(0.0603, 0.0015, 4, 10, Math.PI * 0.88);
 
   const eyeballPivots: THREE.Group[] = [];
   const pupilScales: THREE.Group[] = [];
@@ -235,9 +236,13 @@ export function buildEnemyMesh(
     const pivot = new THREE.Group();
     pivot.name = `EnemyEyeball_${i}`;
     pivot.position.set(0, 0, 0.006);
+    pivot.matrixAutoUpdate = false;
+    pivot.updateMatrix();
 
     const pupilScaleGroup = new THREE.Group();
     pupilScaleGroup.position.set(0, 0, 0.0405);
+    pupilScaleGroup.matrixAutoUpdate = false;
+    pupilScaleGroup.updateMatrix();
 
     // Razor-tight anti-aliased edge around the center circle (does not wash the black sclera)
     const halo = new THREE.Mesh(pupilHaloGeom, pupilHaloMat);
@@ -297,6 +302,8 @@ export function buildEnemyMesh(
 
     const upperLidPivot = new THREE.Group();
     upperLidPivot.name = `EnemyUpperLid_${i}`;
+    upperLidPivot.matrixAutoUpdate = false;
+    upperLidPivot.updateMatrix();
     const upperLid = new THREE.Mesh(upperLidGeom, eyelidMat);
     upperLid.castShadow = false;
     upperLid.receiveShadow = false;
@@ -318,6 +325,8 @@ export function buildEnemyMesh(
 
     const lowerLidPivot = new THREE.Group();
     lowerLidPivot.name = `EnemyLowerLid_${i}`;
+    lowerLidPivot.matrixAutoUpdate = false;
+    lowerLidPivot.updateMatrix();
     const lowerLid = new THREE.Mesh(lowerLidGeom, eyelidMat);
     lowerLid.castShadow = false;
     lowerLid.receiveShadow = false;
@@ -346,6 +355,8 @@ export function buildEnemyMesh(
   const fov = createEnemyFovCone(halfAngle, sightRange, FOV_COLOR_PATROL);
   const fovCone = fov.mesh;
   const fovMaterial = fov.material;
+  fovCone.matrixAutoUpdate = false;
+  fovCone.updateMatrix();
   root.add(fovCone);
 
   scene.add(root);
@@ -366,6 +377,12 @@ export function buildEnemyMesh(
   let explicitFovVisible = true;
   let isCulled = false;
   let detailDirty = true;
+  let eyesAllowed = true;
+  let eyesBackfaced = false;
+  let lastRootX = NaN;
+  let lastRootY = NaN;
+  let lastRootZ = NaN;
+  let lastRootYaw = NaN;
 
   const setFovRays: EnemyMeshHandle['setFovRays'] = (dists) => {
     fov.setRays(dists, lastScaleZ);
@@ -387,8 +404,14 @@ export function buildEnemyMesh(
     eyeTired = 0,
     eyeCanAttack = false,
   ) => {
-    root.position.set(x, y, z);
-    root.rotation.y = yaw;
+    if (x !== lastRootX || y !== lastRootY || z !== lastRootZ || yaw !== lastRootYaw) {
+      root.position.set(x, y, z);
+      root.rotation.y = yaw;
+      lastRootX = x;
+      lastRootY = y;
+      lastRootZ = z;
+      lastRootYaw = yaw;
+    }
     tremorPhase += 0.37;
 
     const safeYaw = Number.isFinite(eyeYawOffset) ? eyeYawOffset : 0;
@@ -401,9 +424,14 @@ export function buildEnemyMesh(
     const safeTired = Number.isFinite(eyeTired) ? eyeTired : 0;
 
     // Rotate monster pupils AND the visible FOV cone identically to match actual gaze direction
-    const showEyes = mood !== 'idle';
+    eyesAllowed = mood !== 'idle';
+    const showEyes = eyesAllowed && !eyesBackfaced;
     if (eyesGroup.visible !== showEyes) eyesGroup.visible = showEyes;
-    if (fovCone.rotation.y !== safeYaw) fovCone.rotation.y = safeYaw;
+    let fovDirty = false;
+    if (fovCone.rotation.y !== safeYaw) {
+      fovCone.rotation.y = safeYaw;
+      fovDirty = true;
+    }
     const clampedEyeYaw = THREE.MathUtils.clamp(safeYaw, -0.58, 0.58);
     const clampedEyePitch = THREE.MathUtils.clamp(safePitch, -0.40, 0.42);
     const blinkT = THREE.MathUtils.clamp(safeBlink, 0, 1);
@@ -422,7 +450,9 @@ export function buildEnemyMesh(
     lastScaleZ = 1 - downT * 0.12 + upT * 0.06;
     if (Math.abs(fovCone.scale.z - lastScaleZ) > 1e-4) {
       fovCone.scale.set(1, 1, lastScaleZ);
+      fovDirty = true;
     }
+    if (fovDirty) fovCone.updateMatrix();
 
     if (!isCulled) {
       // Keep the center circle naturally ROUND; contract down to a tense pinpoint near attack range
@@ -458,17 +488,29 @@ export function buildEnemyMesh(
         const vergence = -side * convT * 0.09;
         const nextEy = clampedEyeYaw - side * MOUNT_YAW + vergence;
         const ep = eyeballPivots[i];
-        if (Math.abs(ep.rotation.y - nextEy) > 1e-4) ep.rotation.y = nextEy;
-        if (Math.abs(ep.rotation.x - clampedEyePitch) > 1e-4) ep.rotation.x = clampedEyePitch;
+        let epDirty = false;
+        if (Math.abs(ep.rotation.y - nextEy) > 1e-4) {
+          ep.rotation.y = nextEy;
+          epDirty = true;
+        }
+        if (Math.abs(ep.rotation.x - clampedEyePitch) > 1e-4) {
+          ep.rotation.x = clampedEyePitch;
+          epDirty = true;
+        }
+        if (epDirty) ep.updateMatrix();
         if (ep.visible !== pupilVis) ep.visible = pupilVis;
 
         const ps = pupilScales[i];
+        let psDirty = false;
         if (Math.abs(ps.position.x - tx) > 1e-5 || Math.abs(ps.position.y - ty) > 1e-5) {
           ps.position.set(tx, ty, 0.0405);
+          psDirty = true;
         }
         if (Math.abs(ps.scale.x - sizeBase) > 1e-4) {
           ps.scale.set(sizeBase, sizeBase, 1);
+          psDirty = true;
         }
+        if (psDirty) ps.updateMatrix();
 
         const asymTilt = mood !== 'chase' && awarenessT > 0.08 ? side * awarenessT * 0.13 : 0;
         const upperOpen = THREE.MathUtils.clamp(
@@ -485,10 +527,21 @@ export function buildEnemyMesh(
         const nextLowerX = THREE.MathUtils.lerp(lowerOpen, -0.12, blinkT);
         const nextUpperZ = mood !== 'chase' ? side * awarenessT * 0.10 : 0;
         const ul = upperLids[i];
+        let ulDirty = false;
+        if (Math.abs(ul.rotation.x - nextUpperX) > 1e-4) {
+          ul.rotation.x = nextUpperX;
+          ulDirty = true;
+        }
+        if (Math.abs(ul.rotation.z - nextUpperZ) > 1e-4) {
+          ul.rotation.z = nextUpperZ;
+          ulDirty = true;
+        }
+        if (ulDirty) ul.updateMatrix();
         const ll = lowerLids[i];
-        if (Math.abs(ul.rotation.x - nextUpperX) > 1e-4) ul.rotation.x = nextUpperX;
-        if (Math.abs(ul.rotation.z - nextUpperZ) > 1e-4) ul.rotation.z = nextUpperZ;
-        if (Math.abs(ll.rotation.x - nextLowerX) > 1e-4) ll.rotation.x = nextLowerX;
+        if (Math.abs(ll.rotation.x - nextLowerX) > 1e-4) {
+          ll.rotation.x = nextLowerX;
+          ll.updateMatrix();
+        }
       }
     } else {
       detailDirty = true;
@@ -650,6 +703,7 @@ export function buildEnemyMesh(
         bean.rotation.set(0, 0, 0);
         bean.updateMatrix();
         eyesGroup.position.set(0, 1.44, 0.242);
+        eyesGroup.updateMatrix();
       }
       return;
     }
@@ -664,6 +718,7 @@ export function buildEnemyMesh(
     bean.rotation.set(angle, 0, 0);
     bean.updateMatrix();
     eyesGroup.position.set(0, headY + 0.08 * (1 - e), headZ + 0.242);
+    eyesGroup.updateMatrix();
     weapon.pivot.position.set(
       THREE.MathUtils.lerp(-0.34, -0.36, e),
       THREE.MathUtils.lerp(0.96, 0.14, e),
@@ -674,6 +729,7 @@ export function buildEnemyMesh(
       THREE.MathUtils.lerp(-0.14, -0.22, e),
       THREE.MathUtils.lerp(-0.32, -0.08, e),
     );
+    weapon.pivot.updateMatrix();
   };
 
   return {
@@ -695,6 +751,25 @@ export function buildEnemyMesh(
         isCulled = culled;
         if (!culled) detailDirty = true;
       }
+    },
+    setViewPosition: (camX: number, camZ: number) => {
+      if (proneActive || !root.visible) {
+        eyesBackfaced = false;
+      } else {
+        const dx = camX - root.position.x;
+        const dz = camZ - root.position.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > 0.25) {
+          const fwdX = Math.sin(root.rotation.y);
+          const fwdZ = Math.cos(root.rotation.y);
+          const dot = (fwdX * dx + fwdZ * dz) / Math.sqrt(distSq);
+          eyesBackfaced = dot < -0.35;
+        } else {
+          eyesBackfaced = false;
+        }
+      }
+      const showEyes = eyesAllowed && !eyesBackfaced;
+      if (eyesGroup.visible !== showEyes) eyesGroup.visible = showEyes;
     },
     dispose: () => {
       scene.remove(root);

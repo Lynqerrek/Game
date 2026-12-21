@@ -96,7 +96,7 @@ export class HeldViewModelAnimator {
       const sinYaw = Math.sin(state.yaw);
       const localRight = state.velX * cosYaw - state.velZ * sinYaw;
       const localFwd = -state.velX * sinYaw - state.velZ * cosYaw;
-      const horizSpeed = Math.hypot(state.velX, state.velZ);
+      const horizSpeed = Math.sqrt(state.velX * state.velX + state.velZ * state.velZ);
       const speedNorm = Math.min(1, horizSpeed / CONTROLLER_CONSTANTS.WALK_SPEED);
       const isCrouched = state.currentHeight < CONTROLLER_CONSTANTS.STAND_HEIGHT - 0.12;
       const squintWalkMul = THREE.MathUtils.lerp(1, 0.58, state.squintAlpha);

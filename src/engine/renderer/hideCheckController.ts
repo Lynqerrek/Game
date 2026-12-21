@@ -101,7 +101,7 @@ export class HideCheckController {
     if (isHideAnimating) {
       const dx = camera.position.x - snap.x;
       const dz = camera.position.z - snap.z;
-      const dist = Math.hypot(dx, dz);
+      const dist = Math.sqrt(dx * dx + dz * dz);
       let canSenseAngle = false;
       if (Math.abs(playerPose.feetY - snap.y) <= 1.8) {
         if (snap.state === 'chase' && dist <= 7.5) {
@@ -253,7 +253,9 @@ export class HideCheckController {
       return null;
     }
 
-    const distToStand = Math.hypot(spot.standX - snap.x, spot.standZ - snap.z);
+    const hdx = spot.standX - snap.x;
+    const hdz = spot.standZ - snap.z;
+    const distToStand = Math.sqrt(hdx * hdx + hdz * hdz);
     const engageRange = witnessedNow ? 2.05 : HIDE_ENGAGE_RANGE;
     if (!existing) {
       const frontDot = (snap.x - spot.standX) * spot.outX + (snap.z - spot.standZ) * spot.outZ;
@@ -317,7 +319,7 @@ export class HideCheckController {
     // Smooth ease-out creeping approach onto the front standing spot
     const toX = spot.standX - pose.x;
     const toZ = spot.standZ - pose.z;
-    const rem = Math.hypot(toX, toZ);
+    const rem = Math.sqrt(toX * toX + toZ * toZ);
     let speedNow = 0;
     if (rem > 0.035) {
       speedNow = Math.min(1.52, Math.max(0.28, rem * 3.0));
@@ -484,7 +486,7 @@ export class HideCheckController {
     }
     const dx = snap.x - leaving.x;
     const dz = snap.z - leaving.z;
-    const rem = Math.hypot(dx, dz);
+    const rem = Math.sqrt(dx * dx + dz * dz);
     const clearLow = hasLineOfSight3D(
       leaving.x,
       leaving.y + 0.35,

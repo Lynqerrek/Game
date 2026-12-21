@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export interface TrapSnapEvent {
   snapped: true;
@@ -17,12 +18,19 @@ interface TrapSmokeLayerState {
   points: THREE.Points;
   geometry: THREE.BufferGeometry;
   material: THREE.PointsMaterial;
+  posAttr: THREE.BufferAttribute;
   positions: Float32Array;
   velocities: Float32Array;
   life: number;
   duration: number;
   kind: 'core' | 'wisp';
   count: number;
+}
+
+interface FadeMatTriple {
+  iron: THREE.MeshStandardMaterial;
+  rust: THREE.MeshStandardMaterial;
+  tooth: THREE.MeshStandardMaterial;
 }
 
 interface BearTrapInstance {
@@ -42,7 +50,7 @@ interface BearTrapInstance {
   rearmTimer: number;
   fading: boolean;
   fadeTimer: number;
-  fadeMats: THREE.MeshStandardMaterial[] | null;
+  fadeMats: FadeMatTriple | null;
   baseGroupY: number;
 }
 
@@ -64,6 +72,7 @@ const SMOKE_CORE_COUNT = 38;
 const SMOKE_CORE_DURATION = 1.45;
 const SMOKE_WISP_COUNT = 26;
 const SMOKE_WISP_DURATION = 1.65;
+const JAW_TOOTH_COUNT = 7;
 
 function createDarkSmokeTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -91,28 +100,78 @@ function createDarkSmokeTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function buildJawTeethGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const zSign = side === -1 ? -1 : 1;
+  const r = 0.245;
+  for (let i = 0; i < JAW_TOOTH_COUNT; i++) {
+    const u = (i + 0.5) / JAW_TOOTH_COUNT;
+    const angle = u * Math.PI;
+    const g = new THREE.ConeGeometry(0.016, 0.055, 5);
+    g.translate(Math.cos(angle) * r, 0.036, Math.sin(angle) * r * zSign);
+    parts.push(g);
+  }
+  const merged = mergeGeometries(parts, false);
+  for (let i = 0; i < parts.length; i++) parts[i].dispose();
+  if (!merged) {
+    throw new Error('Failed to merge bear trap jaw teeth geometry');
+  }
+  return merged;
+}
+
+function buildStaticRustGeometry(): THREE.BufferGeometry {
+  const springBar = new THREE.BoxGeometry(0.7, 0.024, 0.065);
+  springBar.translate(0, 0.012, 0);
+
+  const hingeLeft = new THREE.CylinderGeometry(0.026, 0.026, 0.08, 8);
+  hingeLeft.rotateZ(Math.PI / 2);
+  hingeLeft.translate(-0.255, 0.028, 0);
+
+  const hingeRight = new THREE.CylinderGeometry(0.026, 0.026, 0.08, 8);
+  hingeRight.rotateZ(Math.PI / 2);
+  hingeRight.translate(0.255, 0.028, 0);
+
+  const merged = mergeGeometries([springBar, hingeLeft, hingeRight], false);
+  springBar.dispose();
+  hingeLeft.dispose();
+  hingeRight.dispose();
+  if (!merged) {
+    throw new Error('Failed to merge bear trap static rust geometry');
+  }
+  return merged;
+}
+
 /**
  * Manages 3D iron bear traps placed by the AI.
  * Stepping on one silently roots the player. Spam click (or rapidly tap the
  * remove/interact key) from any angle to pry the jaws open—only struggling
  * alerts the AI. On release, thick billowing black smoke engulfs the model
  * and makes it disappear completely.
+ *
+ * Uses batched geometries (7 draw calls per trap instead of 21) and pools
+ * smoke layers + fade materials so trap despawns allocate zero GPU resources.
  */
 export class BearTrapManager {
   private readonly scene: THREE.Scene;
   private readonly traps: BearTrapInstance[] = [];
   private readonly smokeLayers: TrapSmokeLayerState[] = [];
+  private readonly coreSmokePool: TrapSmokeLayerState[] = [];
+  private readonly wispSmokePool: TrapSmokeLayerState[] = [];
+  private readonly fadeMatPool: FadeMatTriple[] = [];
+
   private readonly ironMat: THREE.MeshStandardMaterial;
   private readonly rustMat: THREE.MeshStandardMaterial;
   private readonly toothMat: THREE.MeshStandardMaterial;
   private readonly particleTex: THREE.CanvasTexture | null;
+
   private readonly sharedGeos: THREE.BufferGeometry[] = [];
-  private readonly baseGeo: THREE.TorusGeometry;
+  private readonly baseGeo: THREE.BufferGeometry;
+  private readonly staticRustGeo: THREE.BufferGeometry;
   private readonly panGeo: THREE.CylinderGeometry;
-  private readonly jawGeo: THREE.TorusGeometry;
-  private readonly toothGeo: THREE.ConeGeometry;
-  private readonly springBarGeo: THREE.BoxGeometry;
-  private readonly hingeGeo: THREE.CylinderGeometry;
+  private readonly jawLeftGeo: THREE.BufferGeometry;
+  private readonly jawRightGeo: THREE.BufferGeometry;
+  private readonly teethLeftGeo: THREE.BufferGeometry;
+  private readonly teethRightGeo: THREE.BufferGeometry;
 
   private clock = 0;
   private activeTrap: BearTrapInstance | null = null;
@@ -142,24 +201,29 @@ export class BearTrapManager {
 
     this.baseGeo = new THREE.TorusGeometry(0.27, 0.022, 6, 16);
     this.baseGeo.rotateX(Math.PI / 2);
+    this.baseGeo.translate(0, 0.018, 0);
+
+    this.staticRustGeo = buildStaticRustGeometry();
 
     this.panGeo = new THREE.CylinderGeometry(0.11, 0.125, 0.024, 12);
 
-    this.jawGeo = new THREE.TorusGeometry(0.245, 0.018, 6, 14, Math.PI);
-    this.jawGeo.rotateX(Math.PI / 2);
+    this.jawRightGeo = new THREE.TorusGeometry(0.245, 0.018, 6, 14, Math.PI);
+    this.jawRightGeo.rotateX(Math.PI / 2);
 
-    this.toothGeo = new THREE.ConeGeometry(0.016, 0.055, 5);
-    this.springBarGeo = new THREE.BoxGeometry(0.7, 0.024, 0.065);
-    this.hingeGeo = new THREE.CylinderGeometry(0.026, 0.026, 0.08, 8);
-    this.hingeGeo.rotateZ(Math.PI / 2);
+    this.jawLeftGeo = this.jawRightGeo.clone();
+    this.jawLeftGeo.rotateY(Math.PI);
+
+    this.teethLeftGeo = buildJawTeethGeometry(-1);
+    this.teethRightGeo = buildJawTeethGeometry(1);
 
     this.sharedGeos.push(
       this.baseGeo,
+      this.staticRustGeo,
       this.panGeo,
-      this.jawGeo,
-      this.toothGeo,
-      this.springBarGeo,
-      this.hingeGeo
+      this.jawLeftGeo,
+      this.jawRightGeo,
+      this.teethLeftGeo,
+      this.teethRightGeo,
     );
   }
 
@@ -219,6 +283,7 @@ export class BearTrapManager {
         t.armed = false;
         t.targetJawAngle = JAW_CLOSED_ANGLE;
         t.pan.position.y = 0.008;
+        t.pan.updateMatrix();
         t.rearmTimer = 0;
         return { snapped: true, x: t.x, y: t.y, z: t.z };
       }
@@ -279,37 +344,25 @@ export class BearTrapManager {
     group.rotation.y = ((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1) * Math.PI * 2;
 
     const base = new THREE.Mesh(this.baseGeo, this.ironMat);
-    base.position.y = 0.018;
     base.receiveShadow = true;
     base.castShadow = false;
     base.matrixAutoUpdate = false;
     base.updateMatrix();
     group.add(base);
 
-    const springBar = new THREE.Mesh(this.springBarGeo, this.rustMat);
-    springBar.position.y = 0.012;
-    springBar.receiveShadow = true;
-    springBar.castShadow = false;
-    springBar.matrixAutoUpdate = false;
-    springBar.updateMatrix();
-    group.add(springBar);
-
-    const hingeLeft = new THREE.Mesh(this.hingeGeo, this.rustMat);
-    hingeLeft.position.set(-0.255, 0.028, 0);
-    hingeLeft.matrixAutoUpdate = false;
-    hingeLeft.updateMatrix();
-    group.add(hingeLeft);
-
-    const hingeRight = new THREE.Mesh(this.hingeGeo, this.rustMat);
-    hingeRight.position.set(0.255, 0.028, 0);
-    hingeRight.matrixAutoUpdate = false;
-    hingeRight.updateMatrix();
-    group.add(hingeRight);
+    const staticRust = new THREE.Mesh(this.staticRustGeo, this.rustMat);
+    staticRust.receiveShadow = true;
+    staticRust.castShadow = false;
+    staticRust.matrixAutoUpdate = false;
+    staticRust.updateMatrix();
+    group.add(staticRust);
 
     const pan = new THREE.Mesh(this.panGeo, this.rustMat);
     pan.position.y = 0.022;
     pan.receiveShadow = true;
     pan.castShadow = false;
+    pan.matrixAutoUpdate = false;
+    pan.updateMatrix();
     group.add(pan);
 
     const jawLeft = this.buildJawHalf(-1);
@@ -344,31 +397,50 @@ export class BearTrapManager {
   private buildJawHalf(side: -1 | 1): THREE.Group {
     const pivot = new THREE.Group();
     pivot.position.set(0, 0.028, 0);
+    pivot.matrixAutoUpdate = false;
+    pivot.updateMatrix();
 
-    const arc = new THREE.Mesh(this.jawGeo, this.ironMat);
-    arc.rotation.y = side === -1 ? Math.PI : 0;
+    const arc = new THREE.Mesh(side === -1 ? this.jawLeftGeo : this.jawRightGeo, this.ironMat);
     arc.receiveShadow = true;
     arc.castShadow = false;
     arc.matrixAutoUpdate = false;
     arc.updateMatrix();
     pivot.add(arc);
 
-    // Serrated teeth pointing upward along the jaw rim.
-    const toothCount = 7;
-    for (let i = 0; i < toothCount; i++) {
-      const u = (i + 0.5) / toothCount;
-      const angle = u * Math.PI;
-      const r = 0.245;
-      const tx = Math.cos(angle) * r;
-      const tz = Math.sin(angle) * r * (side === -1 ? -1 : 1);
-      const tooth = new THREE.Mesh(this.toothGeo, this.toothMat);
-      tooth.position.set(tx, 0.036, tz);
-      tooth.matrixAutoUpdate = false;
-      tooth.updateMatrix();
-      pivot.add(tooth);
-    }
+    const teeth = new THREE.Mesh(side === -1 ? this.teethLeftGeo : this.teethRightGeo, this.toothMat);
+    teeth.castShadow = false;
+    teeth.receiveShadow = false;
+    teeth.matrixAutoUpdate = false;
+    teeth.updateMatrix();
+    pivot.add(teeth);
 
     return pivot;
+  }
+
+  private acquireFadeMats(): FadeMatTriple {
+    const reused = this.fadeMatPool.pop();
+    if (reused) {
+      reused.iron.opacity = 1;
+      reused.rust.opacity = 1;
+      reused.tooth.opacity = 1;
+      return reused;
+    }
+    const iron = this.ironMat.clone();
+    const rust = this.rustMat.clone();
+    const tooth = this.toothMat.clone();
+    iron.transparent = true;
+    rust.transparent = true;
+    tooth.transparent = true;
+    iron.depthWrite = false;
+    rust.depthWrite = false;
+    tooth.depthWrite = false;
+    return { iron, rust, tooth };
+  }
+
+  private releaseFadeMats(trap: BearTrapInstance): void {
+    if (!trap.fadeMats) return;
+    this.fadeMatPool.push(trap.fadeMats);
+    trap.fadeMats = null;
   }
 
   private beginTrapFade(trap: BearTrapInstance): void {
@@ -377,33 +449,18 @@ export class BearTrapManager {
     trap.armed = false;
     trap.fadeTimer = 0;
 
-    // Clone materials per fading trap so active traps stay completely opaque.
-    const fadeIron = this.ironMat.clone();
-    const fadeRust = this.rustMat.clone();
-    const fadeTooth = this.toothMat.clone();
-    fadeIron.transparent = true;
-    fadeRust.transparent = true;
-    fadeTooth.transparent = true;
-    fadeIron.depthWrite = false;
-    fadeRust.depthWrite = false;
-    fadeTooth.depthWrite = false;
-
-    const map = new Map<THREE.Material, THREE.Material>([
-      [this.ironMat, fadeIron],
-      [this.rustMat, fadeRust],
-      [this.toothMat, fadeTooth],
-    ]);
-
+    const fadeMats = this.acquireFadeMats();
     // Mark fading traps non-occluding so the glow pass drops them once transparent.
     trap.group.userData.noGlowOcclude = true;
     trap.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.userData.noGlowOcclude = true;
-        const replacement = map.get(obj.material as THREE.Material);
-        if (replacement) obj.material = replacement;
+        if (obj.material === this.ironMat) obj.material = fadeMats.iron;
+        else if (obj.material === this.rustMat) obj.material = fadeMats.rust;
+        else if (obj.material === this.toothMat) obj.material = fadeMats.tooth;
       }
     });
-    trap.fadeMats = [fadeIron, fadeRust, fadeTooth];
+    trap.fadeMats = fadeMats;
 
     this.spawnBlackSmoke(trap.x, trap.y + 0.04, trap.z);
   }
@@ -413,47 +470,18 @@ export class BearTrapManager {
     this.spawnSmokeLayer(x, y + 0.06, z, SMOKE_WISP_COUNT, SMOKE_WISP_DURATION, 'wisp');
   }
 
-  private spawnSmokeLayer(
-    x: number,
-    y: number,
-    z: number,
-    count: number,
-    duration: number,
-    kind: 'core' | 'wisp',
-  ): void {
+  private acquireSmokeLayer(count: number, kind: 'core' | 'wisp'): TrapSmokeLayerState {
+    const pool = kind === 'core' ? this.coreSmokePool : this.wispSmokePool;
+    const reused = pool.pop();
+    if (reused) return reused;
+
     const positions = new Float32Array(count * 3);
     const velocities = new Float32Array(count * 3);
-
-    for (let i = 0; i < count; i++) {
-      const i3 = i * 3;
-      const angle = Math.random() * Math.PI * 2;
-      if (kind === 'core') {
-        // Dense blanket concentrated tightly over the entire trap model
-        const radius = Math.random() * 0.34;
-        positions[i3] = x + Math.cos(angle) * radius;
-        positions[i3 + 1] = y + Math.random() * 0.22;
-        positions[i3 + 2] = z + Math.sin(angle) * radius;
-
-        const outSpeed = 0.08 + Math.random() * 0.28;
-        velocities[i3] = Math.cos(angle) * outSpeed;
-        velocities[i3 + 1] = 0.18 + Math.random() * 0.34;
-        velocities[i3 + 2] = Math.sin(angle) * outSpeed;
-      } else {
-        // Lighter curling dark soot wisps rising around the smoke cloud
-        const radius = Math.random() * 0.42;
-        positions[i3] = x + Math.cos(angle) * radius;
-        positions[i3 + 1] = y + Math.random() * 0.16;
-        positions[i3 + 2] = z + Math.sin(angle) * radius;
-
-        const outSpeed = 0.28 + Math.random() * 0.62;
-        velocities[i3] = Math.cos(angle) * outSpeed;
-        velocities[i3 + 1] = 0.48 + Math.random() * 0.92;
-        velocities[i3 + 2] = Math.sin(angle) * outSpeed;
-      }
-    }
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
 
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('position', posAttr);
 
     const material = new THREE.PointsMaterial({
       color: kind === 'core' ? 0x020203 : 0x09090b,
@@ -470,57 +498,106 @@ export class BearTrapManager {
     points.renderOrder = kind === 'core' ? 4 : 5;
     points.userData.noGlowOcclude = true;
     points.frustumCulled = false;
-    this.scene.add(points);
 
-    this.smokeLayers.push({
+    return {
       points,
       geometry,
       material,
+      posAttr,
       positions,
       velocities,
       life: 0,
-      duration,
+      duration: kind === 'core' ? SMOKE_CORE_DURATION : SMOKE_WISP_DURATION,
       kind,
       count,
-    });
+    };
   }
 
-  private disposeTrapFadeMats(trap: BearTrapInstance): void {
-    if (!trap.fadeMats) return;
-    for (let i = 0; i < trap.fadeMats.length; i++) {
-      trap.fadeMats[i].dispose();
+  private spawnSmokeLayer(
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    duration: number,
+    kind: 'core' | 'wisp',
+  ): void {
+    const layer = this.acquireSmokeLayer(count, kind);
+    const { positions, velocities } = layer;
+    layer.life = 0;
+    layer.duration = duration;
+    layer.material.size = kind === 'core' ? 0.56 : 0.24;
+    layer.material.opacity = kind === 'core' ? 0.98 : 0.85;
+
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const angle = Math.random() * Math.PI * 2;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      if (kind === 'core') {
+        // Dense blanket concentrated tightly over the entire trap model
+        const radius = Math.random() * 0.34;
+        positions[i3] = x + cosA * radius;
+        positions[i3 + 1] = y + Math.random() * 0.22;
+        positions[i3 + 2] = z + sinA * radius;
+
+        const outSpeed = 0.08 + Math.random() * 0.28;
+        velocities[i3] = cosA * outSpeed;
+        velocities[i3 + 1] = 0.18 + Math.random() * 0.34;
+        velocities[i3 + 2] = sinA * outSpeed;
+      } else {
+        // Lighter curling dark soot wisps rising around the smoke cloud
+        const radius = Math.random() * 0.42;
+        positions[i3] = x + cosA * radius;
+        positions[i3 + 1] = y + Math.random() * 0.16;
+        positions[i3 + 2] = z + sinA * radius;
+
+        const outSpeed = 0.28 + Math.random() * 0.62;
+        velocities[i3] = cosA * outSpeed;
+        velocities[i3 + 1] = 0.48 + Math.random() * 0.92;
+        velocities[i3 + 2] = sinA * outSpeed;
+      }
     }
-    trap.fadeMats = null;
+
+    layer.posAttr.needsUpdate = true;
+    this.scene.add(layer.points);
+    this.smokeLayers.push(layer);
   }
 
   private updateParticles(dt: number): void {
+    const coreDrag = Math.exp(-1.8 * dt);
+    const wispDrag = Math.exp(-2.2 * dt);
+    const dampY = 1 - dt * 0.35;
+
     for (let i = this.smokeLayers.length - 1; i >= 0; i--) {
       const b = this.smokeLayers[i];
       b.life += dt;
       if (b.life >= b.duration) {
         this.scene.remove(b.points);
-        b.geometry.dispose();
-        b.material.dispose();
+        if (b.kind === 'core') this.coreSmokePool.push(b);
+        else this.wispSmokePool.push(b);
         this.smokeLayers.splice(i, 1);
         continue;
       }
 
       const t = b.life / b.duration;
-      const drag = Math.exp((b.kind === 'core' ? -1.8 : -2.2) * dt);
+      const isCore = b.kind === 'core';
+      const drag = isCore ? coreDrag : wispDrag;
+      const lift = (isCore ? 0.04 : 0.09) * dt;
+      const pos = b.positions;
+      const vel = b.velocities;
       for (let p = 0; p < b.count; p++) {
         const p3 = p * 3;
-        b.positions[p3] += b.velocities[p3] * dt;
-        b.positions[p3 + 1] += b.velocities[p3 + 1] * dt;
-        b.positions[p3 + 2] += b.velocities[p3 + 2] * dt;
+        pos[p3] += vel[p3] * dt;
+        pos[p3 + 1] += vel[p3 + 1] * dt;
+        pos[p3 + 2] += vel[p3 + 2] * dt;
 
-        b.velocities[p3] *= drag;
-        b.velocities[p3 + 2] *= drag;
-        b.velocities[p3 + 1] =
-          b.velocities[p3 + 1] * (1 - dt * 0.35) + (b.kind === 'core' ? 0.04 : 0.09) * dt;
+        vel[p3] *= drag;
+        vel[p3 + 2] *= drag;
+        vel[p3 + 1] = vel[p3 + 1] * dampY + lift;
       }
-      (b.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      b.posAttr.needsUpdate = true;
 
-      if (b.kind === 'core') {
+      if (isCore) {
         // Hold opaque coverage firmly over the disappearing trap model, then billow away
         const rampIn = Math.min(1, b.life / 0.09);
         const fadeOut =
@@ -547,12 +624,14 @@ export class BearTrapManager {
     playerZ: number,
     isHidden: boolean,
     isVaultingOrClimbing: boolean,
-    removeTapCount: number
+    removeTapCount: number,
   ): { snapped: TrapSnapEvent | null; struggled: TrapStruggleEvent | null; freed: boolean } {
     const safeDt = Math.min(Math.max(dt, 0), 0.1);
     this.clock += safeDt;
 
-    this.updateParticles(safeDt);
+    if (this.smokeLayers.length > 0) {
+      this.updateParticles(safeDt);
+    }
 
     let snapped: TrapSnapEvent | null = null;
     let struggled: TrapStruggleEvent | null = null;
@@ -571,16 +650,16 @@ export class BearTrapManager {
             : Math.min(1, (t.fadeTimer - TRAP_HIDE_START) / hideSpan);
         const alpha = (1 - p) * (1 - p);
         if (t.fadeMats) {
-          for (let m = 0; m < t.fadeMats.length; m++) {
-            t.fadeMats[m].opacity = alpha;
-          }
+          t.fadeMats.iron.opacity = alpha;
+          t.fadeMats.rust.opacity = alpha;
+          t.fadeMats.tooth.opacity = alpha;
         }
         t.group.position.y = t.baseGroupY - p * 0.02;
         const s = 1 - p * 0.14;
         t.group.scale.set(s, s, s);
         t.group.updateMatrix();
         if (t.fadeTimer >= TRAP_HIDE_END) {
-          this.disposeTrapFadeMats(t);
+          this.releaseFadeMats(t);
           this.scene.remove(t.group);
           this.traps.splice(i, 1);
         }
@@ -593,6 +672,8 @@ export class BearTrapManager {
         t.jawAngle += (t.targetJawAngle - t.jawAngle) * Math.min(1, safeDt * rate);
         t.jawLeft.rotation.x = t.jawAngle;
         t.jawRight.rotation.x = -t.jawAngle;
+        t.jawLeft.updateMatrix();
+        t.jawRight.updateMatrix();
       }
 
       if (t.armed) {
@@ -623,6 +704,7 @@ export class BearTrapManager {
           t.armed = false;
           t.targetJawAngle = JAW_CLOSED_ANGLE;
           t.pan.position.y = 0.008;
+          t.pan.updateMatrix();
           t.rearmTimer = 0;
           this.activeTrap = t;
           this.escapeProgress = 0;
@@ -680,19 +762,37 @@ export class BearTrapManager {
     this.beginFadeAndRelease();
   }
 
+  private disposeSmokeLayer(layer: TrapSmokeLayerState): void {
+    layer.geometry.dispose();
+    layer.material.dispose();
+  }
+
   public dispose(): void {
     for (let i = 0; i < this.traps.length; i++) {
-      this.disposeTrapFadeMats(this.traps[i]);
+      this.releaseFadeMats(this.traps[i]);
       this.scene.remove(this.traps[i].group);
     }
     this.traps.length = 0;
     for (let i = 0; i < this.smokeLayers.length; i++) {
-      const b = this.smokeLayers[i];
-      this.scene.remove(b.points);
-      b.geometry.dispose();
-      b.material.dispose();
+      this.scene.remove(this.smokeLayers[i].points);
+      this.disposeSmokeLayer(this.smokeLayers[i]);
     }
     this.smokeLayers.length = 0;
+    for (let i = 0; i < this.coreSmokePool.length; i++) {
+      this.disposeSmokeLayer(this.coreSmokePool[i]);
+    }
+    this.coreSmokePool.length = 0;
+    for (let i = 0; i < this.wispSmokePool.length; i++) {
+      this.disposeSmokeLayer(this.wispSmokePool[i]);
+    }
+    this.wispSmokePool.length = 0;
+    for (let i = 0; i < this.fadeMatPool.length; i++) {
+      const m = this.fadeMatPool[i];
+      m.iron.dispose();
+      m.rust.dispose();
+      m.tooth.dispose();
+    }
+    this.fadeMatPool.length = 0;
     this.activeTrap = null;
     this.escapeProgress = 0;
     this.timeSinceLastTap = 10;

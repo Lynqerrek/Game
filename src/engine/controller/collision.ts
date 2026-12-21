@@ -164,6 +164,90 @@ export function collectNearbyColliders(
   }
 }
 
+export function collectVisionBlockersFast(
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  allColliders: ColliderBox[],
+  out: ColliderBox[],
+): void {
+  out.length = 0;
+  const len = allColliders.length;
+  if (len === 0) return;
+
+  if (len < GRID_THRESHOLD) {
+    for (let i = 0; i < len; i++) {
+      const b = allColliders[i];
+      if (
+        b.disabled ||
+        b.collisionMask === 'item' ||
+        b.maxY < minY ||
+        b.minY > maxY ||
+        b.maxX < minX ||
+        b.minX > maxX ||
+        b.maxZ < minZ ||
+        b.minZ > maxZ
+      ) {
+        continue;
+      }
+      out.push(b);
+    }
+    return;
+  }
+
+  let grid = gridCaches.get(allColliders);
+  if (!grid || grid.length !== len) {
+    grid = buildColliderGrid(allColliders);
+    gridCaches.set(allColliders, grid);
+  }
+
+  const x0 = Math.max(0, Math.floor(minX * INV_CELL_SIZE) - grid.minCx);
+  const x1 = Math.min(grid.cols - 1, Math.floor(maxX * INV_CELL_SIZE) - grid.minCx);
+  const z0 = Math.max(0, Math.floor(minZ * INV_CELL_SIZE) - grid.minCz);
+  const z1 = Math.min(grid.rows - 1, Math.floor(maxZ * INV_CELL_SIZE) - grid.minCz);
+  if (x0 > x1 || z0 > z1) return;
+
+  let stamp = grid.stamp + 1;
+  if (stamp >= 0x7fffffff) {
+    grid.seenStamp.fill(0);
+    stamp = 1;
+  }
+  grid.stamp = stamp;
+  const seen = grid.seenStamp;
+  const cells = grid.cells;
+  const cols = grid.cols;
+
+  for (let rz = z0; rz <= z1; rz++) {
+    const rowOffset = rz * cols;
+    for (let cx = x0; cx <= x1; cx++) {
+      const bucket = cells[rowOffset + cx];
+      if (!bucket) continue;
+      for (let k = 0; k < bucket.length; k++) {
+        const idx = bucket[k];
+        if (seen[idx] === stamp) continue;
+        seen[idx] = stamp;
+        const b = allColliders[idx];
+        if (
+          b.disabled ||
+          b.collisionMask === 'item' ||
+          b.maxY < minY ||
+          b.minY > maxY ||
+          b.maxX < minX ||
+          b.minX > maxX ||
+          b.maxZ < minZ ||
+          b.minZ > maxZ
+        ) {
+          continue;
+        }
+        out.push(b);
+      }
+    }
+  }
+}
+
 const scratchNearby: ColliderBox[] = [];
 const scratchFitNearby: ColliderBox[] = [];
 

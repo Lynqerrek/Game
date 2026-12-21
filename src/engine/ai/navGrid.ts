@@ -48,6 +48,8 @@ export class EnemyNavGrid {
   private readonly closedStamp: Uint32Array;
   private readonly openHeap: Int32Array;
   private readonly heapPos: Int32Array;
+  private readonly cellC: Uint16Array;
+  private readonly cellR: Uint16Array;
   private searchId = 1;
   private heapSize = 0;
 
@@ -95,6 +97,16 @@ export class EnemyNavGrid {
     this.openHeap = new Int32Array(this.total);
     this.heapPos = new Int32Array(this.total);
     this.heapPos.fill(-1);
+
+    this.cellC = new Uint16Array(this.layerSize);
+    this.cellR = new Uint16Array(this.layerSize);
+    for (let r = 0; r < this.rows; r++) {
+      const rowOff = r * this.cols;
+      for (let c = 0; c < this.cols; c++) {
+        this.cellC[rowOff + c] = c;
+        this.cellR[rowOff + c] = r;
+      }
+    }
   }
 
   public getDynamicHash(): number {
@@ -392,7 +404,9 @@ export class EnemyNavGrid {
     by: number,
     pad: number,
   ): boolean {
-    const dist = Math.hypot(bx - ax, bz - az);
+    const ddx = bx - ax;
+    const ddz = bz - az;
+    const dist = Math.sqrt(ddx * ddx + ddz * ddz);
     const stepLen = this.cellSize * 0.65;
     const steps = Math.max(2, Math.ceil(dist / stepLen));
     let curY = ay;
@@ -508,9 +522,13 @@ export class EnemyNavGrid {
     if (startIdx < 0 || goalIdx < 0) return false;
 
     const ls = this.layerSize;
+    const cols = this.cols;
+    const rows = this.rows;
+    const cellC = this.cellC;
+    const cellR = this.cellR;
     const goalCell = goalIdx >= ls ? goalIdx - ls : goalIdx;
-    const goalC = goalCell % this.cols;
-    const goalR = (goalCell - goalC) / this.cols;
+    const goalC = cellC[goalCell];
+    const goalR = cellR[goalCell];
 
     if (startIdx === goalIdx) {
       outPath.push({ x: this.cellCenterX(goalC), z: this.cellCenterZ(goalR) });
@@ -518,8 +536,8 @@ export class EnemyNavGrid {
     }
 
     const startCell = startIdx >= ls ? startIdx - ls : startIdx;
-    const startC = startCell % this.cols;
-    const startR = (startCell - startC) / this.cols;
+    const startC = cellC[startCell];
+    const startR = cellR[startCell];
     const pad = this.config.radius + this.config.navAgentMargin;
 
     // Fast path: unobstructed straight flat corridor OR straight staircase skips A* completely
@@ -562,7 +580,16 @@ export class EnemyNavGrid {
     let found = false;
     const maxExpansions = 12000;
     let expansions = 0;
-    const maxLayer = this.hasElevatedLayer ? 1 : 0;
+    const hasElev = this.hasElevatedLayer;
+    const maxLayer = hasElev ? 1 : 0;
+    const walkable = this.walkable;
+    const surfaceY = this.surfaceY;
+    const clearance = this.clearance;
+    const closedStamp = this.closedStamp;
+    const stamp = this.stamp;
+    const gScore = this.gScore;
+    const fScore = this.fScore;
+    const cameFrom = this.cameFrom;
 
     while (this.heapSize > 0 && expansions < maxExpansions) {
       const cur = this.heapPop();
@@ -571,75 +598,114 @@ export class EnemyNavGrid {
         bestIdx = cur;
         break;
       }
-      this.closedStamp[cur] = sid;
+      closedStamp[cur] = sid;
       expansions++;
 
       const curCell = cur >= ls ? cur - ls : cur;
-      const curC = curCell % this.cols;
-      const curR = (curCell - curC) / this.cols;
-      const curG = this.gScore[cur];
-      const curH = this.surfaceY[cur];
+      const curC = cellC[curCell];
+      const curR = cellR[curCell];
+      const curG = gScore[cur];
+      const curH = surfaceY[cur];
+      const parent = cameFrom[cur];
+      let pDx = 999;
+      let pDz = 999;
+      if (parent !== -1) {
+        const pCell = parent >= ls ? parent - ls : parent;
+        pDx = curC - cellC[pCell];
+        pDz = curR - cellR[pCell];
+      }
 
       for (let d = 0; d < 8; d++) {
-        const nc = curC + DIRS_X[d];
-        const nr = curR + DIRS_Z[d];
-        if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) continue;
-        const nBase = nr * this.cols + nc;
+        const dx = DIRS_X[d];
+        const dz = DIRS_Z[d];
+        const nc = curC + dx;
+        const nr = curR + dz;
+        if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+        const nBase = nr * cols + nc;
+        const turnPenalty = pDx !== dx || pDz !== dz ? (parent !== -1 ? 0.05 : 0) : 0;
+        const stepCost = DIRS_COST[d] + turnPenalty;
 
-        for (let nl = 0; nl <= maxLayer; nl++) {
-          const ni = nl * ls + nBase;
-          if (this.walkable[ni] === 0) continue;
-          if (this.closedStamp[ni] === sid) continue;
-
-          const nh = this.surfaceY[ni];
+        if (!hasElev) {
+          const ni = nBase;
+          if (walkable[ni] === 0 || closedStamp[ni] === sid) continue;
+          const nh = surfaceY[ni];
           const dyAbs = Math.abs(nh - curH);
           if (dyAbs > STEP_EDGE_TOLERANCE) continue;
 
           if (d >= 4) {
+            const adj1 = curR * cols + nc;
+            const adj2 = nr * cols + curC;
             if (
-              !this.hasCompatibleNode(curR * this.cols + nc, curH, maxLayer) ||
-              !this.hasCompatibleNode(nr * this.cols + curC, curH, maxLayer)
+              walkable[adj1] !== 1 ||
+              Math.abs(surfaceY[adj1] - curH) > STEP_EDGE_TOLERANCE ||
+              walkable[adj2] !== 1 ||
+              Math.abs(surfaceY[adj2] - curH) > STEP_EDGE_TOLERANCE
             ) {
               continue;
             }
           }
 
-          // Strongly favor open centers over wall/stair-edge cells, and soften penalty on low 0.24m
-          // bottom steps so side-entry onto stairs is smooth while upper steps stay centered.
-          const clr = this.clearance[ni];
+          const clr = clearance[ni];
           const isLowStep = nh <= 0.28 && curH <= 0.28;
           const edgePenalty =
             clr <= 1 ? (isLowStep ? 0.35 : 1.15) : clr === 2 ? (isLowStep ? 0.12 : 0.30) : clr === 3 ? 0.06 : 0;
-          const dyPenalty = dyAbs * 0.45;
-          // Small heading-change penalty eliminates needless zig-zags in open rooms and staircases
-          let turnPenalty = 0;
-          const parent = this.cameFrom[cur];
-          if (parent !== -1) {
-            const pCell = parent >= ls ? parent - ls : parent;
-            const pC = pCell % this.cols;
-            const pR = (pCell - pC) / this.cols;
-            const pdx = curC - pC;
-            const pdz = curR - pR;
-            if (pdx !== DIRS_X[d] || pdz !== DIRS_Z[d]) {
-              turnPenalty = 0.05;
-            }
-          }
-          const tentativeG = curG + DIRS_COST[d] + dyPenalty + edgePenalty + turnPenalty;
+          const tentativeG = curG + stepCost + dyAbs * 0.45 + edgePenalty;
 
-          if (this.stamp[ni] !== sid || tentativeG < this.gScore[ni]) {
-            this.cameFrom[ni] = cur;
-            this.gScore[ni] = tentativeG;
+          if (stamp[ni] !== sid || tentativeG < gScore[ni]) {
+            cameFrom[ni] = cur;
+            gScore[ni] = tentativeG;
             const h = octileHeuristic(nc, nr, goalC, goalR) * 1.04 + Math.abs(targetH - nh) * 1.5;
-            this.fScore[ni] = tentativeG + h;
+            fScore[ni] = tentativeG + h;
             if (h < bestH) {
               bestH = h;
               bestIdx = ni;
             }
-            if (this.stamp[ni] !== sid) {
-              this.stamp[ni] = sid;
+            if (stamp[ni] !== sid) {
+              stamp[ni] = sid;
               this.heapPush(ni);
             } else {
               this.heapSiftUp(this.heapPos[ni]);
+            }
+          }
+        } else {
+          for (let nl = 0; nl <= maxLayer; nl++) {
+            const ni = nl * ls + nBase;
+            if (walkable[ni] === 0 || closedStamp[ni] === sid) continue;
+
+            const nh = surfaceY[ni];
+            const dyAbs = Math.abs(nh - curH);
+            if (dyAbs > STEP_EDGE_TOLERANCE) continue;
+
+            if (d >= 4) {
+              if (
+                !this.hasCompatibleNode(curR * cols + nc, curH, maxLayer) ||
+                !this.hasCompatibleNode(nr * cols + curC, curH, maxLayer)
+              ) {
+                continue;
+              }
+            }
+
+            const clr = clearance[ni];
+            const isLowStep = nh <= 0.28 && curH <= 0.28;
+            const edgePenalty =
+              clr <= 1 ? (isLowStep ? 0.35 : 1.15) : clr === 2 ? (isLowStep ? 0.12 : 0.30) : clr === 3 ? 0.06 : 0;
+            const tentativeG = curG + stepCost + dyAbs * 0.45 + edgePenalty;
+
+            if (stamp[ni] !== sid || tentativeG < gScore[ni]) {
+              cameFrom[ni] = cur;
+              gScore[ni] = tentativeG;
+              const h = octileHeuristic(nc, nr, goalC, goalR) * 1.04 + Math.abs(targetH - nh) * 1.5;
+              fScore[ni] = tentativeG + h;
+              if (h < bestH) {
+                bestH = h;
+                bestIdx = ni;
+              }
+              if (stamp[ni] !== sid) {
+                stamp[ni] = sid;
+                this.heapPush(ni);
+              } else {
+                this.heapSiftUp(this.heapPos[ni]);
+              }
             }
           }
         }
@@ -666,11 +732,9 @@ export class EnemyNavGrid {
     for (let k = 0; k < rawLen; k++) {
       const idx = this.rawIndices[rawLen - 1 - k];
       const cell = idx >= ls ? idx - ls : idx;
-      const c = cell % this.cols;
-      const r = (cell - c) / this.cols;
-      this.rawCellX[k] = this.cellCenterX(c);
-      this.rawCellZ[k] = this.cellCenterZ(r);
-      this.rawCellY[k] = this.surfaceY[idx];
+      this.rawCellX[k] = this.cellCenterX(cellC[cell]);
+      this.rawCellZ[k] = this.cellCenterZ(cellR[cell]);
+      this.rawCellY[k] = surfaceY[idx];
     }
 
     // Slope-aware string-pulling smoothing:
@@ -721,9 +785,7 @@ export class EnemyNavGrid {
       const idx = this.findNearestWalkableAtY(this.worldToCol(tx), this.worldToRow(tz), y, 4);
       if (idx >= 0) {
         const cell = idx >= ls ? idx - ls : idx;
-        const c = cell % this.cols;
-        const row = (cell - c) / this.cols;
-        return { x: this.cellCenterX(c), z: this.cellCenterZ(row) };
+        return { x: this.cellCenterX(this.cellC[cell]), z: this.cellCenterZ(this.cellR[cell]) };
       }
     }
     return null;

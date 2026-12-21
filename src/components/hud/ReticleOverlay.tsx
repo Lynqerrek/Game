@@ -10,6 +10,10 @@ import { ControllerState } from '../../engine/types';
 interface ReticleOverlayProps {
   state: ControllerState;
   ai?: AiHudState;
+  aiEnabled?: boolean;
+  aiState?: AiHudState['state'];
+  aiCanAttack?: boolean;
+  aiGhostMode?: boolean;
 }
 
 type ActionKind = 'trap' | 'pickup' | 'vault' | 'doorOpen' | 'doorClose' | 'climb' | 'hide';
@@ -95,7 +99,14 @@ function ActionGlyph({ kind, color }: { kind: ActionKind; color: string }) {
   }
 }
 
-export const ReticleOverlay = memo(function ReticleOverlay({ state, ai }: ReticleOverlayProps) {
+export const ReticleOverlay = memo(function ReticleOverlay({
+  state,
+  ai,
+  aiEnabled,
+  aiState,
+  aiCanAttack,
+  aiGhostMode,
+}: ReticleOverlayProps) {
   const resolvedPrompts = state.isUsingGamepad ? DEFAULT_GAMEPAD_HUD_PROMPTS : DEFAULT_HUD_PROMPTS;
   const action = getAction(state, resolvedPrompts);
   const trapProgress = state.isTrapped
@@ -122,9 +133,13 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state, ai }: Reticl
     !state.isClimbing &&
     !state.isHardLanding;
 
-  const aiActive = Boolean(ai?.enabled && !ai.ghostMode);
-  const isChaseOrRange = Boolean(aiActive && (ai?.state === 'chase' || ai?.canAttack));
-  const isSearching = Boolean(aiActive && ai?.state === 'search');
+  const resolvedEnabled = aiEnabled ?? ai?.enabled ?? false;
+  const resolvedGhost = aiGhostMode ?? ai?.ghostMode ?? false;
+  const resolvedState = aiState ?? ai?.state;
+  const resolvedCanAttack = aiCanAttack ?? ai?.canAttack ?? false;
+  const aiActive = resolvedEnabled && !resolvedGhost;
+  const isChaseOrRange = aiActive && (resolvedState === 'chase' || resolvedCanAttack);
+  const isSearching = aiActive && resolvedState === 'search';
 
   // Ghostly bone-white palette with restrained danger tints
   const reticleColor = state.isTrapped || isChaseOrRange

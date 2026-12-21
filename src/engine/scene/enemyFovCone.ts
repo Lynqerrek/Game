@@ -30,19 +30,18 @@ void main() {
   float sideFeather = 1.0 - smoothstep(0.90, 1.0, ang);
   float fill = distFade * originFade * sideFeather * uFillAlpha;
 
-  float edgeFade = 1.0 - smoothstep(0.94, 1.0, ang);
   float sideLine = 0.0;
   if (ang > 0.958) {
     sideLine = smoothstep(0.96, 0.992, ang) * (1.0 - smoothstep(0.992, 1.0, ang));
     sideLine *= originFade * sqrtInvR;
   }
 
-  // Draw the outer leading arc cleanly in open air, suppress it where clipped flush against a wall
   float arcLine = 0.0;
   float crouchBand = 0.0;
   if (vHit < 0.75) {
     float openMask = 1.0 - smoothstep(0.25, 0.75, vHit);
     if (r > 0.97) {
+      float edgeFade = 1.0 - smoothstep(0.94, 1.0, ang);
       arcLine = smoothstep(0.972, 0.990, r) * (1.0 - smoothstep(0.990, 1.0, r));
       arcLine *= edgeFade * 0.65 * openMask;
     }
@@ -53,7 +52,6 @@ void main() {
     }
   }
 
-  // Soft wall-contact edge fade when clipped against solid walls/closed doors
   float wallEdge = r > 0.928 && vHit > 0.0 ? smoothstep(0.93, 1.0, r) * vHit * 0.35 : 0.0;
   float alpha = fill + (sideLine + arcLine + crouchBand) * uEdgeAlpha - wallEdge * fill;
   if (alpha < 0.004) discard;
@@ -61,52 +59,62 @@ void main() {
 }
 `;
 
+/**
+ * Keeps the 9x129 vertex attribute layout expected by the FOV contract while
+ * indexing ONLY the 128 fan triangles (ring 0 -> ring 8) and updating only the
+ * outer ring on the CPU/GPU per frame.
+ */
 function buildFovSectorGeometry(
   halfAngleRad: number,
   radius: number,
   segments = 128,
+  rings = 8,
 ): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const hits: number[] = [];
-  const indices: number[] = [];
+  const stride = segments + 1;
+  const vertCount = (rings + 1) * stride;
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const hits = new Float32Array(vertCount);
+  const indices = new Uint16Array(segments * 3);
 
-  const rings = 8;
   for (let ri = 0; ri <= rings; ri++) {
-    const tR = ri / rings;
-    const rad = tR * radius;
+    const t = ri / rings;
+    const r = t * radius;
+    const rowOffset = ri * stride;
     for (let si = 0; si <= segments; si++) {
-      const tA = si / segments;
-      const normA = tA * 2 - 1;
+      const normA = (si / segments) * 2 - 1;
       const angle = normA * halfAngleRad;
-      positions.push(Math.sin(angle) * rad, 0, Math.cos(angle) * rad);
-      uvs.push(normA, tR);
-      hits.push(0);
+      const idx = rowOffset + si;
+      const pIdx = idx * 3;
+      positions[pIdx] = Math.sin(angle) * r;
+      positions[pIdx + 2] = Math.cos(angle) * r;
+      const uIdx = idx * 2;
+      uvs[uIdx] = normA;
+      uvs[uIdx + 1] = t;
     }
   }
 
-  // Emit a single symmetric 128-triangle fan from ring 0 to outer ring 8 (8x fewer triangles than 8 rings)
-  const stride = segments + 1;
-  const outerOff = rings * stride;
+  const outerOffset = rings * stride;
   const mid = segments >> 1;
+  let ii = 0;
   for (let si = 0; si < segments; si++) {
-    const c = outerOff + si;
-    const d = c + 1;
+    const c = outerOffset + si;
     const originIdx = si < mid ? si : si + 1;
-    indices.push(originIdx, c, d);
+    indices[ii++] = originIdx;
+    indices[ii++] = c;
+    indices[ii++] = c + 1;
   }
 
   const geom = new THREE.BufferGeometry();
-  const posAttr = new THREE.Float32BufferAttribute(positions, 3);
+  const posAttr = new THREE.BufferAttribute(positions, 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
-  const hitAttr = new THREE.Float32BufferAttribute(hits, 1);
+  const hitAttr = new THREE.BufferAttribute(hits, 1);
   hitAttr.setUsage(THREE.DynamicDrawUsage);
   geom.setAttribute('position', posAttr);
-  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geom.setAttribute('aHit', hitAttr);
-  geom.setIndex(indices);
-  geom.computeVertexNormals();
-  geom.computeBoundingSphere();
+  geom.setIndex(new THREE.BufferAttribute(indices, 1));
+  geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, radius * 0.5), radius);
   return geom;
 }
 
@@ -124,17 +132,20 @@ export function createEnemyFovCone(
 ): EnemyFovConeHandle {
   const FOV_SEGMENTS = 128;
   const FOV_RINGS = 8;
-  const geometry = buildFovSectorGeometry(halfAngleRad, sightRange, FOV_SEGMENTS);
+  const STRIDE = FOV_SEGMENTS + 1;
+  const OUTER_OFFSET = FOV_RINGS * STRIDE;
+  const OUTER_POS_OFFSET = OUTER_OFFSET * 3;
+
+  const geometry = buildFovSectorGeometry(halfAngleRad, sightRange, FOV_SEGMENTS, FOV_RINGS);
   const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
   const posArr = posAttr.array as Float32Array;
   const hitAttr = geometry.getAttribute('aHit') as THREE.BufferAttribute;
   const hitArr = hitAttr.array as Float32Array;
 
-  const fovSin = new Float32Array(FOV_SEGMENTS + 1);
-  const fovCos = new Float32Array(FOV_SEGMENTS + 1);
+  const fovSin = new Float32Array(STRIDE);
+  const fovCos = new Float32Array(STRIDE);
   for (let si = 0; si <= FOV_SEGMENTS; si++) {
-    const normA = (si / FOV_SEGMENTS) * 2 - 1;
-    const ang = normA * halfAngleRad;
+    const ang = ((si / FOV_SEGMENTS) * 2 - 1) * halfAngleRad;
     fovSin[si] = Math.sin(ang);
     fovCos[si] = Math.cos(ang);
   }
@@ -163,32 +174,29 @@ export function createEnemyFovCone(
   mesh.renderOrder = 1;
   mesh.userData.noGlowOcclude = true;
 
-  const lastRayDists = new Float32Array(FOV_SEGMENTS + 1).fill(-1);
+  const lastRayDists = new Float32Array(STRIDE).fill(-1);
   let lastInvScaleZ = -1;
-  const outerRingOffset = FOV_RINGS * (FOV_SEGMENTS + 1);
-  const outerPosFloatOffset = outerRingOffset * 3;
+  const hitThreshold = sightRange * 0.985;
 
   const setRays = (dists: ArrayLike<number>, scaleZ: number): void => {
     const invScaleZ = scaleZ > 0.1 ? 1 / scaleZ : 1;
     const scaleChanged = Math.abs(invScaleZ - lastInvScaleZ) > 1e-5;
-    const hitThreshold = sightRange * 0.985;
-    let minPosSi = FOV_SEGMENTS + 1;
+    let minPosSi = STRIDE;
     let maxPosSi = -1;
-    let minHitSi = FOV_SEGMENTS + 1;
+    let minHitSi = STRIDE;
     let maxHitSi = -1;
+
     for (let si = 0; si <= FOV_SEGMENTS; si++) {
       const raw = si < dists.length ? dists[si] : sightRange;
-      const clamped = Math.max(0.05, Math.min(sightRange, Number.isFinite(raw) ? raw : sightRange));
-      const prev = lastRayDists[si];
-      const rayChanged = Math.abs(clamped - prev) > 1e-4;
+      const safeRaw = Number.isFinite(raw) ? raw : sightRange;
+      const clamped = safeRaw < 0.05 ? 0.05 : safeRaw > sightRange ? sightRange : safeRaw;
+      const rayChanged = Math.abs(clamped - lastRayDists[si]) > 1e-4;
       const isHit = clamped < hitThreshold ? 1.0 : 0.0;
       if (!rayChanged && !(scaleChanged && isHit > 0.5)) continue;
+
       lastRayDists[si] = clamped;
-      const prevHit = hitArr[si];
-      const hitChanged = prevHit !== isHit;
-      const zScale = isHit > 0.5 ? invScaleZ : 1.0;
-      const outerIdx = outerRingOffset + si;
-      if (hitChanged) {
+      const outerIdx = OUTER_OFFSET + si;
+      if (hitArr[si] !== isHit) {
         hitArr[si] = isHit;
         hitArr[outerIdx] = isHit;
         if (si < minHitSi) minHitSi = si;
@@ -196,21 +204,22 @@ export function createEnemyFovCone(
       }
       const pIdx = outerIdx * 3;
       posArr[pIdx] = fovSin[si] * clamped;
-      posArr[pIdx + 2] = fovCos[si] * clamped * zScale;
+      posArr[pIdx + 2] = fovCos[si] * clamped * (isHit > 0.5 ? invScaleZ : 1.0);
       if (si < minPosSi) minPosSi = si;
       if (si > maxPosSi) maxPosSi = si;
     }
+
     lastInvScaleZ = invScaleZ;
     if (maxPosSi >= minPosSi) {
       posAttr.clearUpdateRanges();
-      posAttr.addUpdateRange(outerPosFloatOffset + minPosSi * 3, (maxPosSi - minPosSi + 1) * 3);
+      posAttr.addUpdateRange(OUTER_POS_OFFSET + minPosSi * 3, (maxPosSi - minPosSi + 1) * 3);
       posAttr.needsUpdate = true;
     }
     if (maxHitSi >= minHitSi) {
       const hitCount = maxHitSi - minHitSi + 1;
       hitAttr.clearUpdateRanges();
       hitAttr.addUpdateRange(minHitSi, hitCount);
-      hitAttr.addUpdateRange(outerRingOffset + minHitSi, hitCount);
+      hitAttr.addUpdateRange(OUTER_OFFSET + minHitSi, hitCount);
       hitAttr.needsUpdate = true;
     }
   };

@@ -87,6 +87,8 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   pivot.name = 'EnemyWeaponPivot';
   pivot.rotation.order = 'YXZ';
   pivot.position.set(-0.34, 0.96, 0.14);
+  pivot.matrixAutoUpdate = false;
+  pivot.updateMatrix();
 
   const batProfile = [
     new THREE.Vector2(0.002, -0.06),
@@ -102,7 +104,7 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
     new THREE.Vector2(0.022, 0.95),
     new THREE.Vector2(0.002, 0.96),
   ];
-  const batGeom = new THREE.LatheGeometry(batProfile, 14);
+  const batGeom = new THREE.LatheGeometry(batProfile, 10);
   const batMat = new THREE.MeshStandardMaterial({
     color: 0x6e4f34,
     roughness: 0.74,
@@ -116,7 +118,7 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   batMesh.updateMatrix();
   pivot.add(batMesh);
 
-  const gripGeom = new THREE.CylinderGeometry(0.021, 0.020, 0.24, 12);
+  const gripGeom = new THREE.CylinderGeometry(0.021, 0.020, 0.24, 10);
   const gripMat = new THREE.MeshStandardMaterial({
     color: 0x1c1917,
     roughness: 0.92,
@@ -130,7 +132,7 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   gripMesh.updateMatrix();
   pivot.add(gripMesh);
 
-  const stainGeom = new THREE.CylinderGeometry(0.0465, 0.0445, 0.17, 14);
+  const stainGeom = new THREE.CylinderGeometry(0.0465, 0.0445, 0.17, 10);
   const stainMat = new THREE.MeshStandardMaterial({
     color: 0x5c1816,
     roughness: 0.58,
@@ -158,12 +160,14 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       const k = kfs[0];
       pivot.position.set(k.px, k.py, k.pz);
       pivot.rotation.set(k.rx, k.ry, k.rz);
+      pivot.updateMatrix();
       return;
     }
     if (t >= kfs[n - 1].t) {
       const k = kfs[n - 1];
       pivot.position.set(k.px, k.py, k.pz);
       pivot.rotation.set(k.rx, k.ry, k.rz);
+      pivot.updateMatrix();
       return;
     }
     let idx = 0;
@@ -197,6 +201,7 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       catmull(k0.ry, k1.ry, k2.ry, k3.ry, tPrev, tNext),
       catmull(k0.rz, k1.rz, k2.rz, k3.rz, tPrev, tNext),
     );
+    pivot.updateMatrix();
   };
 
   const updateIdlePosture: EnemyWeaponHandle['updateIdlePosture'] = (
@@ -235,12 +240,14 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       ry = 0.0;
       rz = -0.18;
     }
+    let dirty = false;
     if (
       Math.abs(pivot.position.x - px) > 1e-4 ||
       Math.abs(pivot.position.y - py) > 1e-4 ||
       Math.abs(pivot.position.z - pz) > 1e-4
     ) {
       pivot.position.set(px, py, pz);
+      dirty = true;
     }
     if (
       Math.abs(pivot.rotation.x - rx) > 1e-4 ||
@@ -248,7 +255,9 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       Math.abs(pivot.rotation.z - rz) > 1e-4
     ) {
       pivot.rotation.set(rx, ry, rz);
+      dirty = true;
     }
+    if (dirty) pivot.updateMatrix();
   };
 
   const setPullReach: EnemyWeaponHandle['setPullReach'] = (progress) => {
@@ -281,6 +290,7 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       THREE.MathUtils.lerp(swingStartRot.y, -0.18, e),
       THREE.MathUtils.lerp(swingStartRot.z, -0.36, e),
     );
+    pivot.updateMatrix();
   };
 
   const setAttackSwing: EnemyWeaponHandle['setAttackSwing'] = (

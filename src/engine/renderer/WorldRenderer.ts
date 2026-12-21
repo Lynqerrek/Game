@@ -338,7 +338,7 @@ export function createWorldEngine(
     escalationQuietRemainingSec = prevEscalationQuietRemainingSec,
     escalationCooling = prevEscalationCooling,
   ) => {
-    const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.004;
+    const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.008;
     if (
       enabled === prevAiEnabled &&
       state === prevAiState &&
@@ -565,10 +565,9 @@ export function createWorldEngine(
 
     // Marked creaking floorboards emit a footstep alert when walked over quickly while standing
     const safeDtForSpeed = Math.max(0.001, Math.min(dt, 0.05));
-    const playerHorizSpeed = Math.hypot(
-      playerPose.posX - prevPlayerX,
-      playerPose.posZ - prevPlayerZ,
-    ) / safeDtForSpeed;
+    const pdx = playerPose.posX - prevPlayerX;
+    const pdz = playerPose.posZ - prevPlayerZ;
+    const playerHorizSpeed = Math.sqrt(pdx * pdx + pdz * pdz) / safeDtForSpeed;
     prevPlayerX = playerPose.posX;
     prevPlayerZ = playerPose.posZ;
     if (!playerPose.isHidden && built.creakSpots.length > 0) {
@@ -1029,7 +1028,7 @@ export function createWorldEngine(
       const dx = aiSnapshot.x - playerPose.posX;
       const dy = aiSnapshot.y + 0.9 - camera.position.y;
       const dz = aiSnapshot.z - playerPose.posZ;
-      const aiDist = Math.hypot(dx, dy, dz);
+      const aiDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const maxChaseFxDist = 4.2;
       const minChaseFxDist = 0.9;
       if (aiDist < maxChaseFxDist) {
@@ -1085,6 +1084,8 @@ export function createWorldEngine(
       activeGlowProjScreenMat = shakeProjScreenMat;
     }
 
+    enemyMesh.setViewPosition?.(camera.position.x, camera.position.z);
+
     renderer.clear();
     if (rendererCfg.pickupGlowEnabled && built.pickups.length > 0) {
       glowPass.hideProxySprites(built.pickups);
@@ -1098,6 +1099,8 @@ export function createWorldEngine(
         sceneDynamic || heldItemChanged || itemTrapPinnedThisFrame || trapManager.isAnyAnimating(),
         activeGlowFrustum,
         activeGlowProjScreenMat,
+        lastW,
+        lastH,
       );
     } else {
       renderer.render(scene, camera);

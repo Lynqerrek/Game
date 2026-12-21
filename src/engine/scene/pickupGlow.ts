@@ -109,13 +109,19 @@ export function attachItemGlow({
 
   let currentOpacity = 0.48;
   let currentScale = baseScale;
+  let lastAppliedScale = baseScale;
+  let lastUpX = 0;
+  let lastUpY = 1;
+  let lastUpZ = 0;
 
   return {
     update: (dt: number, elapsed: number, isHeld: boolean, isTargeted: boolean) => {
       if (isHeld) {
-        currentOpacity = 0;
-        spriteMat.opacity = 0;
-        sprite.visible = false;
+        if (sprite.visible) {
+          currentOpacity = 0;
+          spriteMat.opacity = 0;
+          sprite.visible = false;
+        }
         return;
       }
 
@@ -131,12 +137,26 @@ export function attachItemGlow({
         currentScale = targetScale;
       }
 
-      sprite.visible = currentOpacity > 0.01;
-      spriteMat.opacity = currentOpacity;
-      sprite.scale.set(currentScale, currentScale, 1);
+      const vis = currentOpacity > 0.01;
+      if (sprite.visible !== vis) sprite.visible = vis;
+      if (Math.abs(spriteMat.opacity - currentOpacity) > 1e-4) {
+        spriteMat.opacity = currentOpacity;
+      }
+      if (Math.abs(lastAppliedScale - currentScale) > 1e-4) {
+        lastAppliedScale = currentScale;
+        sprite.scale.set(currentScale, currentScale, 1);
+      }
 
       const el = parent.matrixWorld.elements;
-      sprite.position.set(el[1] * WORLD_LIFT, el[5] * WORLD_LIFT, el[9] * WORLD_LIFT);
+      const ux = el[1];
+      const uy = el[5];
+      const uz = el[9];
+      if (ux !== lastUpX || uy !== lastUpY || uz !== lastUpZ) {
+        lastUpX = ux;
+        lastUpY = uy;
+        lastUpZ = uz;
+        sprite.position.set(ux * WORLD_LIFT, uy * WORLD_LIFT, uz * WORLD_LIFT);
+      }
     },
   };
 }

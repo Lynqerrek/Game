@@ -30,37 +30,34 @@ void main() {
 }
 `;
 
+// 5-tap bilinear-optimized Gaussian matching the exact 7-tap curve & weight sum (0.94):
+// tap1 (0.244956 @ 1.411765) + tap2 (0.097254 @ 3.294118) -> combined 0.342210 @ 1.946747
 const BLUR_FRAG = /* glsl */ `
 uniform sampler2D uTex;
 uniform vec2 uDir;
 varying vec2 vUv;
 
 void main() {
-  float sum = 0.0;
-  sum += texture2D(uTex, vUv).r * 0.196482;
-  vec2 o1 = uDir * 1.411765;
-  vec2 o2 = uDir * 3.294118;
-  vec2 o3 = uDir * 5.176471;
-  sum += texture2D(uTex, vUv + o1).r * 0.244956;
-  sum += texture2D(uTex, vUv - o1).r * 0.244956;
-  sum += texture2D(uTex, vUv + o2).r * 0.097254;
-  sum += texture2D(uTex, vUv - o2).r * 0.097254;
-  sum += texture2D(uTex, vUv + o3).r * 0.029549;
-  sum += texture2D(uTex, vUv - o3).r * 0.029549;
-  gl_FragColor = vec4(sum, sum, sum, 1.0);
+  vec2 o1 = uDir * 1.946747;
+  vec2 o2 = uDir * 5.176471;
+  float sum = texture2D(uTex, vUv).r * 0.196482;
+  sum += (texture2D(uTex, vUv + o1).r + texture2D(uTex, vUv - o1).r) * 0.342210;
+  sum += (texture2D(uTex, vUv + o2).r + texture2D(uTex, vUv - o2).r) * 0.029549;
+  gl_FragColor = vec4(sum, 0.0, 0.0, 1.0);
 }
 `;
 
+// Exact positive view-space distance from perspective depth [0..1] in one mad + div:
+// uDepthAB = vec2(near * far, far - near), uCameraFar = far
 const LINEAR_DEPTH_GLSL = /* glsl */ `
-${THREE.ShaderChunk.packing}
 uniform sampler2D uSceneDepthTex;
-uniform float uCameraNear;
+uniform vec2 uDepthAB;
 uniform float uCameraFar;
 
 float sampleSceneDist(vec2 uv) {
   float d = texture2D(uSceneDepthTex, uv).x;
   if (d >= 0.99999) return 1000.0;
-  return -perspectiveDepthToViewZ(d, uCameraNear, uCameraFar);
+  return uDepthAB.x / (uCameraFar - uDepthAB.y * d);
 }
 `;
 
@@ -95,16 +92,24 @@ void main() {
 }
 `;
 
+// Batched instanced star glint shader: all visible star anchors render in 1 single draw call
 const STAR_VERT = /* glsl */ `
-uniform vec2 uCenterNdc;
-uniform vec2 uHalfSizeNdc;
+attribute vec2 aCenterNdc;
+attribute vec2 aHalfSizeNdc;
+attribute vec2 aAnchorUv;
+attribute vec4 aParams; // x = twinkle, y = cosAngle, z = sinAngle, w = starDist
+
 varying vec2 vLocal;
 varying vec2 vScreenUv;
+varying vec2 vAnchorUv;
+varying vec4 vParams;
 
 void main() {
   vLocal = uv * 2.0 - 1.0;
-  vec2 pos = uCenterNdc + vLocal * uHalfSizeNdc;
+  vec2 pos = aCenterNdc + vLocal * aHalfSizeNdc;
   vScreenUv = pos * 0.5 + 0.5;
+  vAnchorUv = aAnchorUv;
+  vParams = aParams;
   gl_Position = vec4(pos, 0.0, 1.0);
 }
 `;
@@ -112,51 +117,50 @@ void main() {
 const STAR_FRAG = /* glsl */ `
 ${LINEAR_DEPTH_GLSL}
 uniform sampler2D uMaskTex;
-uniform vec2 uAnchorUv;
 uniform vec2 uTexel;
-uniform float uTwinkle;
-uniform float uAngle;
-uniform float uStarDist;
+
 varying vec2 vLocal;
 varying vec2 vScreenUv;
+varying vec2 vAnchorUv;
+varying vec4 vParams;
 
 void main() {
-  float anchorDist = sampleSceneDist(uAnchorUv);
-  if (anchorDist < uStarDist - 0.03) discard;
+  float twinkle = vParams.x;
+  float c = vParams.y;
+  float s = vParams.z;
+  float starDist = vParams.w;
+
+  float anchorDist = sampleSceneDist(vAnchorUv);
+  if (anchorDist < starDist - 0.03) discard;
 
   vec2 o = uTexel * 1.25;
-  float m = texture2D(uMaskTex, uAnchorUv).r;
-  m = max(m, texture2D(uMaskTex, uAnchorUv + vec2(o.x, 0.0)).r);
-  m = max(m, texture2D(uMaskTex, uAnchorUv - vec2(o.x, 0.0)).r);
-  m = max(m, texture2D(uMaskTex, uAnchorUv + vec2(0.0, o.y)).r);
-  m = max(m, texture2D(uMaskTex, uAnchorUv - vec2(0.0, o.y)).r);
+  float m = texture2D(uMaskTex, vAnchorUv).r;
+  m = max(m, texture2D(uMaskTex, vAnchorUv + vec2(o.x, 0.0)).r);
+  m = max(m, texture2D(uMaskTex, vAnchorUv - vec2(o.x, 0.0)).r);
+  m = max(m, texture2D(uMaskTex, vAnchorUv + vec2(0.0, o.y)).r);
+  m = max(m, texture2D(uMaskTex, vAnchorUv - vec2(0.0, o.y)).r);
   float maskVis = smoothstep(0.01, 0.14, m);
   if (maskVis < 0.01) discard;
 
   float pxDist = sampleSceneDist(vScreenUv);
-  float pxVis = smoothstep(uStarDist - 0.075, uStarDist - 0.015, pxDist);
+  float pxVis = smoothstep(starDist - 0.075, starDist - 0.015, pxDist);
   if (pxVis < 0.01) discard;
 
-  float c = cos(uAngle);
-  float s = sin(uAngle);
   vec2 p = vec2(vLocal.x * c - vLocal.y * s, vLocal.x * s + vLocal.y * c);
+  vec2 ap = abs(p);
 
-  float rayH = exp(-abs(p.y) * 18.0) * exp(-abs(p.x) * 3.2);
-  float rayV = exp(-abs(p.x) * 18.0) * exp(-abs(p.y) * 3.2);
-  float mainCross = (rayH + rayV) * 0.92;
+  float mainCross = (exp(-ap.y * 18.0 - ap.x * 3.2) + exp(-ap.x * 18.0 - ap.y * 3.2)) * 0.92;
 
-  vec2 d = vec2(p.x + p.y, p.y - p.x) * 0.70710678;
-  float diagA = exp(-abs(d.y) * 26.0) * exp(-abs(d.x) * 6.5);
-  float diagB = exp(-abs(d.x) * 26.0) * exp(-abs(d.y) * 6.5);
-  float diagCross = (diagA + diagB) * 0.34;
+  vec2 ad = abs(vec2(p.x + p.y, p.y - p.x) * 0.70710678);
+  float diagCross = (exp(-ad.y * 26.0 - ad.x * 6.5) + exp(-ad.x * 26.0 - ad.y * 6.5)) * 0.34;
 
-  float r = length(p);
-  float core = exp(-r * r * 30.0) * 1.15;
-  float softHalo = exp(-r * r * 5.2) * 0.32;
+  float r2 = dot(p, p);
+  float core = exp(-r2 * 30.0) * 1.15;
+  float softHalo = exp(-r2 * 5.2) * 0.32;
 
   float edgeMask = smoothstep(1.0, 0.62, max(abs(vLocal.x), abs(vLocal.y)));
 
-  float intensity = (core + mainCross + diagCross + softHalo) * uTwinkle * maskVis * pxVis * edgeMask;
+  float intensity = (core + mainCross + diagCross + softHalo) * twinkle * maskVis * pxVis * edgeMask;
   if (intensity < 0.005) discard;
 
   vec3 col = mix(vec3(1.0, 0.90, 0.62), vec3(1.0, 0.99, 0.94), clamp(core + mainCross * 0.65, 0.0, 1.0));
@@ -199,7 +203,7 @@ export function createGlowMaterials(): PickupGlowMaterials {
       uGlowTex: { value: null },
       uMaskTex: { value: null },
       uSceneDepthTex: { value: null },
-      uCameraNear: { value: 0.08 },
+      uDepthAB: { value: new THREE.Vector2(0.08 * 120, 120 - 0.08) },
       uCameraFar: { value: 120 },
       uMaxOpacity: { value: 1 },
       uItemFrontDist: { value: 10 },
@@ -226,15 +230,9 @@ export function createGlowMaterials(): PickupGlowMaterials {
     uniforms: {
       uMaskTex: { value: null },
       uSceneDepthTex: { value: null },
-      uCameraNear: { value: 0.08 },
+      uDepthAB: { value: new THREE.Vector2(0.08 * 120, 120 - 0.08) },
       uCameraFar: { value: 120 },
-      uAnchorUv: { value: new THREE.Vector2(0.5, 0.5) },
       uTexel: { value: new THREE.Vector2(1 / 320, 1 / 180) },
-      uCenterNdc: { value: new THREE.Vector2(0, 0) },
-      uHalfSizeNdc: { value: new THREE.Vector2(0.04, 0.06) },
-      uTwinkle: { value: 0 },
-      uAngle: { value: 0 },
-      uStarDist: { value: 10 },
     },
     vertexShader: STAR_VERT,
     fragmentShader: STAR_FRAG,

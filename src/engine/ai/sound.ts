@@ -81,8 +81,8 @@ export function evaluateSoundHearing(
 ): { heard: boolean; distance: number; effectiveRadius: number } {
   const dx = event.x - enemyX;
   const dz = event.z - enemyZ;
-  const dy = event.y - enemyY;
-  const dist = Math.hypot(dx, dy * 0.75, dz);
+  const dy = (event.y - enemyY) * 0.75;
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
   const baseRadius = event.radius * config.hearingMultiplier;
   if (dist > baseRadius) {

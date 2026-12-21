@@ -96,21 +96,21 @@ function resolveStatus(
   }
   if (tier === 'paranoid') {
     return {
-      label: 'Paranoid',
+      label: 'Deranged',
       color: '#f4baba',
       alertActive: true,
     };
   }
   if (tier === 'hunting') {
     return {
-      label: 'Hostile',
+      label: 'Agitated',
       color: '#f2d3c4',
       alertActive: true,
     };
   }
   if (tier === 'suspicious') {
     return {
-      label: 'Suspicious',
+      label: 'Alert',
       color: '#f3ecd8',
       alertActive: false,
     };

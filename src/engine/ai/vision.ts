@@ -143,6 +143,7 @@ export function detectPlayer(
   senseOnly = false,
   inActiveChase = false,
   inAlertSearch = false,
+  sightRangeScale = 1,
 ): EnemyVisionResult {
   out.visible = false;
   out.distance = Infinity;
@@ -174,7 +175,9 @@ export function detectPlayer(
   const safePitch = Number.isFinite(eyePitch) ? eyePitch : 0;
   // Alert sight sharpening: while actively hunting or searching, she scans slightly farther (~1.12x)
   // without vertical pitch blind spots. Calm patrol keeps fair pitch trade-offs.
-  let maxSight = senseOnly ? 0 : player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand;
+  let maxSight = senseOnly
+    ? 0
+    : (player.isCrouched ? config.sightRangeCrouch : config.sightRangeStand) * sightRangeScale;
   if (!senseOnly && isAlert) {
     maxSight *= 1.12;
   } else if (!senseOnly) {

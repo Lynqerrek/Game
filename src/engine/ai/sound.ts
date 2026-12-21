@@ -78,13 +78,14 @@ export function evaluateSoundHearing(
   colliders: ColliderBox[],
   buffer: ColliderBox[],
   config: EnemyAIConfig,
+  hearingScale = 1,
 ): { heard: boolean; distance: number; effectiveRadius: number } {
   const dx = event.x - enemyX;
   const dz = event.z - enemyZ;
   const dy = (event.y - enemyY) * 0.75;
   const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-  const baseRadius = event.radius * config.hearingMultiplier;
+  const baseRadius = event.radius * config.hearingMultiplier * hearingScale;
   if (dist > baseRadius) {
     return { heard: false, distance: dist, effectiveRadius: baseRadius };
   }

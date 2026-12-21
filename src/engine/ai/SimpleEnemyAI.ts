@@ -687,6 +687,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.colliders,
       this.losColliders,
       this.config,
+      this.escalation.getModifiers().hearingMult,
     );
     if (!hearing.heard) return false;
     if (this.hasActiveTraits && this.traits.tunnelHearing && event.loudness < 0.72) {
@@ -1030,6 +1031,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         : this.gaze.isRefocusingAfterBlink() || this.gaze.getEyeBlink() > 0.1
           ? 1.0
           : this.gaze.getEyeBlink();
+    const escModsFrame = this.escalation.getModifiers();
     const vision =
       this.ghostMode || (isBlind && !hasProximitySense)
         ? ((this.visionResult.visible = false),
@@ -1052,6 +1054,7 @@ export class SimpleEnemyAI implements EnemyAIController {
             isBlind,
             inActiveChase,
             inAlertSearch,
+            escModsFrame.sightRangeMult,
           );
 
     const playerIgnoredUnreachable =
@@ -1151,17 +1154,20 @@ export class SimpleEnemyAI implements EnemyAIController {
         this.state = 'chase';
         this.unreachableTimer = 0;
         this.clearPath();
+        this.escalation.onSpotLock();
+        const spotStareScale = this.escalation.getModifiers().spotStareMult;
         // Look first, then chase: freeze feet briefly to lock wide eyes onto the player
         const skipStare =
           this.hasActiveTraits && Boolean(this.traits.alertOnSight || this.traits.berserker);
         const longStare = this.hasActiveTraits && Boolean(this.traits.sniperChase);
-        this.spotStareTimer = longStare
+        const baseStare = longStare
           ? 1.8
           : skipStare
             ? 0
             : vision.distance <= 1.3
               ? 0.16
               : 0.42;
+        this.spotStareTimer = skipStare ? 0 : baseStare * spotStareScale;
         this.gaze.triggerSpotShock();
       }
       this.searchTimer = 0;
@@ -1195,12 +1201,15 @@ export class SimpleEnemyAI implements EnemyAIController {
       } else if (player.isHidden) {
         // Classic hiding rule: remember whether she actually saw you duck into the spot
         this.sawPlayerHide = this.timeSinceSeen <= 0.45;
+        if (this.sawPlayerHide) {
+          this.escalation.onWitnessHide();
+        }
         this.enterSearchState(false);
       } else if (playerIgnoredUnreachable) {
         if (!this.tryPivotToPendingNoise()) {
           this.enterSearchState(false);
         }
-      } else if (this.timeSinceSeen > this.config.loseSightGrace) {
+      } else if (this.timeSinceSeen > this.config.loseSightGrace * escModsFrame.loseSightGraceMult) {
         // Keep hunting while actively detouring around a wall/corner to the last-known spot;
         // only transition to search once she actually arrives or genuinely times out.
         const distToLastKnownSq =
@@ -1668,8 +1677,8 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.chaseGoalScratch.goalX,
       this.chaseGoalScratch.goalZ,
       targetY,
-      this.config.chaseSpeed * this.chaseGoalScratch.speedMult * backstabMult,
-      this.config.turnRateChase * Math.min(1.25, escMods.turnRateMult),
+      this.config.chaseSpeed * this.chaseGoalScratch.speedMult * backstabMult * escMods.chaseSpeedMult,
+      this.config.turnRateChase * Math.min(1.45, escMods.turnRateMult),
       this.config.navRepathChase,
       dt,
     );
@@ -1682,17 +1691,22 @@ export class SimpleEnemyAI implements EnemyAIController {
   }
 
   private updateSearch(dt: number, backstabMult = 1): void {
+    const escMods = this.escalation.getModifiers();
+    const effectiveSearchDuration = this.config.searchDuration * escMods.searchDurationMult;
+    const effectiveSubSpots =
+      this.config.searchSubSpots > 0
+        ? this.config.searchSubSpots + escMods.extraSearchSubSpots
+        : 0;
     const waitDuration = this.sawPlayerHide
-      ? Math.max(3.8, this.config.searchDuration)
-      : this.config.searchDuration;
-    const initialSweepDur = this.config.searchSubSpots > 0 ? Math.min(2.0, waitDuration) : waitDuration;
+      ? Math.max(3.8 * escMods.searchDurationMult, effectiveSearchDuration)
+      : effectiveSearchDuration;
+    const initialSweepDur = effectiveSubSpots > 0 ? Math.min(2.0, waitDuration) : waitDuration;
 
     if (!this.searchArrived) {
       const dx = this.lastKnownX - this.x;
       const dz = this.lastKnownZ - this.z;
       const distSq = dx * dx + dz * dz;
       const dyAbs = Math.abs(this.lastKnownY - this.y);
-      const escMods = this.escalation.getModifiers();
       // Require vertical arrival within one 0.24m riser so she finishes stepping onto target stairs
       if ((distSq > 0.45 * 0.45 || dyAbs > 0.18) && this.stuckTimer < 2.2) {
         const reachedEdge = this.followPathTo(
@@ -1718,23 +1732,25 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.searchTimer += dt;
 
     if (this.searchTimer < initialSweepDur) {
-      const sweep = Math.sin((this.searchTimer / initialSweepDur) * Math.PI * 2) * (this.sawPlayerHide ? 0.55 : 1.18);
+      const sweep =
+        Math.sin((this.searchTimer / initialSweepDur) * Math.PI * 2 * Math.min(1.8, escMods.sweepRateMult)) *
+        (this.sawPlayerHide ? 0.62 : 1.24);
       this.yaw = approachAngle(
         this.yaw,
         this.searchBaseYaw + sweep,
-        this.config.turnRateSearch * dt,
+        this.config.turnRateSearch * escMods.turnRateMult * dt,
       );
       return;
     }
 
     if (
       !this.sawPlayerHide &&
-      this.searchSubSpotsDone < this.config.searchSubSpots &&
-      this.searchTimer < this.config.searchDuration
+      this.searchSubSpotsDone < effectiveSubSpots &&
+      this.searchTimer < effectiveSearchDuration
     ) {
       if (!this.searchSubGoal) {
-        // Sub-spot 0: calmly check ahead along the last-seen travel heading;
-        // Sub-spot 1: check one nearby flank so she never pinballs back and forth.
+        // Sub-spot 0: check ahead along last-seen travel heading;
+        // subsequent spots sweep flanks so agitated/deranged enemies comb the area relentlessly.
         const velSpeed = this.lastPlayerValid
           ? Math.sqrt(this.lastPlayerVelX * this.lastPlayerVelX + this.lastPlayerVelZ * this.lastPlayerVelZ)
           : 0;
@@ -1742,14 +1758,13 @@ export class SimpleEnemyAI implements EnemyAIController {
           velSpeed > 0.35 && this.elapsed - this.lastPlayerSeenTime <= 10.0
             ? Math.atan2(this.lastPlayerVelX, this.lastPlayerVelZ)
             : this.searchBaseYaw;
+        const flankAngles = [0, 1.15, -1.15, 2.25, -2.25];
         const angleHint =
-          this.searchSubSpotsDone === 0
-            ? travelYaw
-            : travelYaw + (this.searchSubSpotsDone % 2 === 1 ? 1.15 : -1.15);
+          travelYaw + flankAngles[this.searchSubSpotsDone % flankAngles.length];
         this.searchSubGoal = this.navGrid.findWalkableNear(
           this.lastKnownX,
           this.lastKnownZ,
-          this.config.searchSweepRadius,
+          this.config.searchSweepRadius * (1 + Math.min(0.25, (escMods.searchDurationMult - 1) * 0.45)),
           angleHint,
           this.lastKnownY,
         );
@@ -1766,21 +1781,21 @@ export class SimpleEnemyAI implements EnemyAIController {
             this.searchSubGoal.x,
             this.searchSubGoal.z,
             this.lastKnownY,
-            this.config.searchSpeed * 0.92,
-            this.config.turnRateSearch,
+            this.config.searchSpeed * 0.92 * backstabMult * escMods.searchSpeedMult,
+            this.config.turnRateSearch * escMods.turnRateMult,
             this.config.navRepathSearch,
             dt,
           );
           if (!reached) return;
         }
         this.searchSubPauseTimer += dt;
-        const sweep = Math.sin(this.searchSubPauseTimer * 2.8) * 1.05;
+        const sweep = Math.sin(this.searchSubPauseTimer * 2.8 * escMods.sweepRateMult) * 1.12;
         this.yaw = approachAngle(
           this.yaw,
           this.searchBaseYaw + sweep,
-          this.config.turnRateSearch * dt,
+          this.config.turnRateSearch * escMods.turnRateMult * dt,
         );
-        if (this.searchSubPauseTimer >= 1.0) {
+        if (this.searchSubPauseTimer >= Math.max(0.55, 1.0 * (1 / Math.min(1.5, escMods.sweepRateMult * 0.85)))) {
           this.searchSubSpotsDone++;
           this.searchSubGoal = null;
           this.searchSubPauseTimer = 0;
@@ -1788,7 +1803,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         }
         return;
       }
-      this.searchSubSpotsDone = this.config.searchSubSpots;
+      this.searchSubSpotsDone = effectiveSubSpots;
     }
 
     if (this.searchTimer >= waitDuration) {
@@ -1810,7 +1825,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         ) {
           this.isPlacingTrap = true;
           this.trapPlaceTimer = 0;
-          this.failedSearchTrapCooldown = 10;
+          this.failedSearchTrapCooldown = 10 * escMods.trapCooldownMult;
           this.gaze.triggerGlanceToward(
             this.x + Math.sin(this.yaw) * 1.4,
             this.z + Math.cos(this.yaw) * 1.4,
@@ -1919,11 +1934,11 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.gaze.triggerGlanceToward(12.0, -1.6, this.x, this.z, 0.75, clamp(rawBPitch, -0.32, 0.1));
     }
 
-    // Periodic bear trap placement pause during patrol
+    // Periodic bear trap placement pause during patrol (arms faster at higher escalation)
     if (this.isPlacingTrap) {
       this.trapPlaceTimer += dt;
       this.stuckTimer = 0;
-      if (this.trapPlaceTimer >= 0.85) {
+      if (this.trapPlaceTimer >= 0.85 * escMods.trapArmMult) {
         const fx = this.x + Math.sin(this.yaw) * 0.48;
         const fz = this.z + Math.cos(this.yaw) * 0.48;
         this.pendingTrap = {
@@ -1974,7 +1989,9 @@ export class SimpleEnemyAI implements EnemyAIController {
           this.pauseBaseYaw = this.yaw;
         }
         this.pauseTimer += dt;
-        const glance = Math.sin((this.pauseTimer / Math.max(0.4, pauseDuration)) * Math.PI * 2) * 0.65;
+        const glance =
+          Math.sin((this.pauseTimer / Math.max(0.4, pauseDuration)) * Math.PI * 2 * Math.min(1.6, escMods.sweepRateMult)) *
+          (0.65 + escMods.patrolErraticAmp * 0.8);
         this.yaw = approachAngle(
           this.yaw,
           this.pauseBaseYaw + glance,
@@ -1991,15 +2008,19 @@ export class SimpleEnemyAI implements EnemyAIController {
       return;
     }
 
-    const patrolErraticMult =
+    const baseErraticMult =
       this.hasActiveTraits && this.traits.erratic
         ? 0.78 + 0.45 * (0.5 + 0.5 * Math.sin(this.elapsed * 3.1))
+        : 1;
+    const escalationSurge =
+      escMods.patrolErraticAmp > 0
+        ? 1 + escMods.patrolErraticAmp * Math.sin(this.elapsed * 3.6 + 0.7 * Math.sin(this.elapsed * 1.9))
         : 1;
     this.followPathTo(
       wp.x,
       wp.z,
       wpY,
-      this.config.patrolSpeed * patrolErraticMult * backstabMult * escMods.patrolSpeedMult,
+      this.config.patrolSpeed * baseErraticMult * escalationSurge * backstabMult * escMods.patrolSpeedMult,
       this.config.turnRatePatrol * escMods.turnRateMult,
       this.config.navRepathPatrol,
       dt,
@@ -2452,7 +2473,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.z,
       this.gaze.getGazeYaw(this.yaw),
       this.gazeResult.eyePitch,
-      this.config.sightRangeStand,
+      this.config.sightRangeStand * this.escalation.getModifiers().sightRangeMult,
       this.config.eyeHeight,
       this.config.fovHalfAngleRad,
       stateHash,

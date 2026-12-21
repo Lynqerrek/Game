@@ -85,9 +85,14 @@ export function evaluateSoundHearing(
   const dy = (event.y - enemyY) * 0.75;
   const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-  const baseRadius = event.radius * config.hearingMultiplier * hearingScale;
-  if (dist > baseRadius) {
-    return { heard: false, distance: dist, effectiveRadius: baseRadius };
+  const safeScale = Number.isFinite(hearingScale) && hearingScale > 0 ? hearingScale : 0;
+  const baseRadius = event.radius * config.hearingMultiplier * safeScale;
+  if (!Number.isFinite(baseRadius) || baseRadius <= 0 || dist > baseRadius) {
+    return {
+      heard: false,
+      distance: Number.isFinite(dist) ? dist : Infinity,
+      effectiveRadius: Number.isFinite(baseRadius) ? Math.max(0, baseRadius) : 0,
+    };
   }
 
   // Soft wall/closed-door muffling: louder sounds (like dropped items) still travel far

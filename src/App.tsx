@@ -101,6 +101,7 @@ export default function App() {
     }));
     setAiState((prev) => ({
       ...prev,
+      state: 'patrol',
       caught: false,
       caughtPhase: 'none',
       caughtVariant: 'sideswing',
@@ -208,6 +209,7 @@ export default function App() {
       {!aiState.caught && (
         <>
           <EscalationMeter
+            key={engineEpoch}
             enabled={aiState.enabled}
             state={aiState.state}
             level={aiState.escalationLevel}

@@ -85,8 +85,9 @@ export class EnemyEscalationSystem {
   }
 
   public addHeat(amount: number): void {
-    if (amount <= 0) return;
-    this.level = Math.min(1, this.level + amount);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    if (!Number.isFinite(this.level)) this.level = 0;
+    this.level = Math.min(1, Math.max(0, this.level + amount));
     this.timeSinceEvent = 0;
     this.isCooling = false;
   }
@@ -97,7 +98,7 @@ export class EnemyEscalationSystem {
   }
 
   public onSight(dt: number): void {
-    if (dt <= 0) return;
+    if (!Number.isFinite(dt) || dt <= 0) return;
     // Actual sustained sightings are the main driver into Agitated/Deranged
     const tierBoost = this.level >= 0.55 ? 1.2 : 1.0;
     this.addHeat(dt * 0.14 * tierBoost);
@@ -122,6 +123,7 @@ export class EnemyEscalationSystem {
   }
 
   public onNoise(loudness: number): void {
+    if (!Number.isFinite(loudness)) return;
     const clamped = Math.min(1, Math.max(0, loudness));
     // Multi-bounce rattles within 1.2s keep her alerted without stacking full heat per bounce
     if (this.clock - this.lastNoiseHeatTime < 1.2) {
@@ -154,7 +156,8 @@ export class EnemyEscalationSystem {
   }
 
   public update(dt: number, isQuietState: boolean): void {
-    if (dt <= 0) return;
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    if (!Number.isFinite(this.level)) this.level = 0;
     this.clock += dt;
     this.timeSinceEvent += dt;
     if (this.noiseBurst > 0 && this.clock - this.lastNoiseHeatTime > 6.0) {

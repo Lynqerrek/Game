@@ -626,7 +626,7 @@ export class BearTrapManager {
     isVaultingOrClimbing: boolean,
     removeTapCount: number,
   ): { snapped: TrapSnapEvent | null; struggled: TrapStruggleEvent | null; freed: boolean } {
-    const safeDt = Math.min(Math.max(dt, 0), 0.1);
+    const safeDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.1) : 0;
     this.clock += safeDt;
 
     if (this.smokeLayers.length > 0) {

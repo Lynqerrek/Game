@@ -933,13 +933,15 @@ export function createWorldEngine(
       }
     }
 
-    const liveEscLevel = Math.min(1, Math.max(0, aiSnapshot.escalationLevel ?? 0));
+    const rawEscLevel = aiSnapshot.escalationLevel ?? 0;
+    const liveEscLevel = Number.isFinite(rawEscLevel) ? Math.min(1, Math.max(0, rawEscLevel)) : 0;
     const liveEscTier = aiSnapshot.escalationTier ?? 'calm';
-    const liveEscQuietProgress = Math.min(
-      1,
-      Math.max(0, aiSnapshot.escalationQuietProgress ?? 1),
-    );
-    const liveEscQuietRemainingSec = Math.max(0, aiSnapshot.escalationQuietRemainingSec ?? 0);
+    const rawQuietProg = aiSnapshot.escalationQuietProgress ?? 1;
+    const liveEscQuietProgress = Number.isFinite(rawQuietProg)
+      ? Math.min(1, Math.max(0, rawQuietProg))
+      : 1;
+    const rawQuietRem = aiSnapshot.escalationQuietRemainingSec ?? 0;
+    const liveEscQuietRemainingSec = Number.isFinite(rawQuietRem) ? Math.max(0, rawQuietRem) : 0;
     const liveEscCooling = Boolean(aiSnapshot.escalationCooling);
     const escDiff = liveEscLevel - rawLastEscLevel;
     rawLastEscLevel = liveEscLevel;

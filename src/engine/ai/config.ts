@@ -62,6 +62,7 @@ export function resolveEnemyAIConfig(options: SimpleEnemyAIOptions = {}): EnemyA
     navRepathSearch: options.navRepathSearch ?? 0.38,
     navRepathPatrol: options.navRepathPatrol ?? 0.9,
     doorOpenRange: options.doorOpenRange ?? 1.65,
+    doorOpenDelay: options.doorOpenDelay ?? 1.15,
     autoOpenDoors: options.autoOpenDoors ?? true,
   };
 }

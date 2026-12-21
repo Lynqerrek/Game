@@ -11,6 +11,9 @@ interface ReticleOverlayProps {
 }
 
 function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null {
+  if (s.isTrapped) {
+    return s.canRemoveTrap ? p.freeTrap : null;
+  }
   if (
     s.isVaulting ||
     s.isClimbing ||
@@ -34,6 +37,8 @@ function getCenterPrompt(s: ControllerState, p: HudPromptConfig): string | null 
 export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOverlayProps) {
   const resolvedPrompts = state.isUsingGamepad ? DEFAULT_GAMEPAD_HUD_PROMPTS : DEFAULT_HUD_PROMPTS;
   const centerPrompt = getCenterPrompt(state, resolvedPrompts);
+  const trapProgress = state.isTrapped && state.canRemoveTrap ? (state.trapEscapeProgress ?? 0) : 0;
+  const showTrapBar = state.isTrapped && state.canRemoveTrap && trapProgress > 0;
   const showExitPrompt =
     state.isHiding &&
     !state.isLockerAnimating &&
@@ -87,6 +92,14 @@ export const ReticleOverlay = memo(function ReticleOverlay({ state }: ReticleOve
         {centerPrompt && (
           <div className="font-fell-sc readable-center-text mt-[min(1.5vh,1.25vw)] text-[clamp(14px,min(2.8vh,2.25vw),58px)] leading-none tracking-wide">
             {centerPrompt}
+          </div>
+        )}
+        {showTrapBar && (
+          <div className="mt-[min(1.2vh,1vw)] h-[clamp(6px,0.9vh,12px)] w-[clamp(140px,22vw,280px)] overflow-hidden rounded-sm border border-black/80 bg-black/75 shadow-[0_0_8px_rgba(0,0,0,0.6)]">
+            <div
+              className="h-full bg-red-600"
+              style={{ width: `${Math.round(Math.min(1, Math.max(0, trapProgress)) * 100)}%` }}
+            />
           </div>
         )}
       </div>

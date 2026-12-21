@@ -6,9 +6,11 @@ import {
   resolveEnemyCollisions,
 } from './collision';
 import { DEFAULT_WAYPOINTS, resolveEnemyAIConfig } from './config';
-import { tryOpenDoorAhead } from './doorHandler';
+import { findClosedDoorAhead, tryOpenDoorAhead } from './doorHandler';
+import { EnemyEscalationSystem } from './escalation';
 import { EnemyFovRaycaster } from './fovRays';
 import { EnemyGazeController, type GazeResult, type GazeUpdateInput } from './gaze';
+import { PlayerHeatMap } from './heatmap';
 import { approachAngle, clamp } from './math';
 import { EnemyNavGrid } from './navGrid';
 import { evaluateSoundHearing } from './sound';
@@ -243,6 +245,24 @@ export class SimpleEnemyAI implements EnemyAIController {
   private steerOffsetSmoothed = 0;
   private goalUnwalkable = false;
 
+  // Door-opening delay state
+  private doorWaitingTarget: SceneDoor | null = null;
+  private doorWaitTimer = 0;
+
+  // Soft player heat map & escalation meter
+  private readonly heatMap: PlayerHeatMap;
+  private readonly escalation = new EnemyEscalationSystem();
+
+  // Bear trap placement state
+  private trapCooldownTimer = 14;
+  private failedSearchTrapCooldown = 0;
+  private trapPlaceTimer = 0;
+  private isPlacingTrap = false;
+  private pendingTrap: { x: number; y: number; z: number } | null = null;
+
+  // Subtle vertical awareness cooldown for glancing up the stairwell
+  private balconyGlanceCooldown = 0;
+
   private readonly snapshot: EnemyAISnapshot;
 
   constructor(colliders: ColliderBox[], options: SimpleEnemyAIOptions = {}) {
@@ -278,6 +298,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.doorColliders,
       this.doors,
     );
+    this.heatMap = new PlayerHeatMap(this.config.arenaMin, this.config.arenaMax, 6, 0.032);
 
     this.enabled = options.enabled ?? true;
     this.ghostMode = options.ghostMode ?? false;
@@ -675,9 +696,25 @@ export class SimpleEnemyAI implements EnemyAIController {
       return false;
     }
 
+    const isTrapSnapEvent = event.kind === 'custom' && event.loudness >= 0.95;
+    const isCreakEvent = event.kind === 'footstep' && event.loudness >= 0.78;
+    const enemyFloor = this.getFloorTier(this.y);
+    const eventFloor = this.getFloorTier(event.y);
+    const crossFloor = enemyFloor !== eventFloor;
+
     // Never interrupt an active visual chase, but log the latest loud noise
     // so she investigates it right after losing sight or the player hides.
     if (this.state === 'chase') {
+      if (isTrapSnapEvent) {
+        this.escalation.onTrapSnap();
+        this.heatMap.recordHeat(noiseX, noiseZ, 0.9);
+      } else if (isCreakEvent) {
+        this.escalation.onCreak();
+        this.heatMap.recordHeat(noiseX, noiseZ, 0.55);
+      } else {
+        this.escalation.onNoise(event.loudness);
+        this.heatMap.recordHeat(noiseX, noiseZ, 0.25 + event.loudness * 0.3);
+      }
       if (
         !this.hasPendingNoise ||
         this.elapsed - this.pendingNoiseTime > 2.5 ||
@@ -690,11 +727,19 @@ export class SimpleEnemyAI implements EnemyAIController {
         this.pendingNoiseLoudness = event.loudness;
         this.pendingNoiseTime = this.elapsed;
         if (!this.visionResult.visible) {
-          const nPitch = -Math.atan2(
+          const rawNPitch = -Math.atan2(
             event.y + 0.35 - (this.y + this.config.eyeHeight),
             Math.max(0.4, Math.hypot(noiseX - this.x, noiseZ - this.z)),
           );
-          this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.35, nPitch);
+          const nPitch = clamp(rawNPitch, -0.35, 0.35);
+          this.gaze.triggerGlanceToward(
+            noiseX,
+            noiseZ,
+            this.x,
+            this.z,
+            crossFloor ? 0.55 : 0.35,
+            nPitch,
+          );
         }
       }
       return false;
@@ -747,6 +792,20 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.lastKnownY = this.navGrid.resolveGroundY(targetX, targetZ, rawY);
     this.lastKnownZ = targetZ;
     this.sawPlayerHide = false;
+    this.isPlacingTrap = false;
+    this.trapPlaceTimer = 0;
+
+    if (isTrapSnapEvent) {
+      this.escalation.onTrapSnap();
+      this.heatMap.recordHeat(targetX, targetZ, 0.9);
+    } else if (isCreakEvent) {
+      this.escalation.onCreak();
+      this.heatMap.recordHeat(targetX, targetZ, 0.55);
+    } else {
+      this.escalation.onNoise(event.loudness);
+      this.heatMap.recordHeat(targetX, targetZ, 0.25 + event.loudness * 0.35);
+    }
+
     if (isItemImpact) {
       // Look right at the fallen/bounced object before sweeping the room
       this.gaze.triggerItemGlance(
@@ -757,17 +816,56 @@ export class SimpleEnemyAI implements EnemyAIController {
         this.y,
         this.z,
         this.config.eyeHeight,
-        0.65,
+        crossFloor ? 0.95 : 0.65,
       );
     } else {
-      const noisePitch = -Math.atan2(
-        this.lastKnownY + 0.35 - (this.y + this.config.eyeHeight),
+      const rawNoisePitch = -Math.atan2(
+        this.lastKnownY + (crossFloor ? 0.5 : 0.35) - (this.y + this.config.eyeHeight),
         Math.max(0.4, Math.hypot(noiseX - this.x, noiseZ - this.z)),
       );
-      this.gaze.triggerGlanceToward(noiseX, noiseZ, this.x, this.z, 0.65, noisePitch);
+      const noisePitch = clamp(rawNoisePitch, -0.35, 0.35);
+      this.gaze.triggerGlanceToward(
+        noiseX,
+        noiseZ,
+        this.x,
+        this.z,
+        crossFloor ? 0.85 : 0.65,
+        noisePitch,
+      );
     }
     this.gaze.triggerBlink();
     this.enterSearchState(false);
+    return true;
+  }
+
+  public drainPendingTrapPlacement(): { x: number; y: number; z: number } | null {
+    const trap = this.pendingTrap;
+    this.pendingTrap = null;
+    return trap;
+  }
+
+  private getFloorTier(y: number): 0 | 1 {
+    return y >= 1.8 ? 1 : 0;
+  }
+
+  private canPlaceTrapHere(): boolean {
+    if (this.ghostMode || this.isFrozenByGaze) return false;
+    if (this.hasActiveTraits && this.traits.pacifist) return false;
+    // Only place traps on flat walkable ground (main floor or upper balcony)
+    const onFlatFloor = Math.abs(this.y) <= 0.08 || this.y >= 3.3;
+    if (!onFlatFloor) return false;
+    if (
+      Math.abs(this.x) >= this.config.arenaMax - 1.1 ||
+      Math.abs(this.z) >= this.config.arenaMax - 1.1
+    ) {
+      return false;
+    }
+    for (let i = 0; i < this.doors.length; i++) {
+      const d = this.doors[i];
+      const dx = d.centerX - this.x;
+      const dz = d.centerZ - this.z;
+      if (dx * dx + dz * dz < 1.25 * 1.25) return false;
+    }
     return true;
   }
 
@@ -827,6 +925,16 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.pendingNoiseZ = 0;
     this.pendingNoiseLoudness = 0;
     this.pendingNoiseTime = -999;
+    this.doorWaitingTarget = null;
+    this.doorWaitTimer = 0;
+    this.heatMap.reset();
+    this.escalation.reset();
+    this.trapCooldownTimer = 14;
+    this.failedSearchTrapCooldown = 0;
+    this.trapPlaceTimer = 0;
+    this.isPlacingTrap = false;
+    this.pendingTrap = null;
+    this.balconyGlanceCooldown = 0;
     this.clearPath();
     this.gaze.reset();
     this.sideProbeTimer = 0;
@@ -877,6 +985,9 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.elapsed += dt;
     this.repathTimer = Math.max(0, this.repathTimer - dt);
     this.avoidFlipCooldown = Math.max(0, this.avoidFlipCooldown - dt);
+    this.heatMap.decay(dt);
+    this.failedSearchTrapCooldown = Math.max(0, this.failedSearchTrapCooldown - dt);
+    this.balconyGlanceCooldown = Math.max(0, this.balconyGlanceCooldown - dt);
 
     // Clear ignored unreachable spot lazily (only runs full nav check during chase or active ignore)
     let playerReachableChecked = false;
@@ -983,6 +1094,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       const playerSpeed = this.lastPlayerValid
         ? Math.hypot(this.lastPlayerVelX, this.lastPlayerVelZ)
         : 0;
+      const escMods = this.escalation.getModifiers();
       evaluateVisibleAwareness(
         this.awarenessResult,
         this.x,
@@ -996,6 +1108,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         this.hasActiveTraits,
         this.traits,
         dt,
+        escMods.awarenessRateMult,
       );
       this.awareness = this.awarenessResult.awareness;
       lockedVisible = this.awarenessResult.lockedVisible;
@@ -1025,6 +1138,10 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.timeSinceSeen = 0;
       this.sawPlayerHide = false;
       this.lastSeenLeadTimer = 0;
+      this.isPlacingTrap = false;
+      this.trapPlaceTimer = 0;
+      this.escalation.onSight(dt);
+      this.heatMap.recordHeat(player.posX, player.posZ, dt * 0.45);
       if (this.state !== 'chase') {
         this.state = 'chase';
         this.unreachableTimer = 0;
@@ -1175,6 +1292,8 @@ export class SimpleEnemyAI implements EnemyAIController {
           ? 0.35
           : 1.55
         : 1;
+
+    this.escalation.update(dt, this.state === 'patrol' && !rawPlayerVisible);
 
     if (this.isFrozenByGaze) {
       // Freeze completely in place — zero movement, zero turning
@@ -1523,12 +1642,13 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.config.arenaMin,
       this.config.arenaMax,
     );
+    const escMods = this.escalation.getModifiers();
     const reachedEdge = this.followPathTo(
       this.chaseGoalScratch.goalX,
       this.chaseGoalScratch.goalZ,
       targetY,
       this.config.chaseSpeed * this.chaseGoalScratch.speedMult * backstabMult,
-      this.config.turnRateChase,
+      this.config.turnRateChase * Math.min(1.25, escMods.turnRateMult),
       this.config.navRepathChase,
       dt,
     );
@@ -1551,14 +1671,15 @@ export class SimpleEnemyAI implements EnemyAIController {
       const dz = this.lastKnownZ - this.z;
       const distSq = dx * dx + dz * dz;
       const dyAbs = Math.abs(this.lastKnownY - this.y);
+      const escMods = this.escalation.getModifiers();
       // Require vertical arrival within one 0.24m riser so she finishes stepping onto target stairs
       if ((distSq > 0.45 * 0.45 || dyAbs > 0.18) && this.stuckTimer < 2.2) {
         const reachedEdge = this.followPathTo(
           this.lastKnownX,
           this.lastKnownZ,
           this.lastKnownY,
-          this.config.searchSpeed * backstabMult,
-          this.config.turnRateSearch,
+          this.config.searchSpeed * backstabMult * escMods.searchSpeedMult,
+          this.config.turnRateSearch * escMods.turnRateMult,
           this.config.navRepathSearch,
           dt,
         );
@@ -1649,6 +1770,23 @@ export class SimpleEnemyAI implements EnemyAIController {
         this.searchSubPauseTimer = 0;
         this.stuckTimer = 0;
         this.waypointIndex = this.pickNextPatrolWaypoint();
+        if (
+          this.failedSearchTrapCooldown <= 0 &&
+          !this.doorWaitingTarget &&
+          this.canPlaceTrapHere()
+        ) {
+          this.isPlacingTrap = true;
+          this.trapPlaceTimer = 0;
+          this.failedSearchTrapCooldown = 10;
+          this.gaze.triggerGlanceToward(
+            this.x + Math.sin(this.yaw) * 1.4,
+            this.z + Math.cos(this.yaw) * 1.4,
+            this.x,
+            this.z,
+            0.85,
+            0.22,
+          );
+        }
         this.clearPath();
       }
     }
@@ -1677,15 +1815,17 @@ export class SimpleEnemyAI implements EnemyAIController {
       const wp = this.waypoints[i];
       const dist = Math.hypot(wp.x - this.x, wp.z - this.z);
       const age = Math.min(45, this.elapsed - this.waypointLastVisited[i]);
-      // Favor unvisited rooms while adding gentle variety so routes aren't predictable loops
-      const score = age * 1.4 + (dist > 3.0 ? 4.0 : 0.0) - dist * 0.18;
+      // Softly blend player heat with recency age and a wide candidate pool so she
+      // NEVER automatically camps or rushes the hottest spot every time.
+      const heat = this.heatMap.sampleHeat(wp.x, wp.z);
+      const score = age * 1.4 + heat * 3.8 + (dist > 3.0 ? 4.0 : 0.0) - dist * 0.18;
       this.wpScores[i] = score;
       if (score > bestScore) bestScore = score;
     }
 
-    // Pick among the top candidates near the best score
+    // Pick among a broad top-candidate pool so cold rooms still get visited naturally
     let poolCount = 0;
-    const minScore = bestScore - 6.0;
+    const minScore = bestScore - 7.5;
     for (let i = 0; i < n; i++) {
       if (this.wpScores[i] >= minScore) {
         this.wpPool[poolCount++] = i;
@@ -1714,6 +1854,58 @@ export class SimpleEnemyAI implements EnemyAIController {
       }
       return;
     }
+    const escMods = this.escalation.getModifiers();
+
+    // Subtle multi-floor awareness: glance up toward the balcony when passing the stair foot while escalated
+    if (
+      this.balconyGlanceCooldown <= 0 &&
+      escMods.level >= 0.25 &&
+      this.y < 1.0 &&
+      this.x > 8.5 &&
+      this.z > 1.5 &&
+      this.z < 11.5
+    ) {
+      this.balconyGlanceCooldown = 6.5;
+      const rawBPitch = -Math.atan2(4.1 - (this.y + this.config.eyeHeight), Math.max(1, Math.hypot(12.0 - this.x, -1.6 - this.z)));
+      this.gaze.triggerGlanceToward(12.0, -1.6, this.x, this.z, 0.75, clamp(rawBPitch, -0.32, 0.1));
+    }
+
+    // Periodic bear trap placement pause during patrol
+    if (this.isPlacingTrap) {
+      this.trapPlaceTimer += dt;
+      this.stuckTimer = 0;
+      if (this.trapPlaceTimer >= 0.85) {
+        const fx = this.x + Math.sin(this.yaw) * 0.48;
+        const fz = this.z + Math.cos(this.yaw) * 0.48;
+        this.pendingTrap = {
+          x: clamp(fx, this.config.arenaMin + 0.6, this.config.arenaMax - 0.6),
+          y: this.y,
+          z: clamp(fz, this.config.arenaMin + 0.6, this.config.arenaMax - 0.6),
+        };
+        this.isPlacingTrap = false;
+        this.trapPlaceTimer = 0;
+        this.trapCooldownTimer = (18 + Math.random() * 8) * escMods.trapCooldownMult;
+      }
+      return;
+    }
+
+    if (!this.doorWaitingTarget) {
+      this.trapCooldownTimer -= dt;
+      if (this.trapCooldownTimer <= 0 && this.canPlaceTrapHere()) {
+        this.isPlacingTrap = true;
+        this.trapPlaceTimer = 0;
+        this.gaze.triggerGlanceToward(
+          this.x + Math.sin(this.yaw) * 1.4,
+          this.z + Math.cos(this.yaw) * 1.4,
+          this.x,
+          this.z,
+          0.85,
+          0.22,
+        );
+        return;
+      }
+    }
+
     const wp = this.waypoints[this.waypointIndex];
     const wpY = this.navGrid.resolveGroundY(wp.x, wp.z, 0);
     const dx = wp.x - this.x;
@@ -1721,12 +1913,13 @@ export class SimpleEnemyAI implements EnemyAIController {
     const distSq = dx * dx + dz * dz;
 
     if (distSq <= 0.44 * 0.44 && Math.abs(wpY - this.y) <= 0.18) {
-      const pauseDuration =
+      const basePause =
         this.hasActiveTraits && (this.traits.tireless || this.traits.hyper)
           ? 0
           : this.hasActiveTraits && this.traits.lazy
             ? Math.max(wp.pause ?? 0, 3.8)
             : (wp.pause ?? 0);
+      const pauseDuration = basePause * escMods.pauseMult;
       if (this.pauseTimer < pauseDuration) {
         if (this.pauseTimer === 0) {
           this.pauseBaseYaw = this.yaw;
@@ -1736,7 +1929,7 @@ export class SimpleEnemyAI implements EnemyAIController {
         this.yaw = approachAngle(
           this.yaw,
           this.pauseBaseYaw + glance,
-          this.config.turnRatePatrol * 0.78 * dt,
+          this.config.turnRatePatrol * 0.78 * escMods.turnRateMult * dt,
         );
         return;
       }
@@ -1757,8 +1950,8 @@ export class SimpleEnemyAI implements EnemyAIController {
       wp.x,
       wp.z,
       wpY,
-      this.config.patrolSpeed * patrolErraticMult * backstabMult,
-      this.config.turnRatePatrol,
+      this.config.patrolSpeed * patrolErraticMult * backstabMult * escMods.patrolSpeedMult,
+      this.config.turnRatePatrol * escMods.turnRateMult,
       this.config.navRepathPatrol,
       dt,
     );
@@ -1940,6 +2133,44 @@ export class SimpleEnemyAI implements EnemyAIController {
     let moveAngle = Math.atan2(dx, dz);
 
     if (this.config.autoOpenDoors && this.doors.length > 0) {
+      const escMods = this.escalation.getModifiers();
+      const effectiveDoorDelay = Math.max(0, this.config.doorOpenDelay * escMods.doorDelayMult);
+      if (effectiveDoorDelay > 0.01) {
+        const closedAhead = findClosedDoorAhead(
+          this.x,
+          this.z,
+          moveAngle,
+          this.doors,
+          this.config.doorOpenRange,
+        );
+        if (closedAhead) {
+          if (this.doorWaitingTarget !== closedAhead) {
+            this.doorWaitingTarget = closedAhead;
+            this.doorWaitTimer = 0;
+          }
+          this.doorWaitTimer += dt;
+          const doorYaw = Math.atan2(closedAhead.centerX - this.x, closedAhead.centerZ - this.z);
+          this.yaw = approachAngle(this.yaw, doorYaw, turnRate * dt);
+          this.gaze.triggerGlanceToward(
+            closedAhead.centerX,
+            closedAhead.centerZ,
+            this.x,
+            this.z,
+            0.25,
+            0.03,
+          );
+          if (this.doorWaitTimer < effectiveDoorDelay) {
+            this.stuckTimer = 0;
+            return 0;
+          }
+          this.doorWaitingTarget = null;
+          this.doorWaitTimer = 0;
+        } else if (this.doorWaitingTarget !== null) {
+          this.doorWaitingTarget = null;
+          this.doorWaitTimer = 0;
+        }
+      }
+
       if (
         tryOpenDoorAhead(
           this.x,
@@ -1961,6 +2192,9 @@ export class SimpleEnemyAI implements EnemyAIController {
           0.02,
         );
       }
+    } else if (this.doorWaitingTarget !== null) {
+      this.doorWaitingTarget = null;
+      this.doorWaitTimer = 0;
     }
 
     // Two-stage slope-aware forward probe via steering.ts
@@ -2116,6 +2350,8 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.snapshot.canAttack = canAttack;
     this.snapshot.ghostMode = this.ghostMode;
     this.snapshot.distanceToPlayer = distanceToPlayer;
+    this.snapshot.escalationLevel = this.escalation.getLevel();
+    this.snapshot.escalationTier = this.escalation.getTier();
     if (this.hasActiveTraits) {
       this.snapshot.id = this.id;
       this.snapshot.frozen = this.isFrozenByGaze;

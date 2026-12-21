@@ -58,6 +58,8 @@ export interface EnemyAISnapshot {
   id?: string;
   frozen?: boolean;
   enrageFactor?: number;
+  escalationLevel?: number;
+  escalationTier?: string;
   traits?: readonly string[];
 }
 
@@ -113,6 +115,7 @@ export interface EnemyAIConfig {
   navRepathSearch: number;
   navRepathPatrol: number;
   doorOpenRange: number;
+  doorOpenDelay: number;
   autoOpenDoors: boolean;
 }
 
@@ -153,6 +156,7 @@ export interface SimpleEnemyAIOptions {
   navRepathSearch?: number;
   navRepathPatrol?: number;
   doorOpenRange?: number;
+  doorOpenDelay?: number;
   autoOpenDoors?: boolean;
   ghostMode?: boolean;
   mesh?: EnemyMeshHandle;
@@ -192,4 +196,5 @@ export interface EnemyAIController {
   resetToSpawn?(keepEnabledState?: boolean): void;
   syncPose?(x: number, y: number, z: number, yaw: number): void;
   finishHidingCheck?(x: number, y: number, z: number, yaw: number): void;
+  drainPendingTrapPlacement?(): { x: number; y: number; z: number } | null;
 }

@@ -36,6 +36,243 @@ export function makeGridTexture(maxAnisotropy: number): THREE.CanvasTexture {
   return tex;
 }
 
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/**
+ * Weathered dark oak plank floor texture for the arena.
+ * Uses staggered horizontal planks, subtle grain variation, knots, and muted seams.
+ */
+export function makeWoodFloorTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(42071);
+
+  ctx.fillStyle = '#241b14';
+  ctx.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const plankH = size / rows;
+  const plankPalette = [
+    [66, 48, 35],
+    [59, 43, 31],
+    [72, 53, 38],
+    [55, 40, 29],
+    [63, 46, 33],
+    [76, 56, 40],
+  ];
+
+  for (let r = 0; r < rows; r++) {
+    const y = r * plankH;
+    const cols = 2 + (r % 2);
+    const offset = ((r * 173) % size);
+    const plankW = size / cols;
+
+    for (let c = -1; c <= cols; c++) {
+      const x = c * plankW + offset;
+      const base = plankPalette[Math.floor(rand() * plankPalette.length)];
+      const shade = Math.round((rand() - 0.5) * 14);
+      const cr = Math.max(20, base[0] + shade);
+      const cg = Math.max(15, base[1] + shade);
+      const cb = Math.max(10, base[2] + shade);
+
+      ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+      ctx.fillRect(x, y + 1, plankW - 2, plankH - 2);
+
+      // Subtle lengthwise grain streaks
+      const streakCount = 10;
+      for (let s = 0; s < streakCount; s++) {
+        const sy = y + 3 + rand() * (plankH - 6);
+        const alpha = 0.05 + rand() * 0.09;
+        ctx.strokeStyle = rand() > 0.35
+          ? `rgba(22,14,9,${alpha.toFixed(3)})`
+          : `rgba(128,96,68,${(alpha * 0.65).toFixed(3)})`;
+        ctx.lineWidth = 1 + rand() * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x, sy);
+        const midY = sy + (rand() - 0.5) * 4;
+        const endY = sy + (rand() - 0.5) * 3;
+        if (typeof ctx.quadraticCurveTo === 'function') {
+          ctx.quadraticCurveTo(x + plankW * 0.5, midY, x + plankW - 2, endY);
+        } else {
+          ctx.lineTo(x + plankW * 0.5, midY);
+          ctx.lineTo(x + plankW - 2, endY);
+        }
+        ctx.stroke();
+      }
+
+      // Occasional knot
+      if (rand() < 0.32) {
+        const kx = x + 20 + rand() * (plankW - 40);
+        const ky = y + 10 + rand() * (plankH - 20);
+        const rx = 5 + rand() * 5;
+        const ry = 2.5 + rand() * 2;
+        ctx.fillStyle = 'rgba(26,17,11,0.42)';
+        if (typeof ctx.ellipse === 'function' && typeof ctx.fill === 'function') {
+          ctx.beginPath();
+          ctx.ellipse(kx, ky, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillRect(kx - rx, ky - ry, rx * 2, ry * 2);
+        }
+      }
+
+      // Subtle end seam & nails
+      ctx.fillStyle = 'rgba(12,8,5,0.65)';
+      ctx.fillRect(x + plankW - 2, y, 2, plankH);
+
+      ctx.fillStyle = 'rgba(18,16,15,0.55)';
+      if (typeof ctx.arc === 'function' && typeof ctx.fill === 'function') {
+        ctx.beginPath();
+        ctx.arc(x + 7, y + plankH * 0.28, 1.8, 0, Math.PI * 2);
+        ctx.arc(x + 7, y + plankH * 0.72, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(x + 5, y + plankH * 0.28 - 1.5, 3, 3);
+        ctx.fillRect(x + 5, y + plankH * 0.72 - 1.5, 3, 3);
+      }
+    }
+
+    // Horizontal dark seam between planks
+    ctx.fillStyle = 'rgba(10,7,4,0.82)';
+    ctx.fillRect(0, y, size, 2);
+    // Faint highlight lip on top edge
+    ctx.fillStyle = 'rgba(155,120,86,0.08)';
+    ctx.fillRect(0, y + 2, size, 1);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(14, 14);
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/**
+ * Distinct, worn & cracked loose floorboard patch texture so players can spot
+ * creaking floorboards at a glance against the darker oak floor.
+ */
+export function makeCreakBoardTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(99173);
+
+  // Dark widened subfloor border so loose planks visually pop from the floor
+  ctx.fillStyle = '#140d08';
+  ctx.fillRect(0, 0, W, H);
+
+  const boards = 3;
+  const pad = 10;
+  const gap = 10;
+  const boardH = (H - pad * 2 - gap * (boards - 1)) / boards;
+  const tones = ['#7d5e42', '#8a6849', '#75573d'];
+
+  for (let i = 0; i < boards; i++) {
+    const y = pad + i * (boardH + gap);
+    ctx.fillStyle = tones[i % tones.length];
+    ctx.fillRect(pad, y, W - pad * 2, boardH);
+
+    // Scuffed pale wear along center of each loose board
+    if (typeof ctx.createRadialGradient === 'function') {
+      const wearGrad = ctx.createRadialGradient(
+        W * 0.5,
+        y + boardH * 0.5,
+        16,
+        W * 0.5,
+        y + boardH * 0.5,
+        W * 0.44,
+      );
+      wearGrad.addColorStop(0, 'rgba(204, 174, 136, 0.28)');
+      wearGrad.addColorStop(1, 'rgba(40, 26, 16, 0.22)');
+      ctx.fillStyle = wearGrad;
+      ctx.fillRect(pad, y, W - pad * 2, boardH);
+    }
+
+    // Prominent grain lines
+    for (let s = 0; s < 14; s++) {
+      const sy = y + 4 + rand() * (boardH - 8);
+      ctx.strokeStyle = `rgba(38,24,14,${(0.12 + rand() * 0.14).toFixed(3)})`;
+      ctx.lineWidth = 1 + rand() * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(pad, sy);
+      ctx.lineTo(W - pad, sy + (rand() - 0.5) * 4);
+      ctx.stroke();
+    }
+
+    // Jagged splintered crack running across the board
+    ctx.strokeStyle = 'rgba(18,10,5,0.88)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    const cx0 = W * (0.28 + rand() * 0.44);
+    let cx = cx0;
+    const cy = y + boardH * 0.5;
+    ctx.moveTo(cx - 55, cy + (rand() - 0.5) * 14);
+    for (let k = 0; k < 6; k++) {
+      cx = cx0 - 35 + k * 20;
+      ctx.lineTo(cx, cy + (rand() - 0.5) * 18);
+    }
+    ctx.stroke();
+
+    // Rusted popped nail heads near both ends
+    const nailXs = [pad + 22, pad + 38, W - pad - 22, W - pad - 38];
+    const hasArcFill = typeof ctx.arc === 'function' && typeof ctx.fill === 'function';
+    for (let n = 0; n < nailXs.length; n++) {
+      const nx = nailXs[n];
+      const ny = y + (n % 2 === 0 ? boardH * 0.3 : boardH * 0.7);
+      if (hasArcFill) {
+        // Rust halo
+        ctx.fillStyle = 'rgba(116,52,26,0.6)';
+        ctx.beginPath();
+        ctx.arc(nx, ny, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        // Nail cap
+        ctx.fillStyle = '#3a2b26';
+        ctx.beginPath();
+        ctx.arc(nx, ny, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(195,140,104,0.45)';
+        ctx.beginPath();
+        ctx.arc(nx - 1, ny - 1, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(116,52,26,0.6)';
+        ctx.fillRect(nx - 7, ny - 7, 14, 14);
+        ctx.fillStyle = '#3a2b26';
+        ctx.fillRect(nx - 4, ny - 4, 8, 8);
+      }
+    }
+
+    // Faint pale bevel rim marking the loose board edge
+    ctx.strokeStyle = 'rgba(210,180,140,0.28)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad + 1, y + 1, W - pad * 2 - 2, boardH - 2);
+  }
+
+  // Outer warning hairline border of cracked gap around the creak spot
+  ctx.strokeStyle = 'rgba(196,158,112,0.35)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(3, 3, W - 6, H - 6);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 interface MetricMarker {
   meters: number;
   label: string;

@@ -48,6 +48,7 @@ export interface PlayerMotionState {
   fallRollBias: number;
   fallAirSwayPhase: number;
   isChased: boolean;
+  isTrapped?: boolean;
 }
 
 export function createInitialMotionState(spawn?: Partial<PlayerSpawnConfig>): PlayerMotionState {
@@ -103,6 +104,7 @@ export function createInitialMotionState(spawn?: Partial<PlayerSpawnConfig>): Pl
     fallRollBias: 1,
     fallAirSwayPhase: 0,
     isChased: false,
+    isTrapped: false,
   };
 }
 
@@ -132,6 +134,9 @@ export function createDefaultControllerState(): ControllerState {
     isDoorAnimating: false,
     isSquinting: false,
     isUsingGamepad: false,
+    isTrapped: false,
+    canRemoveTrap: false,
+    trapEscapeProgress: 0,
   };
 }
 

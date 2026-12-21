@@ -63,3 +63,44 @@ export function tryOpenDoorAhead(
 
   return openedAny;
 }
+
+/**
+ * Returns the nearest closed, non-animating door ahead within `openRange`
+ * without opening it. Used by the AI to pause briefly before opening doors.
+ */
+export function findClosedDoorAhead(
+  x: number,
+  z: number,
+  moveAngle: number,
+  doors: readonly SceneDoor[],
+  openRange: number,
+): SceneDoor | null {
+  if (doors.length === 0) return null;
+  const maxDistSq = openRange * openRange;
+  const fwdX = Math.sin(moveAngle);
+  const fwdZ = Math.cos(moveAngle);
+
+  let best: SceneDoor | null = null;
+  let bestDistSq = maxDistSq;
+  for (let i = 0; i < doors.length; i++) {
+    const d = doors[i];
+    if (d.isOpen || d.isAnimating) continue;
+
+    const dx = d.centerX - x;
+    const dz = d.centerZ - z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > bestDistSq) continue;
+
+    const dist = Math.sqrt(distSq);
+    if (dist > 0.1) {
+      const dot = (dx * fwdX + dz * fwdZ) / dist;
+      if (dot < -0.1) continue;
+    }
+
+    bestDistSq = distSq;
+    best = d;
+  }
+
+  return best;
+}
+

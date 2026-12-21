@@ -706,6 +706,7 @@ export function applyTraitsToAIOptions(
   } else if (traits.doorBuster) {
     out.autoOpenDoors = true;
     out.doorOpenRange = Math.max(out.doorOpenRange ?? 1.65, 2.6);
+    out.doorOpenDelay = 0;
   }
 
   if (traits.omniVision) {
@@ -763,6 +764,7 @@ export function applyTraitsToAIOptions(
   if (traits.doorHunter) {
     out.autoOpenDoors = true;
     out.doorOpenRange = Math.max(out.doorOpenRange ?? 1.65, 3.8);
+    out.doorOpenDelay = Math.min(out.doorOpenDelay ?? 0.35, 0.35);
   }
   if (traits.ghostWalk) {
     out.autoOpenDoors = false;

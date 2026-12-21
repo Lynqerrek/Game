@@ -11,6 +11,7 @@ import {
   VaultWall,
 } from '../types';
 import { buildArenaGeometry } from './arena';
+import { buildCreakSpots, CreakSpot } from './creakSpots';
 import { createSharedSceneMaterials } from './meshHelpers';
 import {
   DEFAULT_SCENE_LAYOUT,
@@ -36,6 +37,7 @@ export interface BuiltScene {
   ladders: ClimbLadder[];
   doors: SceneDoor[];
   pickups: PickupItem[];
+  creakSpots: CreakSpot[];
   dispose: () => void;
 }
 
@@ -78,6 +80,7 @@ export function buildMovementTestScene(
     pickups,
   };
 
+  let creakSpots: CreakSpot[] = [];
   if (options.includeArena !== false) {
     buildArenaGeometry({
       scene,
@@ -87,6 +90,7 @@ export function buildMovementTestScene(
       colliders,
       vaultWalls,
     });
+    creakSpots = buildCreakSpots(scene, maxAnisotropy, track);
   }
 
   const baseProps: readonly ScenePropDescriptor[] = options.layout ?? DEFAULT_SCENE_LAYOUT;
@@ -104,6 +108,7 @@ export function buildMovementTestScene(
     ladders,
     doors,
     pickups,
+    creakSpots,
     dispose: () => {
       for (let i = 0; i < disposables.length; i++) {
         disposables[i].dispose();

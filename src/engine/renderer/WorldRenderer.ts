@@ -17,6 +17,8 @@ import type {
   EnemyNoiseOptions,
   SimpleEnemyAIOptions,
 } from '../ai/types';
+import { BearTrapManager } from '../scene/bearTrapMesh';
+import { updateCreakSpots } from '../scene/creakSpots';
 import { buildEnemyMesh, EnemyMeshHandle } from '../scene/enemyMesh';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ColliderBox, ControllerState } from '../types';
@@ -57,6 +59,9 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isDoorAnimating',
   'isSquinting',
   'isUsingGamepad',
+  'isTrapped',
+  'canRemoveTrap',
+  'trapEscapeProgress',
 ];
 
 export interface AiHudState {
@@ -151,6 +156,7 @@ export function createWorldEngine(
   viewModelScene.add(viewModelCamera);
 
   const built = buildMovementTestScene(scene, renderer);
+  const trapManager = new BearTrapManager(scene);
   const controller = new StealthController(
     camera,
     canvas,
@@ -245,6 +251,27 @@ export function createWorldEngine(
   let lastAiY = enemyAI.getPosition().y;
   let lastAiZ = enemyAI.getPosition().z;
   let lastAiGazeYaw = enemyAI.getPosition().yaw;
+  let prevPlayerX = controller.getPlayerPose().posX;
+  let prevPlayerZ = controller.getPlayerPose().posZ;
+  const trapRemoveKeysHeld = new Set<string>();
+  const trapLookDirScratch = new THREE.Vector3();
+
+  const onTrapEscapeKeyDown = (e: KeyboardEvent) => {
+    if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space') {
+      trapRemoveKeysHeld.add(e.code);
+    }
+  };
+  const onTrapEscapeKeyUp = (e: KeyboardEvent) => {
+    if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space') {
+      trapRemoveKeysHeld.delete(e.code);
+    }
+  };
+  const onTrapEscapeBlur = () => {
+    trapRemoveKeysHeld.clear();
+  };
+  window.addEventListener('keydown', onTrapEscapeKeyDown);
+  window.addEventListener('keyup', onTrapEscapeKeyUp);
+  window.addEventListener('blur', onTrapEscapeBlur);
 
   const emitAiChange = (
     enabled: boolean,
@@ -388,6 +415,99 @@ export function createWorldEngine(
     }
     prevHardLanding = state.isHardLanding;
 
+    // Marked creaking floorboards emit a footstep alert when walked over quickly while standing
+    const safeDtForSpeed = Math.max(0.001, Math.min(dt, 0.05));
+    const playerHorizSpeed = Math.hypot(
+      playerPose.posX - prevPlayerX,
+      playerPose.posZ - prevPlayerZ,
+    ) / safeDtForSpeed;
+    prevPlayerX = playerPose.posX;
+    prevPlayerZ = playerPose.posZ;
+    if (!playerPose.isHidden && built.creakSpots.length > 0) {
+      const creaked = updateCreakSpots(
+        built.creakSpots,
+        Math.min(Math.max(dt, 0), 0.05),
+        playerPose.posX,
+        playerPose.feetY,
+        playerPose.posZ,
+        playerPose.isCrouched,
+        playerHorizSpeed,
+      );
+      if (creaked) {
+        emitNoise(creaked.x, creaked.z, {
+          y: creaked.y,
+          radius: 20.0,
+          loudness: 0.82,
+          kind: 'footstep',
+        });
+      }
+    }
+
+    // Granny-exact bear trap escape: look down at the trap and hold Remove continuously.
+    let isLookingAtTrap = false;
+    let isHoldingRemove = false;
+    if (trapManager.isPlayerTrapped()) {
+      camera.updateMatrixWorld();
+      camera.getWorldDirection(trapLookDirScratch);
+      isLookingAtTrap = trapManager.isCameraLookingAtActiveTrap(
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+        trapLookDirScratch.x,
+        trapLookDirScratch.y,
+        trapLookDirScratch.z,
+      );
+      isHoldingRemove = trapRemoveKeysHeld.size > 0;
+      if (!isHoldingRemove && typeof navigator.getGamepads === 'function') {
+        const pads = navigator.getGamepads();
+        for (let i = 0; i < pads.length; i++) {
+          const p = pads[i];
+          if (!p || !p.connected) continue;
+          if (p.buttons[0]?.pressed || p.buttons[2]?.pressed || (p.buttons[7]?.value ?? 0) > 0.5) {
+            isHoldingRemove = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // Update placed bear traps & handle snapping / hold-to-remove completion
+    const trapRes = trapManager.update(
+      dt,
+      playerPose.posX,
+      playerPose.feetY,
+      playerPose.posZ,
+      playerPose.isHidden,
+      state.isVaulting || state.isClimbing,
+      isLookingAtTrap,
+      isHoldingRemove,
+    );
+    if (trapRes.snapped) {
+      controller.setTrapped(true);
+      controller.triggerTrapSnap();
+      state.isTrapped = true;
+      state.canRemoveTrap = false;
+      state.trapEscapeProgress = 0;
+      emitNoise(trapRes.snapped.x, trapRes.snapped.z, {
+        y: trapRes.snapped.y,
+        radius: 34.0,
+        loudness: 1.0,
+        kind: 'custom',
+      });
+    } else if (trapRes.freed) {
+      controller.setTrapped(false);
+      state.isTrapped = false;
+      state.canRemoveTrap = false;
+      state.trapEscapeProgress = 0;
+    } else if (trapManager.isPlayerTrapped()) {
+      state.isTrapped = true;
+      state.canRemoveTrap = isLookingAtTrap;
+      state.trapEscapeProgress = trapManager.getEscapeProgress();
+    } else {
+      state.canRemoveTrap = false;
+      state.trapEscapeProgress = 0;
+    }
+
     // Compute player camera frustum ONCE per frame (and reuse when camera is stationary)
     camera.updateMatrixWorld();
     const viewElems = camera.matrixWorldInverse.elements;
@@ -442,6 +562,10 @@ export function createWorldEngine(
     lastAiY = aiSnapshot.y;
     lastAiZ = aiSnapshot.z;
     lastAiGazeYaw = aiSnapshot.gazeYaw;
+    const pendingTrap = enemyAI.drainPendingTrapPlacement?.();
+    if (pendingTrap) {
+      trapManager.placeTrap(pendingTrap.x, pendingTrap.y, pendingTrap.z);
+    }
     const anyChasing =
       aiSnapshot.enabled && !aiSnapshot.ghostMode && aiSnapshot.state === 'chase';
     const anyCanAttack = aiSnapshot.canAttack;
@@ -776,6 +900,11 @@ export function createWorldEngine(
       clearTimeout(frameId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', onTrapEscapeKeyDown);
+      window.removeEventListener('keyup', onTrapEscapeKeyUp);
+      window.removeEventListener('blur', onTrapEscapeBlur);
+      trapRemoveKeysHeld.clear();
+      trapManager.dispose();
       controller.dispose();
       enemyMesh.dispose();
       built.dispose();

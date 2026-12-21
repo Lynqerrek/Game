@@ -176,4 +176,7 @@ export interface ControllerState {
   isDoorAnimating: boolean;
   isSquinting: boolean;
   isUsingGamepad?: boolean;
+  isTrapped?: boolean;
+  canRemoveTrap?: boolean;
+  trapEscapeProgress?: number;
 }

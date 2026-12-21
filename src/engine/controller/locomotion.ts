@@ -161,7 +161,10 @@ export function stepFreeLocomotion(
     squintSpeedScale;
   const maxSpeed = baseMaxSpeed * (1 - 0.35 * Math.min(1, s.landingRecoveryTimer / 0.15));
 
-  if (lenSq > 0) {
+  if (s.isTrapped) {
+    s.velX = 0;
+    s.velZ = 0;
+  } else if (lenSq > 0) {
     const sinYaw = Math.sin(s.yaw);
     const cosYaw = Math.cos(s.yaw);
     const wishVx = (-sinYaw * inZ + cosYaw * inX) * maxSpeed;

@@ -127,7 +127,7 @@ export class StealthController {
         onToggleCrouch: () => {
           this.state.wantCrouch = !this.state.wantCrouch;
         },
-        canInteract: () => !isAnyScriptedActionAnimating(sys),
+        canInteract: () => !this.state.isTrapped && !isAnyScriptedActionAnimating(sys),
         onInteract: (trigger) => {
           routeInteractTrigger(trigger, this.camera, this.raycaster, this.state, sys, refs);
         },
@@ -151,6 +151,22 @@ export class StealthController {
 
   public isChased(): boolean {
     return this.state.isChased;
+  }
+
+  public setTrapped(trapped: boolean): void {
+    this.state.isTrapped = trapped;
+    if (trapped) {
+      this.state.velX = 0;
+      this.state.velZ = 0;
+    }
+  }
+
+  public triggerTrapSnap(): void {
+    this.state.velX = 0;
+    this.state.velZ = 0;
+    this.state.landingDip = Math.max(this.state.landingDip, 0.14);
+    this.state.landingPitch = Math.max(this.state.landingPitch, 0.12);
+    this.state.landingRoll = (Math.random() < 0.5 ? -1 : 1) * 0.06;
   }
 
   private resetPublicState(): ControllerState {
@@ -179,6 +195,7 @@ export class StealthController {
     ps.isDoorAnimating = this.systems.door.isAnyAnimating;
     ps.isSquinting = this.state.wantSquint;
     ps.isUsingGamepad = this.input.isUsingGamepad;
+    ps.isTrapped = Boolean(this.state.isTrapped);
     return ps;
   }
 

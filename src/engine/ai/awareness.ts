@@ -31,6 +31,7 @@ export function evaluateVisibleAwareness(
   hasActiveTraits: boolean,
   traits: EnemyTraits,
   dt: number,
+  escalationMult = 1,
 ): void {
   const angleRad = vision.angleRad ?? 0;
   const fovea = vision.foveaFactor ?? 1;
@@ -90,7 +91,8 @@ export function evaluateVisibleAwareness(
     exposureFactor *
     moveFactor *
     eyeContactBoost *
-    paranoidMult;
+    paranoidMult *
+    escalationMult;
 
   const nextAwareness =
     hasActiveTraits && traits.noPeripheral && exposure < 0.99

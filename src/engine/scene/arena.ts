@@ -7,7 +7,7 @@ import {
   ResourceTracker,
   SharedSceneMaterials,
 } from './meshHelpers';
-import { makeGridTexture } from './textures';
+import { makeWoodFloorTexture } from './textures';
 
 export interface ArenaBuildContext {
   scene: THREE.Scene;
@@ -26,8 +26,8 @@ export function buildArenaGeometry({
   colliders,
   vaultWalls,
 }: ArenaBuildContext): void {
-  const floorTex = track(makeGridTexture(maxAnisotropy));
-  const matFloor = track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }));
+  const floorTex = track(makeWoodFloorTexture(maxAnisotropy));
+  const matFloor = track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.82 }));
   const matWall = materials.wall;
   const matStep = track(new THREE.MeshStandardMaterial({ color: 0x525e73, roughness: 0.72 }));
   const matCrouch = track(new THREE.MeshStandardMaterial({ color: 0x6b5a4e, roughness: 0.75 }));

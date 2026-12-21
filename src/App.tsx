@@ -217,7 +217,7 @@ export default function App() {
             quietRemainingSec={aiState.escalationQuietRemainingSec}
             cooling={aiState.escalationCooling}
           />
-          <ReticleOverlay state={state} />
+          <ReticleOverlay state={state} ai={aiState} />
           <PostureHud
             isCrouched={state.isCrouched}
             isFalling={state.isFalling}

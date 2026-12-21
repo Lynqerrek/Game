@@ -44,6 +44,7 @@ export interface EnemyMeshHandle {
   setFovRays: (dists: ArrayLike<number>) => void;
   setVisible: (visible: boolean) => void;
   setFovVisible: (visible: boolean) => void;
+  setCulled?: (culled: boolean) => void;
   dispose: () => void;
 }
 
@@ -363,6 +364,8 @@ export function buildEnemyMesh(
   const targetGlint = IRIS_WHITE.clone();
 
   let explicitFovVisible = true;
+  let isCulled = false;
+  let detailDirty = true;
 
   const setFovRays: EnemyMeshHandle['setFovRays'] = (dists) => {
     fov.setRays(dists, lastScaleZ);
@@ -398,8 +401,9 @@ export function buildEnemyMesh(
     const safeTired = Number.isFinite(eyeTired) ? eyeTired : 0;
 
     // Rotate monster pupils AND the visible FOV cone identically to match actual gaze direction
-    eyesGroup.visible = mood !== 'idle';
-    fovCone.rotation.y = safeYaw;
+    const showEyes = mood !== 'idle';
+    if (eyesGroup.visible !== showEyes) eyesGroup.visible = showEyes;
+    if (fovCone.rotation.y !== safeYaw) fovCone.rotation.y = safeYaw;
     const clampedEyeYaw = THREE.MathUtils.clamp(safeYaw, -0.58, 0.58);
     const clampedEyePitch = THREE.MathUtils.clamp(safePitch, -0.40, 0.42);
     const blinkT = THREE.MathUtils.clamp(safeBlink, 0, 1);
@@ -409,32 +413,6 @@ export function buildEnemyMesh(
     const convT = THREE.MathUtils.clamp(safeConv, 0, 1);
     const tiredT = THREE.MathUtils.clamp(safeTired, 0, 1);
 
-    // Keep the center circle naturally ROUND; contract down to a tense pinpoint near attack range
-    const attackTighten = eyeCanAttack ? 0.16 : 0;
-    const sizeBase =
-      mood === 'chase'
-        ? Math.max(0.68, 1.04 - focusT * 0.18 - attackTighten + shockT * 0.10)
-        : mood === 'search'
-          ? 1.02 - focusT * 0.08
-          : 0.96 + awarenessT * 0.10;
-
-    // Asymmetric brow/eyelid posture: uneven squint when suspicious, wide shock on spot, heavy droop when tired
-    const squintT =
-      mood === 'chase'
-        ? THREE.MathUtils.clamp(focusT * 0.28, 0, 0.28)
-        : THREE.MathUtils.clamp(focusT * 0.20 + awarenessT * 0.34, 0, 0.44);
-    const hidePupilUnderShutLid = blinkT >= 0.82;
-
-    // Subtle nervous pupil micro-tremor during search/suspicion or close attack tension
-    const tremorAmp =
-      eyeCanAttack
-        ? 0.0011
-        : mood === 'search' || (mood === 'patrol' && awarenessT > 0.2)
-          ? 0.00075
-          : 0;
-    const tx = tremorAmp > 0 ? Math.sin(tremorPhase * 2.7) * tremorAmp : 0;
-    const ty = tremorAmp > 0 ? Math.cos(tremorPhase * 3.1) * tremorAmp : 0;
-
     // Smooth vertical & blink readability on the floor FOV cone (zero sudden alpha/scale pops)
     const downT = THREE.MathUtils.smoothstep(clampedEyePitch, 0.08, 0.22);
     const upT = THREE.MathUtils.smoothstep(-clampedEyePitch, 0.08, 0.22);
@@ -442,33 +420,78 @@ export function buildEnemyMesh(
     const pitchAlphaMult = 1 + downT * 0.18 - upT * 0.32;
     const awarenessBoost = mood === 'chase' ? 0 : awarenessT * 0.09;
     lastScaleZ = 1 - downT * 0.12 + upT * 0.06;
-    fovCone.scale.set(1, 1, lastScaleZ);
+    if (Math.abs(fovCone.scale.z - lastScaleZ) > 1e-4) {
+      fovCone.scale.set(1, 1, lastScaleZ);
+    }
 
-    for (let i = 0; i < eyeballPivots.length; i++) {
-      const side = i === 0 ? -1 : 1;
-      // Subtle two-eye convergence inward toward the nose bridge when staring closely
-      const vergence = -side * convT * 0.09;
-      eyeballPivots[i].rotation.y = clampedEyeYaw - side * MOUNT_YAW + vergence;
-      eyeballPivots[i].rotation.x = clampedEyePitch;
-      eyeballPivots[i].visible = !hidePupilUnderShutLid;
-      pupilScales[i].position.set(tx, ty, 0.0405);
-      pupilScales[i].scale.set(sizeBase, sizeBase, 1);
+    if (!isCulled) {
+      // Keep the center circle naturally ROUND; contract down to a tense pinpoint near attack range
+      const attackTighten = eyeCanAttack ? 0.16 : 0;
+      const sizeBase =
+        mood === 'chase'
+          ? Math.max(0.68, 1.04 - focusT * 0.18 - attackTighten + shockT * 0.10)
+          : mood === 'search'
+            ? 1.02 - focusT * 0.08
+            : 0.96 + awarenessT * 0.10;
 
-      const asymTilt = mood !== 'chase' && awarenessT > 0.08 ? side * awarenessT * 0.13 : 0;
-      const upperOpen = THREE.MathUtils.clamp(
-        -1.16 + squintT * 0.42 + clampedEyePitch * 0.36 + tiredT * 0.28 + asymTilt - shockT * 0.22,
-        -1.32,
-        -0.52,
-      );
-      const lowerOpen = THREE.MathUtils.clamp(
-        1.14 - squintT * 0.34 + clampedEyePitch * 0.14 - tiredT * 0.10 + shockT * 0.14,
-        0.54,
-        1.30,
-      );
-      upperLids[i].rotation.x = THREE.MathUtils.lerp(upperOpen, 0.18, blinkT);
-      lowerLids[i].rotation.x = THREE.MathUtils.lerp(lowerOpen, -0.12, blinkT);
-      // Slight asymmetric brow roll on the eyelid frame while suspicious
-      upperLids[i].rotation.z = mood !== 'chase' ? side * awarenessT * 0.10 : 0;
+      // Asymmetric brow/eyelid posture: uneven squint when suspicious, wide shock on spot, heavy droop when tired
+      const squintT =
+        mood === 'chase'
+          ? THREE.MathUtils.clamp(focusT * 0.28, 0, 0.28)
+          : THREE.MathUtils.clamp(focusT * 0.20 + awarenessT * 0.34, 0, 0.44);
+      const hidePupilUnderShutLid = blinkT >= 0.82;
+
+      // Subtle nervous pupil micro-tremor during search/suspicion or close attack tension
+      const tremorAmp =
+        eyeCanAttack
+          ? 0.0011
+          : mood === 'search' || (mood === 'patrol' && awarenessT > 0.2)
+            ? 0.00075
+            : 0;
+      const tx = tremorAmp > 0 ? Math.sin(tremorPhase * 2.7) * tremorAmp : 0;
+      const ty = tremorAmp > 0 ? Math.cos(tremorPhase * 3.1) * tremorAmp : 0;
+
+      const pupilVis = !hidePupilUnderShutLid;
+      for (let i = 0; i < eyeballPivots.length; i++) {
+        const side = i === 0 ? -1 : 1;
+        // Subtle two-eye convergence inward toward the nose bridge when staring closely
+        const vergence = -side * convT * 0.09;
+        const nextEy = clampedEyeYaw - side * MOUNT_YAW + vergence;
+        const ep = eyeballPivots[i];
+        if (Math.abs(ep.rotation.y - nextEy) > 1e-4) ep.rotation.y = nextEy;
+        if (Math.abs(ep.rotation.x - clampedEyePitch) > 1e-4) ep.rotation.x = clampedEyePitch;
+        if (ep.visible !== pupilVis) ep.visible = pupilVis;
+
+        const ps = pupilScales[i];
+        if (Math.abs(ps.position.x - tx) > 1e-5 || Math.abs(ps.position.y - ty) > 1e-5) {
+          ps.position.set(tx, ty, 0.0405);
+        }
+        if (Math.abs(ps.scale.x - sizeBase) > 1e-4) {
+          ps.scale.set(sizeBase, sizeBase, 1);
+        }
+
+        const asymTilt = mood !== 'chase' && awarenessT > 0.08 ? side * awarenessT * 0.13 : 0;
+        const upperOpen = THREE.MathUtils.clamp(
+          -1.16 + squintT * 0.42 + clampedEyePitch * 0.36 + tiredT * 0.28 + asymTilt - shockT * 0.22,
+          -1.32,
+          -0.52,
+        );
+        const lowerOpen = THREE.MathUtils.clamp(
+          1.14 - squintT * 0.34 + clampedEyePitch * 0.14 - tiredT * 0.10 + shockT * 0.14,
+          0.54,
+          1.30,
+        );
+        const nextUpperX = THREE.MathUtils.lerp(upperOpen, 0.18, blinkT);
+        const nextLowerX = THREE.MathUtils.lerp(lowerOpen, -0.12, blinkT);
+        const nextUpperZ = mood !== 'chase' ? side * awarenessT * 0.10 : 0;
+        const ul = upperLids[i];
+        const ll = lowerLids[i];
+        if (Math.abs(ul.rotation.x - nextUpperX) > 1e-4) ul.rotation.x = nextUpperX;
+        if (Math.abs(ul.rotation.z - nextUpperZ) > 1e-4) ul.rotation.z = nextUpperZ;
+        if (Math.abs(ll.rotation.x - nextLowerX) > 1e-4) ll.rotation.x = nextLowerX;
+      }
+    } else {
+      detailDirty = true;
     }
 
     const moodChanged = mood !== lastMood;
@@ -500,41 +523,50 @@ export function buildEnemyMesh(
     // Smooth white -> warm amber (suspicious) -> deep red (chase) iris cross-fade
     const attackPulse = eyeCanAttack ? 0.5 + 0.5 * Math.sin(tremorPhase * 2.2) : 0;
     if (mood === 'chase') {
-      targetIris.copy(IRIS_RED);
-      targetCore.copy(IRIS_CORE_RED);
-      targetGlint.copy(IRIS_GLINT_RED);
-      if (attackPulse > 0) {
-        targetCore.lerp(instIrisNormal, attackPulse * 0.25);
-      }
-      pupilHaloMat.opacity = Math.min(0.22, 0.18 + attackPulse * 0.04);
       targetFovColor.copy(FOV_COLOR_CHASE);
+      if (!isCulled) {
+        targetIris.copy(IRIS_RED);
+        targetCore.copy(IRIS_CORE_RED);
+        targetGlint.copy(IRIS_GLINT_RED);
+        if (attackPulse > 0) {
+          targetCore.lerp(instIrisNormal, attackPulse * 0.25);
+        }
+        pupilHaloMat.opacity = Math.min(0.22, 0.18 + attackPulse * 0.04);
+      }
     } else if (awarenessT > 0.05) {
       const amberMix = Math.min(1, awarenessT * 1.15);
-      targetIris.copy(instIrisNormal).lerp(IRIS_AMBER, amberMix);
-      targetCore.copy(instIrisNormal).lerp(IRIS_AMBER, amberMix * 0.85);
-      targetGlint.copy(instIrisNormal);
-      pupilHaloMat.opacity = 0.12 + amberMix * 0.06;
       targetFovColor.copy(instFovPatrol).lerp(FOV_COLOR_SEARCH, amberMix);
+      if (!isCulled) {
+        targetIris.copy(instIrisNormal).lerp(IRIS_AMBER, amberMix);
+        targetCore.copy(instIrisNormal).lerp(IRIS_AMBER, amberMix * 0.85);
+        targetGlint.copy(instIrisNormal);
+        pupilHaloMat.opacity = 0.12 + amberMix * 0.06;
+      }
     } else {
-      targetIris.copy(instIrisNormal);
-      targetCore.copy(instIrisNormal);
-      targetGlint.copy(instIrisNormal);
-      pupilHaloMat.opacity = mood === 'search' ? 0.14 : mood === 'idle' ? 0.08 : 0.12;
       targetFovColor.copy(
         mood === 'search' ? FOV_COLOR_SEARCH : mood === 'idle' ? FOV_COLOR_DISABLED : instFovPatrol,
       );
+      if (!isCulled) {
+        targetIris.copy(instIrisNormal);
+        targetCore.copy(instIrisNormal);
+        targetGlint.copy(instIrisNormal);
+        pupilHaloMat.opacity = mood === 'search' ? 0.14 : mood === 'idle' ? 0.08 : 0.12;
+      }
     }
 
-    // Snap cleanly on explicit instant mood switches with zero suspicion; cross-fade during live gameplay
-    const instantColorSnap = moodChanged && awarenessT === 0 && shockT === 0;
-    const colorLerp = instantColorSnap ? 1 : 0.16;
-    blendedIris.lerp(targetIris, colorLerp);
-    blendedCore.lerp(targetCore, colorLerp);
-    blendedGlint.lerp(targetGlint, colorLerp);
-    pupilOrbMat.color.copy(blendedIris);
-    pupilHaloMat.color.copy(blendedIris);
-    pupilCoreMat.color.copy(blendedCore);
-    pupilGlintMat.color.copy(blendedGlint);
+    if (!isCulled) {
+      // Snap cleanly on explicit instant mood switches or re-entering view; cross-fade during live gameplay
+      const instantColorSnap = (moodChanged && awarenessT === 0 && shockT === 0) || detailDirty;
+      const colorLerp = instantColorSnap ? 1 : 0.16;
+      blendedIris.lerp(targetIris, colorLerp);
+      blendedCore.lerp(targetCore, colorLerp);
+      blendedGlint.lerp(targetGlint, colorLerp);
+      pupilOrbMat.color.copy(blendedIris);
+      pupilHaloMat.color.copy(blendedIris);
+      pupilCoreMat.color.copy(blendedCore);
+      pupilGlintMat.color.copy(blendedGlint);
+      detailDirty = false;
+    }
 
     let desiredFill = (0.14 + awarenessBoost * 0.7) * pitchAlphaMult;
     let desiredEdge = (0.26 + awarenessBoost) * pitchAlphaMult;
@@ -559,10 +591,13 @@ export function buildEnemyMesh(
     fovMaterial.uniforms.uColor.value.lerp(targetFovColor, 0.18);
     fovMaterial.uniforms.uFillAlpha.value = fillOut;
     fovMaterial.uniforms.uEdgeAlpha.value = edgeOut;
-    fovCone.visible = explicitFovVisible && (fillOut > 0.002 || edgeOut > 0.002);
+    const showFov = explicitFovVisible && (fillOut > 0.002 || edgeOut > 0.002);
+    if (fovCone.visible !== showFov) fovCone.visible = showFov;
 
     // Subtle weapon carry posture synced to mood when not mid-attack swing
-    weapon.updateIdlePosture(mood, tremorPhase, eyeCanAttack);
+    if (!isCulled) {
+      weapon.updateIdlePosture(mood, tremorPhase, eyeCanAttack);
+    }
   };
 
   let proneActive = false;
@@ -615,6 +650,12 @@ export function buildEnemyMesh(
     setFovVisible: (visible: boolean) => {
       explicitFovVisible = visible;
       fovCone.visible = visible;
+    },
+    setCulled: (culled: boolean) => {
+      if (isCulled !== culled) {
+        isCulled = culled;
+        if (!culled) detailDirty = true;
+      }
     },
     dispose: () => {
       scene.remove(root);

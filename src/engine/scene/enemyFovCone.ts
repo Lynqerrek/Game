@@ -167,15 +167,15 @@ export function createEnemyFovCone(
   let lastInvScaleZ = -1;
   const outerRingOffset = FOV_RINGS * (FOV_SEGMENTS + 1);
   const outerPosFloatOffset = outerRingOffset * 3;
-  const ringStride = FOV_SEGMENTS + 1;
-  const ringPosFloatCount = ringStride * 3;
 
   const setRays = (dists: ArrayLike<number>, scaleZ: number): void => {
     const invScaleZ = scaleZ > 0.1 ? 1 / scaleZ : 1;
     const scaleChanged = Math.abs(invScaleZ - lastInvScaleZ) > 1e-5;
     const hitThreshold = sightRange * 0.985;
-    let posDirty = false;
-    let hitDirty = false;
+    let minPosSi = FOV_SEGMENTS + 1;
+    let maxPosSi = -1;
+    let minHitSi = FOV_SEGMENTS + 1;
+    let maxHitSi = -1;
     for (let si = 0; si <= FOV_SEGMENTS; si++) {
       const raw = si < dists.length ? dists[si] : sightRange;
       const clamped = Math.max(0.05, Math.min(sightRange, Number.isFinite(raw) ? raw : sightRange));
@@ -191,23 +191,26 @@ export function createEnemyFovCone(
       if (hitChanged) {
         hitArr[si] = isHit;
         hitArr[outerIdx] = isHit;
-        hitDirty = true;
+        if (si < minHitSi) minHitSi = si;
+        if (si > maxHitSi) maxHitSi = si;
       }
       const pIdx = outerIdx * 3;
       posArr[pIdx] = fovSin[si] * clamped;
       posArr[pIdx + 2] = fovCos[si] * clamped * zScale;
-      posDirty = true;
+      if (si < minPosSi) minPosSi = si;
+      if (si > maxPosSi) maxPosSi = si;
     }
     lastInvScaleZ = invScaleZ;
-    if (posDirty) {
+    if (maxPosSi >= minPosSi) {
       posAttr.clearUpdateRanges();
-      posAttr.addUpdateRange(outerPosFloatOffset, ringPosFloatCount);
+      posAttr.addUpdateRange(outerPosFloatOffset + minPosSi * 3, (maxPosSi - minPosSi + 1) * 3);
       posAttr.needsUpdate = true;
     }
-    if (hitDirty) {
+    if (maxHitSi >= minHitSi) {
+      const hitCount = maxHitSi - minHitSi + 1;
       hitAttr.clearUpdateRanges();
-      hitAttr.addUpdateRange(0, ringStride);
-      hitAttr.addUpdateRange(outerRingOffset, ringStride);
+      hitAttr.addUpdateRange(minHitSi, hitCount);
+      hitAttr.addUpdateRange(outerRingOffset + minHitSi, hitCount);
       hitAttr.needsUpdate = true;
     }
   };

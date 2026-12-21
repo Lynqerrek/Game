@@ -233,6 +233,10 @@ export function createWorldEngine(
   const frameProjScreenMat = new THREE.Matrix4();
   const frameFrustum = new THREE.Frustum();
   const fovCullSphere = new THREE.Sphere();
+  const enemyBodyCullSphere = new THREE.Sphere();
+  const lastFrustumViewMat = new Float32Array(16);
+  const lastFrustumProjMat = new Float32Array(16);
+  let frustumValid = false;
 
   const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean =>
     enemyAI.alertToNoise(x, z, noiseOpts);
@@ -311,6 +315,8 @@ export function createWorldEngine(
   let frameId = 0;
   let cancelScheduledDraw: (() => void) | null = null;
   let prevRecoveryCount = controller.getItemRecoveryCount();
+  let wasSceneDynamic = false;
+  let shadowThrottleTimer = 0;
   let disposed = false;
   const prevState = createDefaultControllerState();
 
@@ -382,10 +388,29 @@ export function createWorldEngine(
     }
     prevHardLanding = state.isHardLanding;
 
-    // Compute player camera frustum ONCE per frame for both enemy FOV culling and pickup glow culling
+    // Compute player camera frustum ONCE per frame (and reuse when camera is stationary)
     camera.updateMatrixWorld();
-    frameProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    frameFrustum.setFromProjectionMatrix(frameProjScreenMat);
+    const viewElems = camera.matrixWorldInverse.elements;
+    const projElems = camera.projectionMatrix.elements;
+    let camDirty = !frustumValid;
+    if (!camDirty) {
+      for (let i = 0; i < 16; i++) {
+        if (
+          Math.abs(viewElems[i] - lastFrustumViewMat[i]) > 1e-6 ||
+          Math.abs(projElems[i] - lastFrustumProjMat[i]) > 1e-6
+        ) {
+          camDirty = true;
+          break;
+        }
+      }
+    }
+    if (camDirty) {
+      frameProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frameFrustum.setFromProjectionMatrix(frameProjScreenMat);
+      lastFrustumViewMat.set(viewElems);
+      lastFrustumProjMat.set(projElems);
+      frustumValid = true;
+    }
 
     // Conservative sphere enclosing the active FOV cone (+1.5m motion/turn padding)
     const liveAiCfg = enemyAI.getConfig();
@@ -399,6 +424,11 @@ export function createWorldEngine(
     );
     fovCullSphere.radius = fovRadius;
     enemyAI.setFovCulled(!frameFrustum.intersectsSphere(fovCullSphere));
+
+    // Cull enemy eye/lid/pupil/weapon posture updates when her body capsule is outside the camera frustum
+    enemyBodyCullSphere.center.set(lastAiX, lastAiY + 0.85, lastAiZ);
+    enemyBodyCullSphere.radius = 1.6;
+    enemyMesh.setCulled?.(!frameFrustum.intersectsSphere(enemyBodyCullSphere));
 
     const holdPrimaryForHide =
       playerPose.isHidden &&
@@ -634,9 +664,25 @@ export function createWorldEngine(
       state.hasHeldItem !== prevState.hasHeldItem ||
       controller.isItemDropping() ||
       recoveryCount !== prevRecoveryCount;
-    if (!isSoftwareGl && rendererCfg.shadowsEnabled && sceneDynamic) {
-      renderer.shadowMap.needsUpdate = true;
+    if (!isSoftwareGl && rendererCfg.shadowsEnabled) {
+      if (sceneDynamic) {
+        const mustUpdateShadow =
+          !wasSceneDynamic ||
+          recoveryCount !== prevRecoveryCount ||
+          shadowThrottleTimer >= 0.033;
+        if (mustUpdateShadow) {
+          renderer.shadowMap.needsUpdate = true;
+          shadowThrottleTimer = 0;
+        } else {
+          shadowThrottleTimer += Math.max(0, Math.min(dt, 0.05));
+        }
+      } else if (wasSceneDynamic) {
+        // Immediate crisp shadow update once dynamic motion settles
+        renderer.shadowMap.needsUpdate = true;
+        shadowThrottleTimer = 0;
+      }
     }
+    wasSceneDynamic = sceneDynamic;
     prevRecoveryCount = recoveryCount;
 
     renderer.clear();

@@ -17,8 +17,8 @@ interface CachedPickupVisuals {
   phaseOffset: number;
 }
 
-const MAX_RT_W = 480;
-const MAX_RT_H = 270;
+const MAX_RT_W = 320;
+const MAX_RT_H = 180;
 const BLUR_SPREAD = 0.85;
 
 export interface PickupGlowPassHandle {
@@ -74,11 +74,23 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   const invParentMat = new THREE.Matrix4();
   const meshToParentMat = new THREE.Matrix4();
 
-  // Cached scene non-occluders (invisible hitboxes & sprites) to avoid full scene.traverse() every frame
+  interface CachedOccluder {
+    obj: THREE.Mesh;
+    isStatic: boolean;
+    worldSphere: THREE.Sphere;
+    localSphere: THREE.Sphere | null;
+  }
+
+  // Cached scene non-occluders & occluders to avoid full scene.traverse() every frame
   let cachedSceneRef: THREE.Scene | null = null;
   let cachedSceneChildCount = -1;
   let cachedPickupsCount = -1;
   const cachedNonOccluders: THREE.Object3D[] = [];
+  const cachedOccluders: CachedOccluder[] = [];
+  const cachedSprites: THREE.Sprite[] = [];
+  let cachedSpritesPickupsLen = -1;
+  let cachedSpritesFirstRef: PickupItem | null = null;
+  const occluderSphereScratch = new THREE.Sphere();
 
   // Mask/blur cache so standing still looking at a glowing pickup skips Passes 1–4 completely
   let cacheValid = false;
@@ -101,8 +113,11 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   }
   interface VisibleGlowItem {
     visuals: CachedPickupVisuals;
+    mesh: THREE.Object3D;
+    itemIdx: number;
     op: number;
     distFade: number;
+    fadedOp: number;
     minNdcX: number;
     maxNdcX: number;
     minNdcY: number;
@@ -117,8 +132,11 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     if (!rec) {
       rec = {
         visuals: null as unknown as CachedPickupVisuals,
+        mesh: null as unknown as THREE.Object3D,
+        itemIdx: 0,
         op: 0,
         distFade: 0,
+        fadedOp: 0,
         minNdcX: 0,
         maxNdcX: 0,
         minNdcY: 0,
@@ -137,8 +155,8 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   let pickupSeed = 0;
 
   const ensureTargets = (w: number, h: number) => {
-    const targetW = Math.max(128, Math.min(MAX_RT_W, Math.round(w * 0.5)));
-    const targetH = Math.max(72, Math.min(MAX_RT_H, Math.round(h * 0.5)));
+    const targetW = Math.max(128, Math.min(MAX_RT_W, Math.round(w * 0.45)));
+    const targetH = Math.max(72, Math.min(MAX_RT_H, Math.round(h * 0.45)));
     if (
       maskRT &&
       blurRT &&
@@ -279,7 +297,11 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     cachedSceneChildCount = scene.children.length;
     cachedPickupsCount = pickupCount;
     cachedNonOccluders.length = 0;
+    cachedOccluders.length = 0;
     cacheValid = false;
+
+    const isNonOccluderMat = (m: THREE.Material | undefined) =>
+      !m || m.visible === false || m.transparent === true || m.depthWrite === false;
 
     scene.traverse((obj) => {
       if (obj instanceof THREE.Sprite) {
@@ -292,13 +314,41 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
           return;
         }
         const mat = obj.material;
-        const isNonOccluderMat = (m: THREE.Material | undefined) =>
-          !m || m.visible === false || m.transparent === true || m.depthWrite === false;
         const skipMesh = Array.isArray(mat)
           ? mat.length > 0 && mat.every(isNonOccluderMat)
           : isNonOccluderMat(mat);
         if (skipMesh) {
           cachedNonOccluders.push(obj);
+          return;
+        }
+        const geom = obj.geometry as THREE.BufferGeometry | undefined;
+        if (geom) {
+          if (!geom.boundingSphere) geom.computeBoundingSphere();
+          const localSphere = geom.boundingSphere;
+          if (localSphere) {
+            let isStatic = obj.matrixAutoUpdate === false;
+            if (isStatic) {
+              let parent = obj.parent;
+              while (parent && parent !== scene) {
+                if (parent.matrixAutoUpdate !== false) {
+                  isStatic = false;
+                  break;
+                }
+                parent = parent.parent;
+              }
+            }
+            const worldSphere = new THREE.Sphere();
+            if (isStatic) {
+              obj.updateMatrixWorld();
+              worldSphere.copy(localSphere).applyMatrix4(obj.matrixWorld);
+            }
+            cachedOccluders.push({
+              obj,
+              isStatic,
+              worldSphere,
+              localSphere: isStatic ? null : localSphere,
+            });
+          }
         }
       }
     });
@@ -312,12 +362,24 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   };
 
   const hideProxySprites = (pickups: PickupItem[]) => {
+    if (
+      cachedSpritesPickupsLen !== pickups.length ||
+      (pickups.length > 0 && cachedSpritesFirstRef !== pickups[0])
+    ) {
+      cachedSprites.length = 0;
+      cachedSpritesPickupsLen = pickups.length;
+      cachedSpritesFirstRef = pickups.length > 0 ? pickups[0] : null;
+      for (let i = 0; i < pickups.length; i++) {
+        const visuals = getVisuals(pickups[i]);
+        if (visuals.sprite) cachedSprites.push(visuals.sprite);
+      }
+    }
     hiddenSprites.length = 0;
-    for (let i = 0; i < pickups.length; i++) {
-      const visuals = getVisuals(pickups[i]);
-      if (visuals.sprite && visuals.sprite.visible) {
-        visuals.sprite.visible = false;
-        hiddenSprites.push(visuals.sprite);
+    for (let i = 0; i < cachedSprites.length; i++) {
+      const s = cachedSprites[i];
+      if (s.visible) {
+        s.visible = false;
+        hiddenSprites.push(s);
       }
     }
   };
@@ -411,12 +473,14 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     activeProxies.length = 0;
     curSigBuf.length = 0;
     let minFrontDist = Infinity;
+    let maxPickupBackDist = 0;
+    let maxFadedOp = 0;
     let unionMinNdcX = Infinity;
     let unionMaxNdcX = -Infinity;
     let unionMinNdcY = Infinity;
     let unionMaxNdcY = -Infinity;
     let unionAnyInClip = false;
-    let anyCornerClipped = false;
+    let anyBehindNear = false;
     const maxFadeDistSq = FADE_END_DIST * FADE_END_DIST;
 
     for (let i = 0; i < pickups.length; i++) {
@@ -442,8 +506,13 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
       const rec = acquireVisibleRecord(visibleItems.length);
       rec.visuals = visuals;
+      rec.mesh = item.mesh;
+      rec.itemIdx = i;
       rec.op = op;
       rec.distFade = distFade;
+      const fadedOp = op * distFade;
+      rec.fadedOp = fadedOp;
+      if (fadedOp > maxFadedOp) maxFadedOp = fadedOp;
       const anchors = rec.anchors;
       anchors[0].score = -Infinity;
       anchors[1].score = -Infinity;
@@ -454,7 +523,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       let maxNdcY = -Infinity;
       let anyInClip = false;
 
-      // Project all 8 corners ONCE per visible pickup, feeding both Pass 5 front-depth and Pass 6 star anchors
+      // Project all 8 corners ONCE per visible pickup, feeding Pass 1 depth cull, Pass 5 front-depth, and Pass 6 star anchors
       const { localCenter, localHalf } = visuals;
       for (let xi = 0; xi <= 1; xi++) {
         const lx = localCenter.x + (xi ? localHalf.x : -localHalf.x);
@@ -464,42 +533,47 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
             const lz = localCenter.z + (zi ? localHalf.z : -localHalf.z);
             cornerScratch.set(lx, ly, lz).applyMatrix4(item.mesh.matrixWorld);
             viewPosScratch.copy(cornerScratch).applyMatrix4(camera.matrixWorldInverse);
-            const d = Math.max(camera.near, -viewPosScratch.z);
+            const rawD = -viewPosScratch.z;
+            if (rawD <= camera.near) {
+              anyBehindNear = true;
+            }
+            const d = rawD > camera.near ? rawD : camera.near;
             if (d < minFrontDist) minFrontDist = d;
+            if (d > maxPickupBackDist) maxPickupBackDist = d;
 
             projCorner.copy(cornerScratch).project(camera);
-            if (projCorner.z < -1 || projCorner.z > 1) {
-              anyCornerClipped = true;
-              continue;
-            }
-            anyInClip = true;
+            if (rawD <= camera.near) continue;
             const nx = projCorner.x;
             const ny = projCorner.y;
-            if (nx < minNdcX) minNdcX = nx;
-            if (nx > maxNdcX) maxNdcX = nx;
-            if (ny < minNdcY) minNdcY = ny;
-            if (ny > maxNdcY) maxNdcY = ny;
-
-            const s0 = nx * 0.72 + ny * 0.72;
-            const s1 = -nx * 0.85 + ny * 0.52;
-            const s2 = nx * 0.45 - ny * 0.82;
-            if (s0 > anchors[0].score) {
-              anchors[0].score = s0;
-              anchors[0].x = nx;
-              anchors[0].y = ny;
-              anchors[0].dist = d;
-            }
-            if (s1 > anchors[1].score) {
-              anchors[1].score = s1;
-              anchors[1].x = nx;
-              anchors[1].y = ny;
-              anchors[1].dist = d;
-            }
-            if (s2 > anchors[2].score) {
-              anchors[2].score = s2;
-              anchors[2].x = nx;
-              anchors[2].y = ny;
-              anchors[2].dist = d;
+            const cnx = nx < -1 ? -1 : nx > 1 ? 1 : nx;
+            const cny = ny < -1 ? -1 : ny > 1 ? 1 : ny;
+            if (cnx < minNdcX) minNdcX = cnx;
+            if (cnx > maxNdcX) maxNdcX = cnx;
+            if (cny < minNdcY) minNdcY = cny;
+            if (cny > maxNdcY) maxNdcY = cny;
+            if (projCorner.z >= -1 && projCorner.z <= 1) {
+              anyInClip = true;
+              const s0 = nx * 0.72 + ny * 0.72;
+              const s1 = -nx * 0.85 + ny * 0.52;
+              const s2 = nx * 0.45 - ny * 0.82;
+              if (s0 > anchors[0].score) {
+                anchors[0].score = s0;
+                anchors[0].x = nx;
+                anchors[0].y = ny;
+                anchors[0].dist = d;
+              }
+              if (s1 > anchors[1].score) {
+                anchors[1].score = s1;
+                anchors[1].x = nx;
+                anchors[1].y = ny;
+                anchors[1].dist = d;
+              }
+              if (s2 > anchors[2].score) {
+                anchors[2].score = s2;
+                anchors[2].x = nx;
+                anchors[2].y = ny;
+                anchors[2].dist = d;
+              }
             }
           }
         }
@@ -518,24 +592,43 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         if (maxNdcY > unionMaxNdcY) unionMaxNdcY = maxNdcY;
       }
       visibleItems.push(rec);
+    }
 
-      const fadedOp = op * distFade;
-      const m = item.mesh.matrixWorld.elements;
-      curSigBuf.push(i, Math.round(fadedOp * 50), m[12], m[13], m[14], m[0], m[5], m[10]);
+    if (visibleItems.length === 0) return;
 
-      for (let p = 0; p < visuals.proxies.length; p++) {
-        const pr = visuals.proxies[p];
+    // Normalize proxy mask intensity so pulsing opacity updates uMaxOpacity in Pass 5 without busting Passes 1-4 cache
+    const singleVisible = visibleItems.length === 1;
+    const invMaxOp = maxFadedOp > 1e-4 ? 1.0 / maxFadedOp : 1.0;
+    for (let v = 0; v < visibleItems.length; v++) {
+      const rec = visibleItems[v];
+      const normOp = singleVisible ? 1.0 : Math.min(1.0, rec.fadedOp * invMaxOp);
+      const m = rec.mesh.matrixWorld.elements;
+      if (singleVisible) {
+        curSigBuf.push(rec.itemIdx, m[12], m[13], m[14], m[0], m[5], m[10]);
+      } else {
+        curSigBuf.push(
+          rec.itemIdx,
+          Math.round(normOp * 20),
+          m[12],
+          m[13],
+          m[14],
+          m[0],
+          m[5],
+          m[10],
+        );
+      }
+      const proxies = rec.visuals.proxies;
+      for (let p = 0; p < proxies.length; p++) {
+        const pr = proxies[p];
         pr.source.updateMatrixWorld();
         pr.proxy.matrix.copy(pr.source.matrixWorld);
         pr.proxy.matrixWorld.copy(pr.source.matrixWorld);
         pr.proxy.matrixWorldNeedsUpdate = false;
         pr.proxy.visible = true;
-        pr.mat.color.setRGB(fadedOp, fadedOp, fadedOp);
+        pr.mat.color.setRGB(normOp, normOp, normOp);
         activeProxies.push(pr.proxy);
       }
     }
-
-    if (visibleItems.length === 0) return;
 
     renderer.getSize(sizeScratch);
     ensureTargets(sizeScratch.x, sizeScratch.y);
@@ -585,7 +678,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     let mainSh = viewH;
     if (
       unionAnyInClip &&
-      !anyCornerClipped &&
+      !anyBehindNear &&
       Number.isFinite(unionMinNdcX) &&
       Number.isFinite(unionMaxNdcX)
     ) {
@@ -632,6 +725,24 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
               bm.visible = false;
               hiddenOccluders.push(bm);
             }
+          }
+        }
+        // 3D depth-based occluder culling: any mesh strictly farther than the furthest visible pickup cannot occlude it
+        const occCutoff = maxPickupBackDist + 0.6;
+        for (let i = 0; i < cachedOccluders.length; i++) {
+          const occ = cachedOccluders[i];
+          const obj = occ.obj;
+          if (!obj.visible) continue;
+          let ws = occ.worldSphere;
+          if (!occ.isStatic && occ.localSphere) {
+            obj.updateMatrixWorld();
+            occluderSphereScratch.copy(occ.localSphere).applyMatrix4(obj.matrixWorld);
+            ws = occluderSphereScratch;
+          }
+          const maxReach = occCutoff + ws.radius;
+          if (camera.position.distanceToSquared(ws.center) > maxReach * maxReach) {
+            obj.visible = false;
+            hiddenOccluders.push(obj);
           }
         }
 
@@ -709,7 +820,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       compositeMat.uniforms.uSceneDepthTex.value = sceneDepthTex;
       compositeMat.uniforms.uCameraNear.value = camera.near;
       compositeMat.uniforms.uCameraFar.value = camera.far;
-      compositeMat.uniforms.uMaxOpacity.value = 1.0;
+      compositeMat.uniforms.uMaxOpacity.value = maxFadedOp;
       compositeMat.uniforms.uItemFrontDist.value = canReuseMask
         ? lastMinFrontDist
         : Number.isFinite(minFrontDist)

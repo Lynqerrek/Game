@@ -184,15 +184,30 @@ export class EnemyFovRaycaster {
       const invZ = Math.abs(dirZ) > 1e-8 ? 1 / dirZ : 1e12;
       let best = sightRange;
       for (let j = 0; j < blockerCount; j++) {
-        let tx1 = bMinX[j] * invX;
-        let tx2 = bMaxX[j] * invX;
+        const bx0 = bMinX[j];
+        const bx1 = bMaxX[j];
+        const bz0 = bMinZ[j];
+        const bz1 = bMaxZ[j];
+        if (
+          (dirX >= 0 && bx1 < 0) ||
+          (dirX <= 0 && bx0 > 0) ||
+          (dirZ >= 0 && bz1 < 0) ||
+          (dirZ <= 0 && bz0 > 0)
+        ) {
+          continue;
+        }
+        if (bx0 > best || bx1 < -best || bz0 > best || bz1 < -best) {
+          continue;
+        }
+        let tx1 = bx0 * invX;
+        let tx2 = bx1 * invX;
         if (tx1 > tx2) {
           const tmp = tx1;
           tx1 = tx2;
           tx2 = tmp;
         }
-        let tz1 = bMinZ[j] * invZ;
-        let tz2 = bMaxZ[j] * invZ;
+        let tz1 = bz0 * invZ;
+        let tz2 = bz1 * invZ;
         if (tz1 > tz2) {
           const tmp = tz1;
           tz1 = tz2;

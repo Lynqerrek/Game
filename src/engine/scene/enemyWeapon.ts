@@ -112,6 +112,8 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   batMesh.name = 'EnemyWeaponBat';
   batMesh.castShadow = false;
   batMesh.receiveShadow = false;
+  batMesh.matrixAutoUpdate = false;
+  batMesh.updateMatrix();
   pivot.add(batMesh);
 
   const gripGeom = new THREE.CylinderGeometry(0.021, 0.020, 0.24, 12);
@@ -124,6 +126,8 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   gripMesh.position.y = 0.105;
   gripMesh.castShadow = false;
   gripMesh.receiveShadow = false;
+  gripMesh.matrixAutoUpdate = false;
+  gripMesh.updateMatrix();
   pivot.add(gripMesh);
 
   const stainGeom = new THREE.CylinderGeometry(0.0465, 0.0445, 0.17, 14);
@@ -136,6 +140,8 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   stainMesh.position.y = 0.79;
   stainMesh.castShadow = false;
   stainMesh.receiveShadow = false;
+  stainMesh.matrixAutoUpdate = false;
+  stainMesh.updateMatrix();
   pivot.add(stainMesh);
 
   let isSwinging = false;
@@ -201,18 +207,47 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
     if (isSwinging) return;
     const sway = Math.sin(tremorPhase * 0.16) * 0.045;
     const twitch = mood === 'chase' && eyeCanAttack ? Math.sin(tremorPhase * 1.9) * 0.06 : 0;
+    let px = -0.34;
+    let py = 0.94;
+    let pz = 0.12;
+    let rx = 0.22 + sway * 0.6;
+    let ry = -0.06;
+    let rz = -0.26 + sway * 0.3;
     if (mood === 'chase') {
-      pivot.position.set(-0.33, 1.04, 0.12);
-      pivot.rotation.set(-0.62 + sway * 0.5 + twitch, -0.26, -0.44 + sway * 0.4);
+      px = -0.33;
+      py = 1.04;
+      pz = 0.12;
+      rx = -0.62 + sway * 0.5 + twitch;
+      ry = -0.26;
+      rz = -0.44 + sway * 0.4;
     } else if (mood === 'search') {
-      pivot.position.set(-0.34, 0.99, 0.14);
-      pivot.rotation.set(-0.18 + sway * 0.4, -0.14, -0.34 + sway * 0.35);
+      px = -0.34;
+      py = 0.99;
+      pz = 0.14;
+      rx = -0.18 + sway * 0.4;
+      ry = -0.14;
+      rz = -0.34 + sway * 0.35;
     } else if (mood === 'idle') {
-      pivot.position.set(-0.35, 0.88, 0.10);
-      pivot.rotation.set(0.32, 0.0, -0.18);
-    } else {
-      pivot.position.set(-0.34, 0.94, 0.12);
-      pivot.rotation.set(0.22 + sway * 0.6, -0.06, -0.26 + sway * 0.3);
+      px = -0.35;
+      py = 0.88;
+      pz = 0.10;
+      rx = 0.32;
+      ry = 0.0;
+      rz = -0.18;
+    }
+    if (
+      Math.abs(pivot.position.x - px) > 1e-4 ||
+      Math.abs(pivot.position.y - py) > 1e-4 ||
+      Math.abs(pivot.position.z - pz) > 1e-4
+    ) {
+      pivot.position.set(px, py, pz);
+    }
+    if (
+      Math.abs(pivot.rotation.x - rx) > 1e-4 ||
+      Math.abs(pivot.rotation.y - ry) > 1e-4 ||
+      Math.abs(pivot.rotation.z - rz) > 1e-4
+    ) {
+      pivot.rotation.set(rx, ry, rz);
     }
   };
 

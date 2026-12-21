@@ -40,6 +40,7 @@ export function isCircleBlockedForEnemy(
   buffer: ColliderBox[],
   config: EnemyAIConfig,
   ignoreSet?: ReadonlySet<ColliderBox>,
+  preCollected = false,
 ): boolean {
   if (
     px < config.arenaMin ||
@@ -49,14 +50,16 @@ export function isCircleBlockedForEnemy(
   ) {
     return true;
   }
-  collectNearbyColliders(
-    px - radius - 0.1,
-    px + radius + 0.1,
-    pz - radius - 0.1,
-    pz + radius + 0.1,
-    colliders,
-    buffer,
-  );
+  if (!preCollected) {
+    collectNearbyColliders(
+      px - radius - 0.1,
+      px + radius + 0.1,
+      pz - radius - 0.1,
+      pz + radius + 0.1,
+      colliders,
+      buffer,
+    );
+  }
   const minY = y + config.stepClearance;
   const maxY = y + config.height;
   const rSq = radius * radius;
@@ -178,16 +181,19 @@ export function findEnemySupportY(
   buffer: ColliderBox[],
   config: EnemyAIConfig,
   ignoreSet?: ReadonlySet<ColliderBox>,
+  preCollected = false,
 ): number {
   const footMargin = 0.03;
-  collectNearbyColliders(
-    px - footMargin,
-    px + footMargin,
-    pz - footMargin,
-    pz + footMargin,
-    colliders,
-    buffer,
-  );
+  if (!preCollected) {
+    collectNearbyColliders(
+      px - footMargin,
+      px + footMargin,
+      pz - footMargin,
+      pz + footMargin,
+      colliders,
+      buffer,
+    );
+  }
   const maxStepTop = currentY + config.stepClearance;
   let bestY = 0;
 

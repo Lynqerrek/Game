@@ -101,7 +101,7 @@ export function buildArenaGeometry({
 
   // Narrow vault wall directly ahead of spawn (1.55m wide, 1.12m tall)
   addVaultPiece(0, 0.52, 2.225, 1.55, 1.04, 0.42, matVaultWall);
-  addVaultPiece(0, 1.08, 2.225, 1.63, 0.08, 0.5, matVaultLedge);
+  addBlock(0, 1.08, 2.225, 1.63, 0.08, 0.5, matVaultLedge);
 
   // Full-height flanking wing walls beside the vault wall (0.46m deep avoids Z-fighting
   // with both the 0.42m vault base and 0.50m ledge cap) so vaulting is faster than detouring.

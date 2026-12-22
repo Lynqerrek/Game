@@ -204,3 +204,53 @@
 .caught-dialog {
   animation: caught-dialog-in 0.55s ease-out forwards;
 }
+
+@keyframes blood-splat-hit {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.96;
+  }
+}
+
+@keyframes blood-splat-hit-rush-b {
+  0%, 38% {
+    opacity: 0;
+  }
+  48% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.96;
+  }
+}
+
+@keyframes blood-haze-breathe {
+  0%, 100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.blood-splat-hit {
+  animation: blood-splat-hit 0.28s ease-out forwards;
+}
+
+.blood-splat-hit-rush-a {
+  animation: blood-splat-hit 0.22s ease-out forwards;
+}
+
+.blood-splat-hit-rush-b {
+  animation: blood-splat-hit-rush-b 0.95s ease-out forwards;
+}
+
+.blood-haze-breathe {
+  animation: blood-haze-breathe 2.4s ease-in-out infinite;
+}
+

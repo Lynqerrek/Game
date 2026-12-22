@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BloodOverlay } from './components/hud/BloodOverlay';
 import { EscalationMeter } from './components/hud/EscalationMeter';
 import { PostureHud } from './components/hud/PostureHud';
 import { ReticleOverlay } from './components/hud/ReticleOverlay';
@@ -310,6 +311,14 @@ export default function App() {
           />
         </>
       )}
+
+      <BloodOverlay
+        caught={aiState.caught}
+        caughtPhase={aiState.caughtPhase}
+        caughtVariant={aiState.caughtVariant}
+        isTrapped={Boolean(state.isTrapped)}
+        isHardLanding={state.isHardLanding}
+      />
 
       {aiState.caughtPhase === 'down' && (
         <div

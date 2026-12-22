@@ -358,6 +358,7 @@ export class BearTrapManager {
     const baseGroupY = y + 0.012;
     const group = new THREE.Group();
     group.name = 'ai_bear_trap';
+    group.userData.dynamicGlowOccluder = true;
     group.position.set(x, baseGroupY, z);
     group.rotation.y = ((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1) * Math.PI * 2;
 

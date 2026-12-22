@@ -1,3 +1,4 @@
+import { collectNearbyColliders } from '../controller/collision';
 import { isCircleBlockedForEnemy, isSegmentClearForEnemy } from './collision';
 import { clamp } from './math';
 import type { ColliderBox, SceneDoor } from '../types';
@@ -53,7 +54,7 @@ export class EnemyNavGrid {
   private searchId = 1;
   private heapSize = 0;
 
-  private readonly rawIndices: number[] = [];
+  private rawIndices = new Int32Array(256);
   private rawCellX = new Float64Array(256);
   private rawCellZ = new Float64Array(256);
   private rawCellY = new Float64Array(256);
@@ -61,6 +62,9 @@ export class EnemyNavGrid {
   private nonDoorCacheLen = -1;
   private hasElevatedLayer = false;
   private lastDoorHash = -1;
+  private cachedTickHash = -1;
+  private inTick = false;
+  public bakeVersion = 0;
   private baked = false;
 
   constructor(
@@ -109,7 +113,17 @@ export class EnemyNavGrid {
     }
   }
 
-  public getDynamicHash(): number {
+  public beginTick(): void {
+    this.inTick = true;
+    this.cachedTickHash = this.computeLiveDynamicHash();
+  }
+
+  public endTick(): void {
+    this.inTick = false;
+    this.cachedTickHash = -1;
+  }
+
+  private computeLiveDynamicHash(): number {
     const len = this.colliders.length;
     if (len !== this.nonDoorCacheLen) {
       this.nonDoorColliders.length = 0;
@@ -129,12 +143,15 @@ export class EnemyNavGrid {
     return hash;
   }
 
-  private computeDynamicHash(): number {
-    return this.getDynamicHash();
+  public getDynamicHash(): number {
+    if (this.inTick && this.cachedTickHash !== -1) {
+      return this.cachedTickHash;
+    }
+    return this.computeLiveDynamicHash();
   }
 
   public ensureBaked(): void {
-    const hash = this.computeDynamicHash();
+    const hash = this.getDynamicHash();
     if (this.baked && hash === this.lastDoorHash) return;
     this.bake();
     this.lastDoorHash = hash;
@@ -142,6 +159,7 @@ export class EnemyNavGrid {
 
   public markDirty(): void {
     this.baked = false;
+    this.cachedTickHash = -1;
   }
 
   public bake(): void {
@@ -324,6 +342,7 @@ export class EnemyNavGrid {
       }
     }
 
+    this.bakeVersion++;
     this.baked = true;
   }
 
@@ -414,10 +433,12 @@ export class EnemyNavGrid {
     const maxLayer = this.hasElevatedLayer ? 1 : 0;
     const ls = this.layerSize;
 
+    let slopeCollected = false;
+    const mayBeSlope = Math.abs(by - ay) > 0.05;
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
-      const px = ax + (bx - ax) * t;
-      const pz = az + (bz - az) * t;
+      const px = ax + ddx * t;
+      const pz = az + ddz * t;
       const c = this.worldToCol(px);
       const r = this.worldToRow(pz);
       if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return false;
@@ -442,26 +463,40 @@ export class EnemyNavGrid {
       // Keep elevated stair shortcuts strictly inside the stair width (clearance >= 2)
       // so the AI never clips high side risers, while still permitting smooth side entry onto
       // the low 0.24m bottom step (h <= 0.28m) from floor level.
-      const isSlope = Math.abs(by - ay) > 0.05 || Math.abs(nextY - curY) > 0.05;
+      const isSlope = mayBeSlope || Math.abs(nextY - curY) > 0.05;
       const isHighSlope = nextY > 0.28 || curY > 0.28;
       if (isSlope && isHighSlope && s < steps && this.clearance[nextIdx] < 2) {
         return false;
       }
 
-      if (
-        isSlope &&
-        isCircleBlockedForEnemy(
-          px,
-          pz,
-          nextY,
-          pad,
-          this.colliders,
-          this.queryBuffer,
-          this.config,
-          this.doorColliders,
-        )
-      ) {
-        return false;
+      if (isSlope) {
+        if (!slopeCollected) {
+          slopeCollected = true;
+          const sPad = pad + 0.1;
+          collectNearbyColliders(
+            (ax < bx ? ax : bx) - sPad,
+            (ax > bx ? ax : bx) + sPad,
+            (az < bz ? az : bz) - sPad,
+            (az > bz ? az : bz) + sPad,
+            this.colliders,
+            this.queryBuffer,
+          );
+        }
+        if (
+          isCircleBlockedForEnemy(
+            px,
+            pz,
+            nextY,
+            pad,
+            this.colliders,
+            this.queryBuffer,
+            this.config,
+            this.doorColliders,
+            true,
+          )
+        ) {
+          return false;
+        }
       }
       curY = nextY;
     }
@@ -715,15 +750,20 @@ export class EnemyNavGrid {
 
     if (!found && bestIdx === startIdx) return false;
 
-    this.rawIndices.length = 0;
+    let rawLen = 0;
     let node = found ? goalIdx : bestIdx;
     while (node !== -1 && node !== startIdx) {
-      this.rawIndices.push(node);
+      if (rawLen >= this.rawIndices.length) {
+        const cap = this.rawIndices.length * 2;
+        const grown = new Int32Array(cap);
+        grown.set(this.rawIndices);
+        this.rawIndices = grown;
+      }
+      this.rawIndices[rawLen++] = node;
       node = this.cameFrom[node];
     }
-    if (this.rawIndices.length === 0) return false;
+    if (rawLen === 0) return false;
 
-    const rawLen = this.rawIndices.length;
     if (rawLen > this.rawCellX.length) {
       const cap = Math.max(rawLen, this.rawCellX.length * 2);
       this.rawCellX = new Float64Array(cap);

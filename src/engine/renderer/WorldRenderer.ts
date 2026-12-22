@@ -278,8 +278,9 @@ export function createWorldEngine(
   let lastAiY = enemyAI.getPosition().y;
   let lastAiZ = enemyAI.getPosition().z;
   let lastAiGazeYaw = enemyAI.getPosition().yaw;
-  let prevPlayerX = controller.getPlayerPose().posX;
-  let prevPlayerZ = controller.getPlayerPose().posZ;
+  const playerPoseScratch = controller.getPlayerPose();
+  let prevPlayerX = playerPoseScratch.posX;
+  let prevPlayerZ = playerPoseScratch.posZ;
   const heldTrapKeys = new Set<string>();
   let isTrapMouseHeld = false;
   let aiShakeClock = 0;
@@ -503,7 +504,7 @@ export function createWorldEngine(
     }
 
     const state = controller.update(dt);
-    const playerPose = controller.getPlayerPose();
+    const playerPose = controller.getPlayerPoseInto(playerPoseScratch);
 
     // Standard doors are silent (they only block sight). Dropped items & hard landings draw the AI.
     let itemTrapPinnedThisFrame = false;

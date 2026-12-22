@@ -148,6 +148,7 @@ export class PickupHandler {
     worldRevision = 0,
   ): void {
     const RECHECK_INTERVAL = 0.25;
+    const dropCount = this.activeDrops.length;
     for (let i = 0; i < pickups.length; i++) {
       const item = pickups[i];
       if (item.isHeld) {
@@ -155,16 +156,18 @@ export class PickupHandler {
         continue;
       }
 
-      let isDropping = false;
-      for (let j = 0; j < this.activeDrops.length; j++) {
-        if (this.activeDrops[j].item === item) {
-          isDropping = true;
-          break;
+      if (dropCount > 0) {
+        let isDropping = false;
+        for (let j = 0; j < dropCount; j++) {
+          if (this.activeDrops[j].item === item) {
+            isDropping = true;
+            break;
+          }
         }
-      }
-      if (isDropping) {
-        this.verifiedRest.delete(item);
-        continue;
+        if (isDropping) {
+          this.verifiedRest.delete(item);
+          continue;
+        }
       }
 
       const rx = item.mesh.rotation.x;

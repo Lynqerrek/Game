@@ -47,8 +47,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   // Separate scene for instanced star glints (1 draw call for all visible pickups & anchors)
   const starScene = new THREE.Scene();
   let starCap = INITIAL_STAR_CAP;
-  let starCenterArr = new Float32Array(starCap * 2);
-  let starHalfArr = new Float32Array(starCap * 2);
+  let starRectArr = new Float32Array(starCap * 4);
   let starUvArr = new Float32Array(starCap * 2);
   let starParamsArr = new Float32Array(starCap * 4);
 
@@ -56,16 +55,13 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   starGeom.index = quadGeom.index;
   starGeom.setAttribute('position', quadGeom.getAttribute('position'));
   starGeom.setAttribute('uv', quadGeom.getAttribute('uv'));
-  let starCenterAttr = new THREE.InstancedBufferAttribute(starCenterArr, 2);
-  let starHalfAttr = new THREE.InstancedBufferAttribute(starHalfArr, 2);
+  let starRectAttr = new THREE.InstancedBufferAttribute(starRectArr, 4);
   let starUvAttr = new THREE.InstancedBufferAttribute(starUvArr, 2);
   let starParamsAttr = new THREE.InstancedBufferAttribute(starParamsArr, 4);
-  starCenterAttr.setUsage(THREE.DynamicDrawUsage);
-  starHalfAttr.setUsage(THREE.DynamicDrawUsage);
+  starRectAttr.setUsage(THREE.DynamicDrawUsage);
   starUvAttr.setUsage(THREE.DynamicDrawUsage);
   starParamsAttr.setUsage(THREE.DynamicDrawUsage);
-  starGeom.setAttribute('aCenterNdc', starCenterAttr);
-  starGeom.setAttribute('aHalfSizeNdc', starHalfAttr);
+  starGeom.setAttribute('aRectNdc', starRectAttr);
   starGeom.setAttribute('aAnchorUv', starUvAttr);
   starGeom.setAttribute('aParams', starParamsAttr);
   starGeom.instanceCount = 0;
@@ -73,25 +69,22 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   const ensureStarCapacity = (needed: number) => {
     if (needed <= starCap) return;
     while (starCap < needed) starCap *= 2;
-    starCenterArr = new Float32Array(starCap * 2);
-    starHalfArr = new Float32Array(starCap * 2);
+    starRectArr = new Float32Array(starCap * 4);
     starUvArr = new Float32Array(starCap * 2);
     starParamsArr = new Float32Array(starCap * 4);
-    starCenterAttr = new THREE.InstancedBufferAttribute(starCenterArr, 2);
-    starHalfAttr = new THREE.InstancedBufferAttribute(starHalfArr, 2);
+    starRectAttr = new THREE.InstancedBufferAttribute(starRectArr, 4);
     starUvAttr = new THREE.InstancedBufferAttribute(starUvArr, 2);
     starParamsAttr = new THREE.InstancedBufferAttribute(starParamsArr, 4);
-    starCenterAttr.setUsage(THREE.DynamicDrawUsage);
-    starHalfAttr.setUsage(THREE.DynamicDrawUsage);
+    starRectAttr.setUsage(THREE.DynamicDrawUsage);
     starUvAttr.setUsage(THREE.DynamicDrawUsage);
     starParamsAttr.setUsage(THREE.DynamicDrawUsage);
-    starGeom.setAttribute('aCenterNdc', starCenterAttr);
-    starGeom.setAttribute('aHalfSizeNdc', starHalfAttr);
+    starGeom.setAttribute('aRectNdc', starRectAttr);
     starGeom.setAttribute('aAnchorUv', starUvAttr);
     starGeom.setAttribute('aParams', starParamsAttr);
   };
 
   const maskScene = new THREE.Scene();
+  const depthOnlyScene = new THREE.Scene();
 
   const mats = createGlowMaterials();
   const { depthOnlyMat, blurMat, compositeMat, starMat } = mats;
@@ -120,26 +113,25 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   const sphereScratch = new THREE.Sphere();
   const cache = new WeakMap<PickupItem, CachedPickupVisuals>();
   const hiddenSprites: THREE.Sprite[] = [];
-  const hiddenOccluders: THREE.Object3D[] = [];
   const activeProxies: THREE.Mesh[] = [];
-  const projCorner = new THREE.Vector3();
   const boxScratch = new THREE.Box3();
   const cornerScratch = new THREE.Vector3();
   const invParentMat = new THREE.Matrix4();
   const meshToParentMat = new THREE.Matrix4();
 
-  interface CachedOccluder {
-    obj: THREE.Mesh;
-    isStatic: boolean;
-    worldSphere: THREE.Sphere;
-    localSphere: THREE.Sphere | null;
+  interface DynamicOccluderProxy {
+    source: THREE.Mesh;
+    proxy: THREE.Mesh;
+    localSphere: THREE.Sphere;
   }
 
   let cachedSceneRef: THREE.Scene | null = null;
   let cachedSceneOccluderRootCount = -1;
   let cachedPickupsCount = -1;
-  const cachedNonOccluders: THREE.Object3D[] = [];
-  const cachedOccluders: CachedOccluder[] = [];
+  let staticDepthMesh: THREE.Mesh | null = null;
+  let hasStaticDepth = false;
+  const dynamicProxies: DynamicOccluderProxy[] = [];
+  const pickupBodyMeshSet = new Set<THREE.Object3D>();
   const cachedSprites: THREE.Sprite[] = [];
   let cachedSpritesPickupsLen = -1;
   let cachedSpritesFirstRef: PickupItem | null = null;
@@ -153,9 +145,21 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
   let lastRtH = 0;
   const lastCamMatrix = new Float32Array(16);
   const lastProjMatrix = new Float32Array(16);
-  const curSigBuf: number[] = [];
-  const lastSigBuf: number[] = [];
+  let sigCap = 64;
+  let curSigArr = new Float64Array(sigCap);
+  let lastSigArr = new Float64Array(sigCap);
+  let curSigLen = 0;
   let lastSigLen = -1;
+  const ensureSigCapacity = (needed: number) => {
+    if (needed <= sigCap) return;
+    while (sigCap < needed) sigCap *= 2;
+    const nextCur = new Float64Array(sigCap);
+    nextCur.set(curSigArr);
+    curSigArr = nextCur;
+    const nextLast = new Float64Array(sigCap);
+    nextLast.set(lastSigArr);
+    lastSigArr = nextLast;
+  };
 
   interface AnchorPt {
     x: number;
@@ -336,7 +340,36 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     return entry;
   };
 
-  const refreshNonOccluders = (scene: THREE.Scene, pickupCount: number) => {
+  const disposeStaticDepthMesh = () => {
+    if (staticDepthMesh) {
+      depthOnlyScene.remove(staticDepthMesh);
+      staticDepthMesh.geometry.dispose();
+      staticDepthMesh = null;
+    }
+    hasStaticDepth = false;
+  };
+
+  const clearDynamicProxies = () => {
+    for (let i = 0; i < dynamicProxies.length; i++) {
+      depthOnlyScene.remove(dynamicProxies[i].proxy);
+    }
+    dynamicProxies.length = 0;
+  };
+
+  const isNonOccluderMat = (m: THREE.Material | undefined) =>
+    !m || m.visible === false || m.transparent === true || m.depthWrite === false;
+
+  const isAncestorHiddenOrNoOcclude = (obj: THREE.Object3D, root: THREE.Scene): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur !== root) {
+      if (!cur.visible || cur.userData?.noGlowOcclude) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const refreshDepthOccluders = (scene: THREE.Scene, pickups: PickupItem[]) => {
+    const pickupCount = pickups.length;
     let occluderRootCount = 0;
     const children = scene.children;
     for (let i = 0; i < children.length; i++) {
@@ -354,62 +387,119 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     cachedSceneRef = scene;
     cachedSceneOccluderRootCount = occluderRootCount;
     cachedPickupsCount = pickupCount;
-    cachedNonOccluders.length = 0;
-    cachedOccluders.length = 0;
     cacheValid = false;
 
-    const isNonOccluderMat = (m: THREE.Material | undefined) =>
-      !m || m.visible === false || m.transparent === true || m.depthWrite === false;
+    disposeStaticDepthMesh();
+    clearDynamicProxies();
+
+    pickupBodyMeshSet.clear();
+    for (let i = 0; i < pickupCount; i++) {
+      const visuals = getVisuals(pickups[i]);
+      for (let b = 0; b < visuals.bodyMeshes.length; b++) {
+        pickupBodyMeshSet.add(visuals.bodyMeshes[b]);
+      }
+    }
+
+    const staticMeshes: THREE.Mesh[] = [];
+    let totalStaticVerts = 0;
 
     scene.traverse((obj) => {
-      if (obj instanceof THREE.Sprite) {
-        cachedNonOccluders.push(obj);
-        return;
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj instanceof THREE.InstancedMesh) return;
+      if (pickupBodyMeshSet.has(obj)) return;
+      if (obj.userData?.noGlowOcclude) return;
+      const mat = obj.material;
+      const skipMesh = Array.isArray(mat)
+        ? mat.length > 0 && mat.every(isNonOccluderMat)
+        : isNonOccluderMat(mat);
+      if (skipMesh) return;
+
+      const geom = obj.geometry as THREE.BufferGeometry | undefined;
+      if (!geom) return;
+      const posAttr = geom.getAttribute('position');
+      if (!posAttr || posAttr.count === 0) return;
+
+      // Determine whether this mesh and its full ancestor chain are static and non-animated
+      let isStatic = obj.matrixAutoUpdate === false && !obj.userData?.dynamicGlowOccluder;
+      let ancestorNoOcclude = false;
+      let ancestorHidden = !obj.visible;
+      let parent = obj.parent;
+      while (parent && parent !== scene) {
+        if (parent.userData?.noGlowOcclude) {
+          ancestorNoOcclude = true;
+          break;
+        }
+        if (!parent.visible) ancestorHidden = true;
+        if (parent.matrixAutoUpdate !== false || parent.userData?.dynamicGlowOccluder) {
+          isStatic = false;
+        }
+        parent = parent.parent;
       }
-      if (obj instanceof THREE.Mesh) {
-        if (obj.userData?.noGlowOcclude) {
-          cachedNonOccluders.push(obj);
-          return;
-        }
-        const mat = obj.material;
-        const skipMesh = Array.isArray(mat)
-          ? mat.length > 0 && mat.every(isNonOccluderMat)
-          : isNonOccluderMat(mat);
-        if (skipMesh) {
-          cachedNonOccluders.push(obj);
-          return;
-        }
-        const geom = obj.geometry as THREE.BufferGeometry | undefined;
-        if (geom) {
-          if (!geom.boundingSphere) geom.computeBoundingSphere();
-          const localSphere = geom.boundingSphere;
-          if (localSphere) {
-            let isStatic = obj.matrixAutoUpdate === false;
-            if (isStatic) {
-              let parent = obj.parent;
-              while (parent && parent !== scene) {
-                if (parent.matrixAutoUpdate !== false) {
-                  isStatic = false;
-                  break;
-                }
-                parent = parent.parent;
-              }
-            }
-            const worldSphere = new THREE.Sphere();
-            if (isStatic) {
-              obj.updateMatrixWorld();
-              worldSphere.copy(localSphere).applyMatrix4(obj.matrixWorld);
-            }
-            cachedOccluders.push({
-              obj,
-              isStatic,
-              worldSphere,
-              localSphere: isStatic ? null : localSphere,
-            });
+      if (ancestorNoOcclude) return;
+
+      if (isStatic && !ancestorHidden) {
+        obj.updateMatrixWorld();
+        const indexAttr = geom.index;
+        totalStaticVerts += indexAttr ? indexAttr.count : posAttr.count;
+        staticMeshes.push(obj);
+      } else {
+        if (!geom.boundingSphere) geom.computeBoundingSphere();
+        const localSphere = geom.boundingSphere;
+        if (!localSphere) return;
+        const proxy = new THREE.Mesh(geom, depthOnlyMat);
+        proxy.matrixAutoUpdate = false;
+        proxy.frustumCulled = false;
+        proxy.visible = false;
+        depthOnlyScene.add(proxy);
+        dynamicProxies.push({ source: obj, proxy, localSphere });
+      }
+    });
+
+    if (totalStaticVerts > 0) {
+      const mergedPos = new Float32Array(totalStaticVerts * 3);
+      let writeOffset = 0;
+      for (let m = 0; m < staticMeshes.length; m++) {
+        const mesh = staticMeshes[m];
+        const geom = mesh.geometry as THREE.BufferGeometry;
+        const posAttr = geom.getAttribute('position');
+        const indexAttr = geom.index;
+        const me = mesh.matrixWorld.elements;
+        const m0 = me[0], m1 = me[1], m2 = me[2];
+        const m4 = me[4], m5 = me[5], m6 = me[6];
+        const m8 = me[8], m9 = me[9], m10 = me[10];
+        const m12 = me[12], m13 = me[13], m14 = me[14];
+
+        if (indexAttr) {
+          const ic = indexAttr.count;
+          for (let i = 0; i < ic; i++) {
+            const vi = indexAttr.getX(i);
+            const x = posAttr.getX(vi);
+            const y = posAttr.getY(vi);
+            const z = posAttr.getZ(vi);
+            mergedPos[writeOffset++] = m0 * x + m4 * y + m8 * z + m12;
+            mergedPos[writeOffset++] = m1 * x + m5 * y + m9 * z + m13;
+            mergedPos[writeOffset++] = m2 * x + m6 * y + m10 * z + m14;
+          }
+        } else {
+          const vc = posAttr.count;
+          for (let vi = 0; vi < vc; vi++) {
+            const x = posAttr.getX(vi);
+            const y = posAttr.getY(vi);
+            const z = posAttr.getZ(vi);
+            mergedPos[writeOffset++] = m0 * x + m4 * y + m8 * z + m12;
+            mergedPos[writeOffset++] = m1 * x + m5 * y + m9 * z + m13;
+            mergedPos[writeOffset++] = m2 * x + m6 * y + m10 * z + m14;
           }
         }
       }
-    });
+      const staticGeom = new THREE.BufferGeometry();
+      staticGeom.setAttribute('position', new THREE.BufferAttribute(mergedPos, 3));
+      staticDepthMesh = new THREE.Mesh(staticGeom, depthOnlyMat);
+      staticDepthMesh.matrixAutoUpdate = false;
+      staticDepthMesh.frustumCulled = false;
+      depthOnlyScene.add(staticDepthMesh);
+      hasStaticDepth = true;
+    }
   };
 
   const matricesEqual = (a: Float32Array | number[], b: Float32Array): boolean => {
@@ -496,10 +586,10 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         const i2 = count * 2;
         const i4 = count * 4;
         const angle = Math.sin(elapsed * 0.45 + cfg.phase) * 0.14;
-        starCenterArr[i2] = pt.x;
-        starCenterArr[i2 + 1] = pt.y;
-        starHalfArr[i2] = halfX;
-        starHalfArr[i2 + 1] = halfY;
+        starRectArr[i4] = pt.x;
+        starRectArr[i4 + 1] = pt.y;
+        starRectArr[i4 + 2] = halfX;
+        starRectArr[i4 + 3] = halfY;
         starUvArr[i2] = pt.x * 0.5 + 0.5;
         starUvArr[i2 + 1] = pt.y * 0.5 + 0.5;
         starParamsArr[i4] = twinkle;
@@ -513,12 +603,9 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     if (count === 0) return;
 
     starGeom.instanceCount = count;
-    starCenterAttr.clearUpdateRanges();
-    starCenterAttr.addUpdateRange(0, count * 2);
-    starCenterAttr.needsUpdate = true;
-    starHalfAttr.clearUpdateRanges();
-    starHalfAttr.addUpdateRange(0, count * 2);
-    starHalfAttr.needsUpdate = true;
+    starRectAttr.clearUpdateRanges();
+    starRectAttr.addUpdateRange(0, count * 4);
+    starRectAttr.needsUpdate = true;
     starUvAttr.clearUpdateRanges();
     starUvAttr.addUpdateRange(0, count * 2);
     starUvAttr.needsUpdate = true;
@@ -601,7 +688,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
     visibleItems.length = 0;
     activeProxies.length = 0;
-    curSigBuf.length = 0;
+    curSigLen = 0;
     let minFrontDist = Infinity;
     let maxPickupBackDist = 0;
     let maxFadedOp = 0;
@@ -665,20 +752,26 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       let anyInClip = false;
 
       const { localCenter, localHalf } = visuals;
-      const itemMat = item.mesh.matrixWorld;
+      const im = item.mesh.matrixWorld.elements;
+      const im0 = im[0], im1 = im[1], im2 = im[2];
+      const im4 = im[4], im5 = im[5], im6 = im[6];
+      const im8 = im[8], im9 = im[9], im10 = im[10];
+      const im12 = im[12], im13 = im[13], im14 = im[14];
+      const pm = activeProjScreenMat.elements;
+      const pm0 = pm[0], pm1 = pm[1], pm2 = pm[2], pm3 = pm[3];
+      const pm4 = pm[4], pm5 = pm[5], pm6 = pm[6], pm7 = pm[7];
+      const pm8 = pm[8], pm9 = pm[9], pm10 = pm[10], pm11 = pm[11];
+      const pm12 = pm[12], pm13 = pm[13], pm14 = pm[14], pm15 = pm[15];
       for (let xi = 0; xi <= 1; xi++) {
         const lx = localCenter.x + (xi ? localHalf.x : -localHalf.x);
         for (let yi = 0; yi <= 1; yi++) {
           const ly = localCenter.y + (yi ? localHalf.y : -localHalf.y);
           for (let zi = 0; zi <= 1; zi++) {
             const lz = localCenter.z + (zi ? localHalf.z : -localHalf.z);
-            cornerScratch.set(lx, ly, lz).applyMatrix4(itemMat);
-            const rawD = -(
-              v2 * cornerScratch.x +
-              v6 * cornerScratch.y +
-              v10 * cornerScratch.z +
-              v14
-            );
+            const wx = im0 * lx + im4 * ly + im8 * lz + im12;
+            const wy = im1 * lx + im5 * ly + im9 * lz + im13;
+            const wz = im2 * lx + im6 * ly + im10 * lz + im14;
+            const rawD = -(v2 * wx + v6 * wy + v10 * wz + v14);
             if (rawD <= camNear) {
               anyBehindNear = true;
             }
@@ -687,16 +780,17 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
             if (d > maxPickupBackDist) maxPickupBackDist = d;
 
             if (rawD <= camNear) continue;
-            projCorner.copy(cornerScratch).applyMatrix4(activeProjScreenMat);
-            const nx = projCorner.x;
-            const ny = projCorner.y;
+            const invW = 1 / (pm3 * wx + pm7 * wy + pm11 * wz + pm15);
+            const nx = (pm0 * wx + pm4 * wy + pm8 * wz + pm12) * invW;
+            const ny = (pm1 * wx + pm5 * wy + pm9 * wz + pm13) * invW;
+            const nz = (pm2 * wx + pm6 * wy + pm10 * wz + pm14) * invW;
             const cnx = nx < -1 ? -1 : nx > 1 ? 1 : nx;
             const cny = ny < -1 ? -1 : ny > 1 ? 1 : ny;
             if (cnx < minNdcX) minNdcX = cnx;
             if (cnx > maxNdcX) maxNdcX = cnx;
             if (cny < minNdcY) minNdcY = cny;
             if (cny > maxNdcY) maxNdcY = cny;
-            if (projCorner.z >= -1 && projCorner.z <= 1) {
+            if (nz >= -1 && nz <= 1) {
               anyInClip = true;
               const s0 = nx * 0.72 + ny * 0.72;
               const s1 = -nx * 0.85 + ny * 0.52;
@@ -743,23 +837,28 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
     const singleVisible = visibleItems.length === 1;
     const invMaxOp = maxFadedOp > 1e-4 ? 1.0 / maxFadedOp : 1.0;
+    ensureSigCapacity(visibleItems.length * (singleVisible ? 7 : 8));
     for (let v = 0; v < visibleItems.length; v++) {
       const rec = visibleItems[v];
       const normOp = singleVisible ? 1.0 : Math.min(1.0, rec.fadedOp * invMaxOp);
       const m = rec.mesh.matrixWorld.elements;
       if (singleVisible) {
-        curSigBuf.push(rec.itemIdx, m[12], m[13], m[14], m[0], m[5], m[10]);
+        curSigArr[curSigLen++] = rec.itemIdx;
+        curSigArr[curSigLen++] = m[12];
+        curSigArr[curSigLen++] = m[13];
+        curSigArr[curSigLen++] = m[14];
+        curSigArr[curSigLen++] = m[0];
+        curSigArr[curSigLen++] = m[5];
+        curSigArr[curSigLen++] = m[10];
       } else {
-        curSigBuf.push(
-          rec.itemIdx,
-          Math.round(normOp * 20),
-          m[12],
-          m[13],
-          m[14],
-          m[0],
-          m[5],
-          m[10],
-        );
+        curSigArr[curSigLen++] = rec.itemIdx;
+        curSigArr[curSigLen++] = Math.round(normOp * 20);
+        curSigArr[curSigLen++] = m[12];
+        curSigArr[curSigLen++] = m[13];
+        curSigArr[curSigLen++] = m[14];
+        curSigArr[curSigLen++] = m[0];
+        curSigArr[curSigLen++] = m[5];
+        curSigArr[curSigLen++] = m[10];
       }
       const proxies = rec.visuals.proxies;
       for (let p = 0; p < proxies.length; p++) {
@@ -789,12 +888,12 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     ensureTargets(viewW, viewH);
     if (!maskRT || !blurRT || !compositeTarget || !sceneDepthTex) return;
 
-    refreshNonOccluders(scene, pickups.length);
+    refreshDepthOccluders(scene, pickups);
 
-    let sigMatches = curSigBuf.length === lastSigLen;
+    let sigMatches = curSigLen === lastSigLen;
     if (sigMatches) {
-      for (let i = 0; i < curSigBuf.length; i++) {
-        if (Math.abs(curSigBuf[i] - lastSigBuf[i]) > 1e-4) {
+      for (let i = 0; i < curSigLen; i++) {
+        if (Math.abs(curSigArr[i] - lastSigArr[i]) > 1e-4) {
           sigMatches = false;
           break;
         }
@@ -813,7 +912,6 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       matricesEqual(camera.projectionMatrix.elements, lastProjMatrix);
 
     const prevTarget = renderer.getRenderTarget();
-    const prevOverride = scene.overrideMaterial;
     const prevShadowAuto = renderer.shadowMap.autoUpdate;
     const prevScissorTest = renderer.getScissorTest();
     renderer.getClearColor(prevClearColor);
@@ -867,57 +965,42 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
 
     try {
       if (!canReuseMask) {
-        hiddenOccluders.length = 0;
-        for (let i = 0; i < cachedNonOccluders.length; i++) {
-          const obj = cachedNonOccluders[i];
-          if (obj.visible) {
-            obj.visible = false;
-            hiddenOccluders.push(obj);
-          }
-        }
-        for (let i = 0; i < pickups.length; i++) {
-          if (pickups[i].isHeld) continue;
-          const visuals = getVisuals(pickups[i]);
-          for (let b = 0; b < visuals.bodyMeshes.length; b++) {
-            const bm = visuals.bodyMeshes[b];
-            if (bm.visible) {
-              bm.visible = false;
-              hiddenOccluders.push(bm);
-            }
-          }
-        }
-
-        // Tight 3D depth + NDC-rect occluder culling: skips ~90% of scene meshes in Pass 1
-        // while keeping 100% pixel-identical occlusion behind walls, doors, and furniture.
+        // Sync and range/NDC-rect cull ONLY dynamic occluders; static geometry is 1 merged draw call.
         const occCutoff = maxPickupBackDist + 0.6;
         const projElems = camera.projectionMatrix.elements;
-        let visibleOccluderCount = 0;
-        for (let i = 0; i < cachedOccluders.length; i++) {
-          const occ = cachedOccluders[i];
-          const obj = occ.obj;
-          if (!obj.visible) continue;
-          let ws = occ.worldSphere;
-          if (!occ.isStatic && occ.localSphere) {
-            if (obj.matrixAutoUpdate || obj.matrixWorldNeedsUpdate) {
-              obj.updateMatrixWorld();
-            }
-            occluderSphereScratch.copy(occ.localSphere).applyMatrix4(obj.matrixWorld);
-            ws = occluderSphereScratch;
+        let visibleDynCount = 0;
+        for (let i = 0; i < dynamicProxies.length; i++) {
+          const dp = dynamicProxies[i];
+          const obj = dp.source;
+          if (isAncestorHiddenOrNoOcclude(obj, scene)) {
+            dp.proxy.visible = false;
+            continue;
           }
-          const maxReach = occCutoff + ws.radius;
-          const odx = ws.center.x - camPos.x;
-          const ody = ws.center.y - camPos.y;
-          const odz = ws.center.z - camPos.z;
+          const mat = obj.material;
+          const skipMat = Array.isArray(mat)
+            ? mat.length > 0 && mat.every(isNonOccluderMat)
+            : isNonOccluderMat(mat);
+          if (skipMat) {
+            dp.proxy.visible = false;
+            continue;
+          }
+          if (obj.matrixAutoUpdate || obj.matrixWorldNeedsUpdate) {
+            obj.updateMatrixWorld();
+          }
+          occluderSphereScratch.copy(dp.localSphere).applyMatrix4(obj.matrixWorld);
+          const maxReach = occCutoff + occluderSphereScratch.radius;
+          const odx = occluderSphereScratch.center.x - camPos.x;
+          const ody = occluderSphereScratch.center.y - camPos.y;
+          const odz = occluderSphereScratch.center.z - camPos.z;
           if (odx * odx + ody * ody + odz * odz > maxReach * maxReach) {
-            obj.visible = false;
-            hiddenOccluders.push(obj);
+            dp.proxy.visible = false;
             continue;
           }
           if (
             useScissor &&
             !sphereOverlapsNdcRect(
-              ws.center,
-              ws.radius,
+              occluderSphereScratch.center,
+              occluderSphereScratch.radius,
               vme,
               projElems,
               padNdcMinX,
@@ -927,11 +1010,14 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
               camNear,
             )
           ) {
-            obj.visible = false;
-            hiddenOccluders.push(obj);
+            dp.proxy.visible = false;
             continue;
           }
-          visibleOccluderCount++;
+          dp.proxy.matrix.copy(obj.matrixWorld);
+          dp.proxy.matrixWorld.copy(obj.matrixWorld);
+          dp.proxy.matrixWorldNeedsUpdate = false;
+          dp.proxy.visible = true;
+          visibleDynCount++;
         }
 
         renderer.shadowMap.autoUpdate = false;
@@ -951,11 +1037,9 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
           renderer.clear(true, true, false);
         }
 
-        // Pass 1: Pure occluder depth (skipped completely if zero occluders overlap the pickup rect)
-        if (visibleOccluderCount > 0) {
-          scene.overrideMaterial = depthOnlyMat;
-          renderer.render(scene, camera);
-          scene.overrideMaterial = null;
+        // Pass 1: Dedicated occluder depth scene (1 merged static draw call + visible dynamic proxies)
+        if (hasStaticDepth || visibleDynCount > 0) {
+          renderer.render(depthOnlyScene, camera);
         }
 
         // Pass 2: Visible pickup silhouettes
@@ -1005,10 +1089,9 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         lastCamFar = camera.far;
         lastRtW = rtW;
         lastRtH = rtH;
-        lastSigLen = curSigBuf.length;
-        lastSigBuf.length = lastSigLen;
-        for (let i = 0; i < lastSigLen; i++) {
-          lastSigBuf[i] = curSigBuf[i];
+        lastSigLen = curSigLen;
+        for (let i = 0; i < curSigLen; i++) {
+          lastSigArr[i] = curSigArr[i];
         }
         lastCamMatrix.set(vme);
         lastProjMatrix.set(camera.projectionMatrix.elements);
@@ -1040,15 +1123,10 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       // Pass 6: ALL twinkling 4-point star glints in ONE instanced draw call
       renderStarGlints(renderer, camera, visibleItems, viewW, viewH);
     } finally {
-      scene.overrideMaterial = prevOverride;
       renderer.shadowMap.autoUpdate = prevShadowAuto;
       renderer.setScissorTest(prevScissorTest);
       renderer.setRenderTarget(prevTarget);
       renderer.setClearColor(prevClearColor, prevClearAlpha);
-      for (let i = 0; i < hiddenOccluders.length; i++) {
-        hiddenOccluders[i].visible = true;
-      }
-      hiddenOccluders.length = 0;
       for (let i = 0; i < activeProxies.length; i++) {
         activeProxies[i].visible = false;
       }
@@ -1065,6 +1143,9 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       blurRT?.dispose();
       compositeTarget?.dispose();
       sceneDepthTex?.dispose();
+      disposeStaticDepthMesh();
+      clearDynamicProxies();
+      pickupBodyMeshSet.clear();
       starGeom.dispose();
       quadGeom.dispose();
       mats.dispose();

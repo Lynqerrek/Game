@@ -139,10 +139,12 @@ export const EscalationMeter = memo(function EscalationMeter({
   // Imperative refs for variable-speed burst-and-brake animation and directional arrows
   const fillRef = useRef<HTMLDivElement | null>(null);
   const needleRef = useRef<HTMLDivElement | null>(null);
+  const axisRef = useRef<HTMLDivElement | null>(null);
   const statusTextRef = useRef<HTMLSpanElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const upArrowRef = useRef<HTMLDivElement | null>(null);
   const downArrowRef = useRef<HTMLDivElement | null>(null);
+  const trackHeightRef = useRef<number>(0);
 
   const liveTrendRef = useRef<{
     enabled: boolean;
@@ -165,9 +167,12 @@ export const EscalationMeter = memo(function EscalationMeter({
     lastFrameMs: 0,
     rafId: 0,
     running: false,
+    lastMovingUp: null as boolean | null,
+    lastMovingDown: null as boolean | null,
   });
 
   useEffect(() => {
+    const anim = animRef.current;
     const applyArrows = (vel: number, val: number) => {
       const t = liveTrendRef.current;
       const movingUp = t.enabled && val < 0.995 && (vel > 0.008 || t.delta > 0);
@@ -177,28 +182,31 @@ export const EscalationMeter = memo(function EscalationMeter({
         !movingUp &&
         (vel < -0.006 || t.cooling || t.delta < 0);
 
-      if (upArrowRef.current) {
+      if (movingUp !== anim.lastMovingUp && upArrowRef.current) {
+        anim.lastMovingUp = movingUp;
         upArrowRef.current.style.opacity = movingUp ? '1' : '0';
         upArrowRef.current.style.visibility = movingUp ? 'visible' : 'hidden';
       }
-      if (downArrowRef.current) {
+      if (movingDown !== anim.lastMovingDown && downArrowRef.current) {
+        anim.lastMovingDown = movingDown;
         downArrowRef.current.style.opacity = movingDown ? '1' : '0';
         downArrowRef.current.style.visibility = movingDown ? 'visible' : 'hidden';
       }
     };
 
     const applyVisuals = (val: number, vel: number) => {
-      const pct = val * 100;
       if (fillRef.current) {
-        fillRef.current.style.height = `${pct}%`;
+        fillRef.current.style.transform = `scaleY(${val})`;
       }
       if (needleRef.current) {
-        needleRef.current.style.bottom = `${pct}%`;
+        const trackH = trackHeightRef.current;
+        if (trackH > 0) {
+          needleRef.current.style.transform = `translate3d(-50%, calc(50% - ${val * trackH}px), 0)`;
+        }
       }
       applyArrows(vel, val);
     };
 
-    const anim = animRef.current;
     const prevTarget = anim.targetLevel;
     const jumpSize = Math.abs(clamped - prevTarget);
     anim.targetLevel = clamped;
@@ -276,7 +284,22 @@ export const EscalationMeter = memo(function EscalationMeter({
 
   useEffect(() => {
     const anim = animRef.current;
+    const axisEl = axisRef.current;
+    const updateTrackHeight = () => {
+      if (!axisEl) return;
+      const h = axisEl.clientHeight;
+      if (h > 0) {
+        trackHeightRef.current = h;
+        if (needleRef.current) {
+          needleRef.current.style.transform = `translate3d(-50%, calc(50% - ${anim.displayLevel * h}px), 0)`;
+        }
+      }
+    };
+    updateTrackHeight();
+    const ro = typeof ResizeObserver !== 'undefined' && axisEl ? new ResizeObserver(updateTrackHeight) : null;
+    if (ro && axisEl) ro.observe(axisEl);
     return () => {
+      ro?.disconnect();
       if (anim.rafId) {
         cancelAnimationFrame(anim.rafId);
         anim.rafId = 0;
@@ -285,7 +308,6 @@ export const EscalationMeter = memo(function EscalationMeter({
     };
   }, []);
 
-  const initialPct = clamped * 100;
   const initialRising = enabled && delta > 0 && clamped < 0.995;
   const initialFalling = enabled && !initialRising && (cooling || delta < 0) && clamped > 0.005;
 
@@ -341,18 +363,18 @@ export const EscalationMeter = memo(function EscalationMeter({
         className="mt-[4.5cqw] flex h-[126cqw] w-full items-stretch justify-center gap-[6cqw]"
       >
         {/* Left delicate hairline axis */}
-        <div className="relative w-[16cqw] shrink-0">
+        <div ref={axisRef} className="relative w-[16cqw] shrink-0">
           {/* Thin faded vertical rail */}
           <div
             className="absolute inset-y-0 left-1/2 w-[1.1cqw] -translate-x-1/2 bg-white/22 shadow-[0_0_5px_rgba(0,0,0,0.9)]"
             aria-hidden="true"
           >
-            {/* Rising bone-white level line */}
+            {/* Rising bone-white level line (GPU scaleY transform, zero layout reflow) */}
             <div
               ref={fillRef}
-              className="absolute inset-x-0 bottom-0 transition-colors duration-300"
+              className="absolute inset-0 origin-bottom will-change-transform transition-colors duration-300"
               style={{
-                height: `${initialPct}%`,
+                transform: `scaleY(${clamped})`,
                 backgroundColor: needleColor,
                 boxShadow: '0 0 4px rgba(0,0,0,0.7)',
               }}
@@ -376,11 +398,13 @@ export const EscalationMeter = memo(function EscalationMeter({
             />
           ))}
 
-          {/* Sliding minimal needle + subtle directional chevrons */}
+          {/* Sliding minimal needle + subtle directional chevrons (GPU translate3d, zero layout reflow) */}
           <div
             ref={needleRef}
-            className="absolute left-1/2 z-10 -translate-x-1/2 translate-y-1/2"
-            style={{ bottom: `${initialPct}%` }}
+            className="absolute bottom-0 left-1/2 z-10 will-change-transform"
+            style={{
+              transform: 'translate3d(-50%, 50%, 0)',
+            }}
           >
             <div className="relative flex items-center justify-center">
               <div

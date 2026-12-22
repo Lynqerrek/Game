@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { CaughtPhase, CaughtVariant } from '../../engine/renderer/caughtSequence';
 
 interface BloodOverlayProps {
@@ -445,7 +445,7 @@ function paintBloodCanvas(
  * - Rush double-strike layers two separate staggered directional sprays
  * - Solid blood droplets stay steady (never pulse transparent) and linger/fade slowly after traps
  */
-export function BloodOverlay({
+export const BloodOverlay = memo(function BloodOverlay({
   caught,
   caughtPhase,
   caughtVariant,
@@ -580,4 +580,4 @@ export function BloodOverlay({
       />
     </div>
   );
-}
+});

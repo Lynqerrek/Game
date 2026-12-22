@@ -27,7 +27,7 @@ import { BedHandler } from './bed';
 import { CabinetHandler } from './cabinet';
 import { setCabinetDoorAngles } from './cabinetFrames';
 import { ChestHandler } from './chest';
-import { collectNearbyColliders, resolveHorizontalCollisions } from './collision';
+import { resolveHorizontalCollisions } from './collision';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { DoorHandler } from './door';
 import { ControllerInputHandler } from './input';
@@ -263,7 +263,14 @@ export class StealthController {
     this.systems.pickup.immobilizeItemInTrap(item, trapX, trapY, trapZ);
   }
 
-  public getPlayerPose(): {
+  public getPlayerPoseInto(out: {
+    posX: number;
+    feetY: number;
+    posZ: number;
+    isCrouched: boolean;
+    isHidden: boolean;
+    lookYaw: number;
+  }): {
     posX: number;
     feetY: number;
     posZ: number;
@@ -285,14 +292,13 @@ export class StealthController {
     // can spot the player mid-arc over vault walls and climbing rungs.
     if (sys.vault.isVaulting || sys.ladder.isClimbing) {
       const cam = this.camera.position;
-      return {
-        posX: cam.x,
-        feetY: Math.max(0, cam.y - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT),
-        posZ: cam.z,
-        isCrouched: false,
-        isHidden: false,
-        lookYaw,
-      };
+      out.posX = cam.x;
+      out.feetY = Math.max(0, cam.y - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT);
+      out.posZ = cam.z;
+      out.isCrouched = false;
+      out.isHidden = false;
+      out.lookYaw = lookYaw;
+      return out;
     }
 
     // During hiding entry/exit animations, keep the player visible at live camera coordinates
@@ -300,24 +306,40 @@ export class StealthController {
     if (hideAnimating) {
       const cam = this.camera.position;
       const lowCam = cam.y - this.state.feetY < 0.9;
-      return {
-        posX: cam.x,
-        feetY: this.state.feetY,
-        posZ: cam.z,
-        isCrouched: this.publicState.isCrouched || lowCam,
-        isHidden: false,
-        lookYaw,
-      };
+      out.posX = cam.x;
+      out.feetY = this.state.feetY;
+      out.posZ = cam.z;
+      out.isCrouched = this.publicState.isCrouched || lowCam;
+      out.isHidden = false;
+      out.lookYaw = lookYaw;
+      return out;
     }
 
-    return {
-      posX: this.state.posX,
-      feetY: this.state.feetY,
-      posZ: this.state.posZ,
-      isCrouched: this.publicState.isCrouched,
-      isHidden: fullyHidden,
-      lookYaw,
-    };
+    out.posX = this.state.posX;
+    out.feetY = this.state.feetY;
+    out.posZ = this.state.posZ;
+    out.isCrouched = this.publicState.isCrouched;
+    out.isHidden = fullyHidden;
+    out.lookYaw = lookYaw;
+    return out;
+  }
+
+  public getPlayerPose(): {
+    posX: number;
+    feetY: number;
+    posZ: number;
+    isCrouched: boolean;
+    isHidden: boolean;
+    lookYaw: number;
+  } {
+    return this.getPlayerPoseInto({
+      posX: 0,
+      feetY: 0,
+      posZ: 0,
+      isCrouched: false,
+      isHidden: false,
+      lookYaw: 0,
+    });
   }
 
   /**
@@ -818,15 +840,8 @@ export class StealthController {
       s.posZ += minDist;
     }
 
-    collectNearbyColliders(
-      s.posX - CONTROLLER_CONSTANTS.RADIUS - 0.5,
-      s.posX + CONTROLLER_CONSTANTS.RADIUS + 0.5,
-      s.posZ - CONTROLLER_CONSTANTS.RADIUS - 0.5,
-      s.posZ + CONTROLLER_CONSTANTS.RADIUS + 0.5,
-      this.colliders,
-      this.nearbyColliders,
-    );
-    resolveHorizontalCollisions(s, this.nearbyColliders);
+    // resolveHorizontalCollisions internally uses flat SoA broadphase when colliders >= 24
+    resolveHorizontalCollisions(s, this.colliders);
     routeCameraSync(this.camera, s, sys);
   }
 

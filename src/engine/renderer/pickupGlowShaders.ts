@@ -94,8 +94,7 @@ void main() {
 
 // Batched instanced star glint shader: all visible star anchors render in 1 single draw call
 const STAR_VERT = /* glsl */ `
-attribute vec2 aCenterNdc;
-attribute vec2 aHalfSizeNdc;
+attribute vec4 aRectNdc; // xy = centerNdc, zw = halfSizeNdc
 attribute vec2 aAnchorUv;
 attribute vec4 aParams; // x = twinkle, y = cosAngle, z = sinAngle, w = starDist
 
@@ -106,7 +105,7 @@ varying vec4 vParams;
 
 void main() {
   vLocal = uv * 2.0 - 1.0;
-  vec2 pos = aCenterNdc + vLocal * aHalfSizeNdc;
+  vec2 pos = aRectNdc.xy + vLocal * aRectNdc.zw;
   vScreenUv = pos * 0.5 + 0.5;
   vAnchorUv = aAnchorUv;
   vParams = aParams;

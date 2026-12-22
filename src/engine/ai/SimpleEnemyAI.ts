@@ -13,7 +13,7 @@ import { EnemyGazeController, type GazeResult, type GazeUpdateInput } from './ga
 import { approachAngle, clamp } from './math';
 import { EnemyNavGrid } from './navGrid';
 import { evaluateSoundHearing } from './sound';
-import { isProbeDirectionBlocked, STEER_ANGLE_OFFSETS } from './steering';
+import { pickClearSteerOffset } from './steering';
 import {
   applyTraitGazeOverrides,
   type ChaseTraitGoal,
@@ -189,6 +189,9 @@ export class SimpleEnemyAI implements EnemyAIController {
 
   private waypointIndex = 1;
   private prevWaypointIndex = 0;
+  private cachedWpIndex = -1;
+  private cachedWpBakeVer = -1;
+  private cachedWpY = 0;
   private pauseTimer = 0;
   private pauseBaseYaw = 0;
 
@@ -983,6 +986,8 @@ export class SimpleEnemyAI implements EnemyAIController {
       return this.fillSnapshot(false, Infinity);
     }
 
+    this.navGrid.beginTick();
+    try {
     this.elapsed += dt;
     this.repathTimer = Math.max(0, this.repathTimer - dt);
     this.avoidFlipCooldown = Math.max(0, this.avoidFlipCooldown - dt);
@@ -1523,6 +1528,9 @@ export class SimpleEnemyAI implements EnemyAIController {
 
     this.syncMesh();
     return this.fillSnapshot(canAttack, distToPlayer);
+    } finally {
+      this.navGrid.endTick();
+    }
   }
 
   private isPlayerSpotReachable(player: EnemyAIPlayerTarget): boolean {
@@ -1988,7 +1996,15 @@ export class SimpleEnemyAI implements EnemyAIController {
     }
 
     const wp = this.waypoints[this.waypointIndex];
-    const wpY = this.navGrid.resolveGroundY(wp.x, wp.z, 0);
+    if (
+      this.cachedWpIndex !== this.waypointIndex ||
+      this.cachedWpBakeVer !== this.navGrid.bakeVersion
+    ) {
+      this.cachedWpY = this.navGrid.resolveGroundY(wp.x, wp.z, 0);
+      this.cachedWpIndex = this.waypointIndex;
+      this.cachedWpBakeVer = this.navGrid.bakeVersion;
+    }
+    const wpY = this.cachedWpY;
     const dx = wp.x - this.x;
     const dz = wp.z - this.z;
     const distSq = dx * dx + dz * dz;
@@ -2294,43 +2310,24 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.doorWaitTimer = 0;
     }
 
-    // Two-stage slope-aware forward probe via steering.ts
+    // Two-stage slope-aware forward probe via single-broadphase steering fan
     let targetSteerOffset = 0;
-    if (
-      isProbeDirectionBlocked(
-        this.x,
-        this.y,
-        dist,
-        this.z,
-        moveAngle,
-        this.colliders,
-        this.nearbyColliders,
-        this.config,
-        this.doorColliders,
-      )
-    ) {
-      let foundClear = false;
-      for (let i = 0; i < STEER_ANGLE_OFFSETS.length; i++) {
-        const offset = STEER_ANGLE_OFFSETS[i] * this.avoidSide;
-        if (
-          !isProbeDirectionBlocked(
-            this.x,
-            this.y,
-            dist,
-            this.z,
-            moveAngle + offset,
-            this.colliders,
-            this.nearbyColliders,
-            this.config,
-            this.doorColliders,
-          )
-        ) {
-          targetSteerOffset = offset;
-          foundClear = true;
-          break;
-        }
-      }
-      if (!foundClear && this.avoidFlipCooldown <= 0) {
+    const steer = pickClearSteerOffset(
+      this.x,
+      this.y,
+      dist,
+      this.z,
+      moveAngle,
+      this.avoidSide,
+      this.colliders,
+      this.nearbyColliders,
+      this.config,
+      this.doorColliders,
+    );
+    if (steer.blocked) {
+      if (steer.foundClear) {
+        targetSteerOffset = steer.offset;
+      } else if (this.avoidFlipCooldown <= 0) {
         this.avoidSide = -this.avoidSide;
         this.avoidFlipCooldown = 0.75;
         this.repathTimer = 0;

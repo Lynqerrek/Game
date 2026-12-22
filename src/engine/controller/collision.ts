@@ -29,6 +29,13 @@ const GRID_THRESHOLD = 24;
 const GRID_CELL_SIZE = 3.0;
 const INV_CELL_SIZE = 1 / GRID_CELL_SIZE;
 
+/**
+ * Flat SoA + dual Compressed Sparse Row (CSR) spatial index:
+ * - Zero JS cell-bucket arrays (contiguous Int32Array offsets + indices)
+ * - Separate vision index pre-filtered against `collisionMask === 'item'`
+ * - Contiguous Float64Array AABBs reject non-overlapping boxes before dereferencing objects
+ * - Still checks live `allColliders[idx].disabled` for exact runtime door/lid mutation parity
+ */
 interface ColliderGridCache {
   source: ColliderBox[];
   length: number;
@@ -38,7 +45,16 @@ interface ColliderGridCache {
   maxCz: number;
   cols: number;
   rows: number;
-  cells: Array<number[] | undefined>;
+  minX: Float64Array;
+  maxX: Float64Array;
+  minY: Float64Array;
+  maxY: Float64Array;
+  minZ: Float64Array;
+  maxZ: Float64Array;
+  movOffsets: Int32Array;
+  movIndices: Int32Array;
+  visOffsets: Int32Array;
+  visIndices: Int32Array;
   seenStamp: Int32Array;
   stamp: number;
 }
@@ -46,58 +62,133 @@ interface ColliderGridCache {
 const gridCaches = new WeakMap<ColliderBox[], ColliderGridCache>();
 
 function buildColliderGrid(allColliders: ColliderBox[]): ColliderGridCache {
+  const len = allColliders.length;
+  const minXArr = new Float64Array(len);
+  const maxXArr = new Float64Array(len);
+  const minYArr = new Float64Array(len);
+  const maxYArr = new Float64Array(len);
+  const minZArr = new Float64Array(len);
+  const maxZArr = new Float64Array(len);
+  const isItemArr = new Uint8Array(len);
+
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
-  for (let i = 0; i < allColliders.length; i++) {
+  for (let i = 0; i < len; i++) {
     const b = allColliders[i];
-    if (b.minX < minX) minX = b.minX;
-    if (b.maxX > maxX) maxX = b.maxX;
-    if (b.minZ < minZ) minZ = b.minZ;
-    if (b.maxZ > maxZ) maxZ = b.maxZ;
+    const bx0 = b.minX;
+    const bx1 = b.maxX;
+    const bz0 = b.minZ;
+    const bz1 = b.maxZ;
+    minXArr[i] = bx0;
+    maxXArr[i] = bx1;
+    minYArr[i] = b.minY;
+    maxYArr[i] = b.maxY;
+    minZArr[i] = bz0;
+    maxZArr[i] = bz1;
+    isItemArr[i] = b.collisionMask === 'item' ? 1 : 0;
+    if (bx0 < minX) minX = bx0;
+    if (bx1 > maxX) maxX = bx1;
+    if (bz0 < minZ) minZ = bz0;
+    if (bz1 > maxZ) maxZ = bz1;
   }
+
   const minCx = Math.floor(minX * INV_CELL_SIZE);
   const maxCx = Math.floor(maxX * INV_CELL_SIZE);
   const minCz = Math.floor(minZ * INV_CELL_SIZE);
   const maxCz = Math.floor(maxZ * INV_CELL_SIZE);
   const cols = maxCx - minCx + 1;
   const rows = maxCz - minCz + 1;
-  const cells = new Array<number[] | undefined>(cols * rows);
+  const cellCount = cols * rows;
 
-  for (let i = 0; i < allColliders.length; i++) {
-    const b = allColliders[i];
-    const x0 = Math.floor(b.minX * INV_CELL_SIZE) - minCx;
-    const x1 = Math.floor(b.maxX * INV_CELL_SIZE) - minCx;
-    const z0 = Math.floor(b.minZ * INV_CELL_SIZE) - minCz;
-    const z1 = Math.floor(b.maxZ * INV_CELL_SIZE) - minCz;
+  const movCounts = new Int32Array(cellCount);
+  const visCounts = new Int32Array(cellCount);
+
+  // Pass 1: count entries per cell for both CSR tables
+  for (let i = 0; i < len; i++) {
+    const x0 = Math.floor(minXArr[i] * INV_CELL_SIZE) - minCx;
+    const x1 = Math.floor(maxXArr[i] * INV_CELL_SIZE) - minCx;
+    const z0 = Math.floor(minZArr[i] * INV_CELL_SIZE) - minCz;
+    const z1 = Math.floor(maxZArr[i] * INV_CELL_SIZE) - minCz;
+    const vis = isItemArr[i] === 0;
     for (let rz = z0; rz <= z1; rz++) {
       const rowOffset = rz * cols;
       for (let cx = x0; cx <= x1; cx++) {
         const key = rowOffset + cx;
-        let bucket = cells[key];
-        if (!bucket) {
-          bucket = [];
-          cells[key] = bucket;
-        }
-        bucket.push(i);
+        movCounts[key]++;
+        if (vis) visCounts[key]++;
+      }
+    }
+  }
+
+  // Prefix sums
+  const movOffsets = new Int32Array(cellCount + 1);
+  const visOffsets = new Int32Array(cellCount + 1);
+  let movSum = 0;
+  let visSum = 0;
+  for (let k = 0; k < cellCount; k++) {
+    movOffsets[k] = movSum;
+    movSum += movCounts[k];
+    visOffsets[k] = visSum;
+    visSum += visCounts[k];
+  }
+  movOffsets[cellCount] = movSum;
+  visOffsets[cellCount] = visSum;
+
+  const movIndices = new Int32Array(movSum);
+  const visIndices = new Int32Array(visSum);
+  const movCursor = new Int32Array(movOffsets.subarray(0, cellCount));
+  const visCursor = new Int32Array(visOffsets.subarray(0, cellCount));
+
+  // Pass 2: scatter collider indices into contiguous CSR arrays
+  for (let i = 0; i < len; i++) {
+    const x0 = Math.floor(minXArr[i] * INV_CELL_SIZE) - minCx;
+    const x1 = Math.floor(maxXArr[i] * INV_CELL_SIZE) - minCx;
+    const z0 = Math.floor(minZArr[i] * INV_CELL_SIZE) - minCz;
+    const z1 = Math.floor(maxZArr[i] * INV_CELL_SIZE) - minCz;
+    const vis = isItemArr[i] === 0;
+    for (let rz = z0; rz <= z1; rz++) {
+      const rowOffset = rz * cols;
+      for (let cx = x0; cx <= x1; cx++) {
+        const key = rowOffset + cx;
+        movIndices[movCursor[key]++] = i;
+        if (vis) visIndices[visCursor[key]++] = i;
       }
     }
   }
 
   return {
     source: allColliders,
-    length: allColliders.length,
+    length: len,
     minCx,
     maxCx,
     minCz,
     maxCz,
     cols,
     rows,
-    cells,
-    seenStamp: new Int32Array(allColliders.length),
+    minX: minXArr,
+    maxX: maxXArr,
+    minY: minYArr,
+    maxY: maxYArr,
+    minZ: minZArr,
+    maxZ: maxZArr,
+    movOffsets,
+    movIndices,
+    visOffsets,
+    visIndices,
+    seenStamp: new Int32Array(len),
     stamp: 0,
   };
+}
+
+function getGrid(allColliders: ColliderBox[]): ColliderGridCache {
+  let grid = gridCaches.get(allColliders);
+  if (!grid || grid.length !== allColliders.length) {
+    grid = buildColliderGrid(allColliders);
+    gridCaches.set(allColliders, grid);
+  }
+  return grid;
 }
 
 export function collectNearbyColliders(
@@ -123,14 +214,10 @@ export function collectNearbyColliders(
     return;
   }
 
-  let grid = gridCaches.get(allColliders);
-  if (!grid || grid.length !== len) {
-    grid = buildColliderGrid(allColliders);
-    gridCaches.set(allColliders, grid);
-  }
-
+  const grid = getGrid(allColliders);
+  const cols = grid.cols;
   const x0 = Math.max(0, Math.floor(minX * INV_CELL_SIZE) - grid.minCx);
-  const x1 = Math.min(grid.cols - 1, Math.floor(maxX * INV_CELL_SIZE) - grid.minCx);
+  const x1 = Math.min(cols - 1, Math.floor(maxX * INV_CELL_SIZE) - grid.minCx);
   const z0 = Math.max(0, Math.floor(minZ * INV_CELL_SIZE) - grid.minCz);
   const z1 = Math.min(grid.rows - 1, Math.floor(maxZ * INV_CELL_SIZE) - grid.minCz);
   if (x0 > x1 || z0 > z1) return;
@@ -142,22 +229,41 @@ export function collectNearbyColliders(
   }
   grid.stamp = stamp;
   const seen = grid.seenStamp;
-  const cells = grid.cells;
-  const cols = grid.cols;
+  const offsets = grid.movOffsets;
+  const indices = grid.movIndices;
+  const bx0 = grid.minX;
+  const bx1 = grid.maxX;
+  const bz0 = grid.minZ;
+  const bz1 = grid.maxZ;
+
+  // Single-cell fast path avoids outer loop + deduplication entirely
+  if (x0 === x1 && z0 === z1) {
+    const key = z0 * cols + x0;
+    const start = offsets[key];
+    const end = offsets[key + 1];
+    for (let k = start; k < end; k++) {
+      const idx = indices[k];
+      if (bx1[idx] < minX || bx0[idx] > maxX || bz1[idx] < minZ || bz0[idx] > maxZ) continue;
+      const b = allColliders[idx];
+      if (b.disabled) continue;
+      out.push(b);
+    }
+    return;
+  }
 
   for (let rz = z0; rz <= z1; rz++) {
     const rowOffset = rz * cols;
     for (let cx = x0; cx <= x1; cx++) {
-      const bucket = cells[rowOffset + cx];
-      if (!bucket) continue;
-      for (let k = 0; k < bucket.length; k++) {
-        const idx = bucket[k];
+      const key = rowOffset + cx;
+      const start = offsets[key];
+      const end = offsets[key + 1];
+      for (let k = start; k < end; k++) {
+        const idx = indices[k];
         if (seen[idx] === stamp) continue;
         seen[idx] = stamp;
+        if (bx1[idx] < minX || bx0[idx] > maxX || bz1[idx] < minZ || bz0[idx] > maxZ) continue;
         const b = allColliders[idx];
-        if (b.disabled || b.maxX < minX || b.minX > maxX || b.maxZ < minZ || b.minZ > maxZ) {
-          continue;
-        }
+        if (b.disabled) continue;
         out.push(b);
       }
     }
@@ -198,14 +304,10 @@ export function collectVisionBlockersFast(
     return;
   }
 
-  let grid = gridCaches.get(allColliders);
-  if (!grid || grid.length !== len) {
-    grid = buildColliderGrid(allColliders);
-    gridCaches.set(allColliders, grid);
-  }
-
+  const grid = getGrid(allColliders);
+  const cols = grid.cols;
   const x0 = Math.max(0, Math.floor(minX * INV_CELL_SIZE) - grid.minCx);
-  const x1 = Math.min(grid.cols - 1, Math.floor(maxX * INV_CELL_SIZE) - grid.minCx);
+  const x1 = Math.min(cols - 1, Math.floor(maxX * INV_CELL_SIZE) - grid.minCx);
   const z0 = Math.max(0, Math.floor(minZ * INV_CELL_SIZE) - grid.minCz);
   const z1 = Math.min(grid.rows - 1, Math.floor(maxZ * INV_CELL_SIZE) - grid.minCz);
   if (x0 > x1 || z0 > z1) return;
@@ -217,31 +319,60 @@ export function collectVisionBlockersFast(
   }
   grid.stamp = stamp;
   const seen = grid.seenStamp;
-  const cells = grid.cells;
-  const cols = grid.cols;
+  const offsets = grid.visOffsets;
+  const indices = grid.visIndices;
+  const bx0 = grid.minX;
+  const bx1 = grid.maxX;
+  const by0 = grid.minY;
+  const by1 = grid.maxY;
+  const bz0 = grid.minZ;
+  const bz1 = grid.maxZ;
+
+  if (x0 === x1 && z0 === z1) {
+    const key = z0 * cols + x0;
+    const start = offsets[key];
+    const end = offsets[key + 1];
+    for (let k = start; k < end; k++) {
+      const idx = indices[k];
+      if (
+        by1[idx] < minY ||
+        by0[idx] > maxY ||
+        bx1[idx] < minX ||
+        bx0[idx] > maxX ||
+        bz1[idx] < minZ ||
+        bz0[idx] > maxZ
+      ) {
+        continue;
+      }
+      const b = allColliders[idx];
+      if (b.disabled) continue;
+      out.push(b);
+    }
+    return;
+  }
 
   for (let rz = z0; rz <= z1; rz++) {
     const rowOffset = rz * cols;
     for (let cx = x0; cx <= x1; cx++) {
-      const bucket = cells[rowOffset + cx];
-      if (!bucket) continue;
-      for (let k = 0; k < bucket.length; k++) {
-        const idx = bucket[k];
+      const key = rowOffset + cx;
+      const start = offsets[key];
+      const end = offsets[key + 1];
+      for (let k = start; k < end; k++) {
+        const idx = indices[k];
         if (seen[idx] === stamp) continue;
         seen[idx] = stamp;
-        const b = allColliders[idx];
         if (
-          b.disabled ||
-          b.collisionMask === 'item' ||
-          b.maxY < minY ||
-          b.minY > maxY ||
-          b.maxX < minX ||
-          b.minX > maxX ||
-          b.maxZ < minZ ||
-          b.minZ > maxZ
+          by1[idx] < minY ||
+          by0[idx] > maxY ||
+          bx1[idx] < minX ||
+          bx0[idx] > maxX ||
+          bz1[idx] < minZ ||
+          bz0[idx] > maxZ
         ) {
           continue;
         }
+        const b = allColliders[idx];
+        if (b.disabled) continue;
         out.push(b);
       }
     }
@@ -255,21 +386,25 @@ export function checkOverheadBlocked(
   state: PlayerMotionState,
   colliders: ColliderBox[],
 ): boolean {
+  let list = colliders;
   if (colliders.length === 0) return false;
-  collectNearbyColliders(
-    state.posX - RADIUS - 0.05,
-    state.posX + RADIUS + 0.05,
-    state.posZ - RADIUS - 0.05,
-    state.posZ + RADIUS + 0.05,
-    colliders,
-    scratchNearby,
-  );
-  const len = scratchNearby.length;
+  if (colliders.length >= GRID_THRESHOLD) {
+    collectNearbyColliders(
+      state.posX - RADIUS - 0.05,
+      state.posX + RADIUS + 0.05,
+      state.posZ - RADIUS - 0.05,
+      state.posZ + RADIUS + 0.05,
+      colliders,
+      scratchNearby,
+    );
+    list = scratchNearby;
+  }
+  const len = list.length;
   if (len === 0) return false;
   const minY = state.feetY + CONTROLLER_CONSTANTS.CROUCH_HEIGHT + 0.04;
   const maxY = state.feetY + CONTROLLER_CONSTANTS.STAND_HEIGHT;
   for (let i = 0; i < len; i++) {
-    const b = scratchNearby[i];
+    const b = list[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
     if (circleIntersectsAABBSq(state.posX, state.posZ, OVERHEAD_R_SQ, b)) return true;
   }
@@ -283,21 +418,25 @@ export function canFitAtHeight(
   height: number,
   colliders: ColliderBox[],
 ): boolean {
+  let list = colliders;
   if (colliders.length === 0) return true;
-  collectNearbyColliders(
-    x - RADIUS - 0.05,
-    x + RADIUS + 0.05,
-    z - RADIUS - 0.05,
-    z + RADIUS + 0.05,
-    colliders,
-    scratchFitNearby,
-  );
-  const len = scratchFitNearby.length;
+  if (colliders.length >= GRID_THRESHOLD) {
+    collectNearbyColliders(
+      x - RADIUS - 0.05,
+      x + RADIUS + 0.05,
+      z - RADIUS - 0.05,
+      z + RADIUS + 0.05,
+      colliders,
+      scratchFitNearby,
+    );
+    list = scratchFitNearby;
+  }
+  const len = list.length;
   if (len === 0) return true;
   const minY = y + 0.04;
   const maxY = y + height;
   for (let i = 0; i < len; i++) {
-    const b = scratchFitNearby[i];
+    const b = list[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
     if (circleIntersectsAABBSq(x, z, FIT_R_SQ, b)) return false;
   }
@@ -306,28 +445,32 @@ export function canFitAtHeight(
 
 export function tryStepUp(state: PlayerMotionState, colliders: ColliderBox[]): void {
   if (colliders.length === 0 || (!state.isGrounded && state.velY < -0.25)) return;
-  collectNearbyColliders(
-    state.posX - RADIUS - 0.05,
-    state.posX + RADIUS + 0.05,
-    state.posZ - RADIUS - 0.05,
-    state.posZ + RADIUS + 0.05,
-    colliders,
-    scratchNearby,
-  );
-  const len = scratchNearby.length;
+  let list = colliders;
+  if (colliders.length >= GRID_THRESHOLD) {
+    collectNearbyColliders(
+      state.posX - RADIUS - 0.05,
+      state.posX + RADIUS + 0.05,
+      state.posZ - RADIUS - 0.05,
+      state.posZ + RADIUS + 0.05,
+      colliders,
+      scratchNearby,
+    );
+    list = scratchNearby;
+  }
+  const len = list.length;
   if (len === 0) return;
   let highestStepY = state.feetY;
   const minStepY = state.feetY + 0.01;
   const maxStepY = state.feetY + CONTROLLER_CONSTANTS.STEP_OFFSET;
   for (let i = 0; i < len; i++) {
-    const b = scratchNearby[i];
+    const b = list[i];
     if (b.disabled || b.collisionMask === 'item' || b.maxY <= minStepY || b.maxY > maxStepY) continue;
     if (b.maxY > highestStepY && circleIntersectsAABBSq(state.posX, state.posZ, STEP_R_SQ, b)) {
       highestStepY = b.maxY;
     }
   }
   if (highestStepY > state.feetY + 0.005) {
-    if (canFitAtHeight(state.posX, highestStepY, state.posZ, state.currentHeight, colliders)) {
+    if (canFitAtHeight(state.posX, highestStepY, state.posZ, state.currentHeight, list)) {
       const delta = highestStepY - state.feetY;
       state.feetY = highestStepY;
       state.velY = 0;
@@ -342,16 +485,20 @@ export function resolveHorizontalCollisions(
   colliders: ColliderBox[],
 ): void {
   if (colliders.length === 0) return;
-  const pad = RADIUS + 0.5;
-  collectNearbyColliders(
-    state.posX - pad,
-    state.posX + pad,
-    state.posZ - pad,
-    state.posZ + pad,
-    colliders,
-    scratchNearby,
-  );
-  const len = scratchNearby.length;
+  let list = colliders;
+  if (colliders.length >= GRID_THRESHOLD) {
+    const pad = RADIUS + 0.5;
+    collectNearbyColliders(
+      state.posX - pad,
+      state.posX + pad,
+      state.posZ - pad,
+      state.posZ + pad,
+      colliders,
+      scratchNearby,
+    );
+    list = scratchNearby;
+  }
+  const len = list.length;
   if (len === 0) return;
   const stepClearance =
     !state.isGrounded && state.velY < -0.25 ? 0.08 : CONTROLLER_CONSTANTS.STEP_OFFSET;
@@ -361,7 +508,7 @@ export function resolveHorizontalCollisions(
     let resolvedAny = false;
 
     for (let i = 0; i < len; i++) {
-      const b = scratchNearby[i];
+      const b = list[i];
       if (b.disabled || b.collisionMask === 'item' || b.maxY <= minY || b.minY >= maxY) continue;
 
       const closestX = state.posX < b.minX ? b.minX : state.posX > b.maxX ? b.maxX : state.posX;
@@ -401,20 +548,24 @@ export function probeGroundYAt(
   colliders: ColliderBox[],
 ): number {
   if (colliders.length === 0) return 0;
-  collectNearbyColliders(
-    x - RADIUS - 0.05,
-    x + RADIUS + 0.05,
-    z - RADIUS - 0.05,
-    z + RADIUS + 0.05,
-    colliders,
-    scratchNearby,
-  );
-  const len = scratchNearby.length;
+  let list = colliders;
+  if (colliders.length >= GRID_THRESHOLD) {
+    collectNearbyColliders(
+      x - RADIUS - 0.05,
+      x + RADIUS + 0.05,
+      z - RADIUS - 0.05,
+      z + RADIUS + 0.05,
+      colliders,
+      scratchNearby,
+    );
+    list = scratchNearby;
+  }
+  const len = list.length;
   if (len === 0) return 0;
   let groundY = 0;
   const maxProbeY = feetY + 0.08;
   for (let i = 0; i < len; i++) {
-    const b = scratchNearby[i];
+    const b = list[i];
     if (b.disabled || b.collisionMask === 'item') continue;
     if (b.maxY <= maxProbeY && b.maxY > groundY) {
       if (circleIntersectsAABBSq(x, z, FIT_R_SQ, b)) {

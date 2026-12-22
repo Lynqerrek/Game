@@ -268,85 +268,45 @@ export class EnemyFovRaycaster {
       const invZ = Math.abs(dirZ) > 1e-8 ? 1 / dirZ : 1e12;
       let best = sightRange;
 
-      if (useSectors) {
-        const s = Math.min(SECTOR_COUNT - 1, (i * SECTOR_COUNT) / RAY_SEGMENTS | 0);
-        const sOff = s * secStride;
-        const cnt = secCounts[s];
-        for (let k = 0; k < cnt; k++) {
-          const j = secData[sOff + k];
-          const bx0 = bMinX[j];
-          const bx1 = bMaxX[j];
-          const bz0 = bMinZ[j];
-          const bz1 = bMaxZ[j];
-          if (
-            (dirX >= 0 && bx1 < 0) ||
-            (dirX <= 0 && bx0 > 0) ||
-            (dirZ >= 0 && bz1 < 0) ||
-            (dirZ <= 0 && bz0 > 0) ||
-            bx0 > best ||
-            bx1 < -best ||
-            bz0 > best ||
-            bz1 < -best
-          ) {
-            continue;
-          }
-          let tx1 = bx0 * invX;
-          let tx2 = bx1 * invX;
-          if (tx1 > tx2) {
-            const tmp = tx1;
-            tx1 = tx2;
-            tx2 = tmp;
-          }
-          let tz1 = bz0 * invZ;
-          let tz2 = bz1 * invZ;
-          if (tz1 > tz2) {
-            const tmp = tz1;
-            tz1 = tz2;
-            tz2 = tmp;
-          }
-          const tEnter = tx1 > tz1 ? tx1 : tz1;
-          const tExit = tx2 < tz2 ? tx2 : tz2;
-          if (tExit >= 0 && tEnter <= tExit && tEnter >= 0 && tEnter < best) {
-            best = tEnter;
-          }
+      const s = useSectors ? Math.min(SECTOR_COUNT - 1, ((i * SECTOR_COUNT) / RAY_SEGMENTS) | 0) : 0;
+      const sOff = s * secStride;
+      const count = useSectors ? secCounts[s] : blockerCount;
+      for (let k = 0; k < count; k++) {
+        const j = useSectors ? secData[sOff + k] : k;
+        const bx0 = bMinX[j];
+        const bx1 = bMaxX[j];
+        const bz0 = bMinZ[j];
+        const bz1 = bMaxZ[j];
+        if (
+          (dirX >= 0 && bx1 < 0) ||
+          (dirX <= 0 && bx0 > 0) ||
+          (dirZ >= 0 && bz1 < 0) ||
+          (dirZ <= 0 && bz0 > 0) ||
+          bx0 > best ||
+          bx1 < -best ||
+          bz0 > best ||
+          bz1 < -best
+        ) {
+          continue;
         }
-      } else {
-        for (let j = 0; j < blockerCount; j++) {
-          const bx0 = bMinX[j];
-          const bx1 = bMaxX[j];
-          const bz0 = bMinZ[j];
-          const bz1 = bMaxZ[j];
-          if (
-            (dirX >= 0 && bx1 < 0) ||
-            (dirX <= 0 && bx0 > 0) ||
-            (dirZ >= 0 && bz1 < 0) ||
-            (dirZ <= 0 && bz0 > 0) ||
-            bx0 > best ||
-            bx1 < -best ||
-            bz0 > best ||
-            bz1 < -best
-          ) {
-            continue;
-          }
-          let tx1 = bx0 * invX;
-          let tx2 = bx1 * invX;
-          if (tx1 > tx2) {
-            const tmp = tx1;
-            tx1 = tx2;
-            tx2 = tmp;
-          }
-          let tz1 = bz0 * invZ;
-          let tz2 = bz1 * invZ;
-          if (tz1 > tz2) {
-            const tmp = tz1;
-            tz1 = tz2;
-            tz2 = tmp;
-          }
-          const tEnter = tx1 > tz1 ? tx1 : tz1;
-          const tExit = tx2 < tz2 ? tx2 : tz2;
-          if (tExit >= 0 && tEnter <= tExit && tEnter >= 0 && tEnter < best) {
-            best = tEnter;
-          }
+        let tx1 = bx0 * invX;
+        let tx2 = bx1 * invX;
+        if (tx1 > tx2) {
+          const tmp = tx1;
+          tx1 = tx2;
+          tx2 = tmp;
+        }
+        let tz1 = bz0 * invZ;
+        let tz2 = bz1 * invZ;
+        if (tz1 > tz2) {
+          const tmp = tz1;
+          tz1 = tz2;
+          tz2 = tmp;
+        }
+        const tEnter = tx1 > tz1 ? tx1 : tz1;
+        const tExit = tx2 < tz2 ? tx2 : tz2;
+        if (tExit >= 0 && tEnter <= tExit && tEnter >= 0 && tEnter < best) {
+          best = tEnter;
         }
       }
 

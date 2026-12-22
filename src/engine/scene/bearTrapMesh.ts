@@ -73,6 +73,10 @@ const SMOKE_CORE_DURATION = 1.45;
 const SMOKE_WISP_COUNT = 26;
 const SMOKE_WISP_DURATION = 1.65;
 const JAW_TOOTH_COUNT = 7;
+const TRAP_LOOK_DOWN_DIR_Y = -0.52; // ~31° below horizon counts as "looking down"
+const TRAP_LOOK_DIRECT_COS = 0.88; // ~28° cone directly toward the active trap
+const _trapLookDir = new THREE.Vector3();
+const _trapToVec = new THREE.Vector3();
 
 function createDarkSmokeTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -229,6 +233,26 @@ export class BearTrapManager {
 
   public isPlayerTrapped(): boolean {
     return this.activeTrap !== null;
+  }
+
+  /**
+   * Returns true when the camera is either pitched down toward the feet or
+   * aimed directly at the active bear trap holding the player.
+   */
+  public isLookingAtActiveTrap(camera: THREE.Camera): boolean {
+    const t = this.activeTrap;
+    if (!t) return false;
+    camera.getWorldDirection(_trapLookDir);
+    if (_trapLookDir.y <= TRAP_LOOK_DOWN_DIR_Y) return true;
+    _trapToVec.set(
+      t.x - camera.position.x,
+      t.y + 0.06 - camera.position.y,
+      t.z - camera.position.z,
+    );
+    const lenSq = _trapToVec.lengthSq();
+    if (lenSq < 1e-6) return true;
+    _trapToVec.multiplyScalar(1 / Math.sqrt(lenSq));
+    return _trapLookDir.dot(_trapToVec) >= TRAP_LOOK_DIRECT_COS;
   }
 
   public getEscapeProgress(): number {

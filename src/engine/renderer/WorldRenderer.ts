@@ -641,7 +641,7 @@ export function createWorldEngine(
       controller.triggerTrapSnap();
       enemyAI.recordTrapSnap();
       state.isTrapped = true;
-      state.canRemoveTrap = true;
+      state.canRemoveTrap = trapManager.isLookingAtActiveTrap(camera);
       state.trapEscapeProgress = 0;
       state.trapAutoReleaseRemainingSec = Math.ceil(trapManager.getAutoReleaseRemainingSec());
       state.trapAutoReleaseProgress = 0;
@@ -656,7 +656,7 @@ export function createWorldEngine(
       state.trapAutoReleaseProgress = 0;
     } else if (trapManager.isPlayerTrapped()) {
       state.isTrapped = true;
-      state.canRemoveTrap = true;
+      state.canRemoveTrap = trapManager.isLookingAtActiveTrap(camera);
       state.trapEscapeProgress = trapManager.getEscapeProgress();
       state.trapAutoReleaseRemainingSec = Math.ceil(trapManager.getAutoReleaseRemainingSec());
       state.trapAutoReleaseProgress = Math.round(trapManager.getAutoReleaseProgress() * 40) / 40;

@@ -21,7 +21,7 @@ type ActionKind = 'trap' | 'pickup' | 'vault' | 'doorOpen' | 'doorClose' | 'clim
 const SHADOW_TEXT = '[text-shadow:0_1px_4px_rgba(0,0,0,0.95),0_0_9px_rgba(0,0,0,0.7)]';
 
 function getAction(s: ControllerState, p: HudPromptConfig): { kind: ActionKind; label: string } | null {
-  if (s.isTrapped) return { kind: 'trap', label: p.freeTrap };
+  if (s.isTrapped && s.canRemoveTrap) return { kind: 'trap', label: p.freeTrap };
   if (
     s.isVaulting ||
     s.isClimbing ||

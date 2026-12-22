@@ -44,26 +44,26 @@ function pickBloodColor(rng: () => number, freshness: number): {
   alpha: number;
 } {
   const tone = rng();
-  // freshness 0..1 shifts toward brighter scarlet aerosol vs dark clotted core
-  if (tone < 0.22 + freshness * 0.16) {
-    // Bright fresh arterial scarlet
-    const r = 195 + Math.floor(rng() * 42);
-    const g = 10 + Math.floor(rng() * 14);
-    const b = 12 + Math.floor(rng() * 14);
-    return { rgb: `${r},${g},${b}`, alpha: 0.62 + rng() * 0.34 };
+  // Granny-style gritty horror palette: deep arterial crimson, dark maroon clots, restrained wet highlights
+  if (tone < 0.16 + freshness * 0.14) {
+    // Rich dark scarlet highlight (never neon paint-red)
+    const r = 158 + Math.floor(rng() * 36);
+    const g = 7 + Math.floor(rng() * 10);
+    const b = 9 + Math.floor(rng() * 10);
+    return { rgb: `${r},${g},${b}`, alpha: 0.68 + rng() * 0.28 };
   }
-  if (tone < 0.72) {
-    // Saturated classic blood red
-    const r = 148 + Math.floor(rng() * 48);
-    const g = 6 + Math.floor(rng() * 10);
-    const b = 8 + Math.floor(rng() * 10);
-    return { rgb: `${r},${g},${b}`, alpha: 0.72 + rng() * 0.26 };
+  if (tone < 0.64) {
+    // Deep classic horror blood red
+    const r = 112 + Math.floor(rng() * 44);
+    const g = 4 + Math.floor(rng() * 7);
+    const b = 6 + Math.floor(rng() * 8);
+    return { rgb: `${r},${g},${b}`, alpha: 0.78 + rng() * 0.2 };
   }
-  // Deep coagulated dark crimson core
-  const r = 82 + Math.floor(rng() * 46);
-  const g = 3 + Math.floor(rng() * 6);
-  const b = 5 + Math.floor(rng() * 7);
-  return { rgb: `${r},${g},${b}`, alpha: 0.8 + rng() * 0.18 };
+  // Dried clotted near-black maroon core
+  const r = 54 + Math.floor(rng() * 38);
+  const g = 2 + Math.floor(rng() * 4);
+  const b = 3 + Math.floor(rng() * 5);
+  return { rgb: `${r},${g},${b}`, alpha: 0.86 + rng() * 0.14 };
 }
 
 /** Paints an irregular ragged organic blood blotch with satellite spikes */
@@ -510,40 +510,40 @@ export function BloodOverlay({
   // Soft perimeter crimson haze (only this subtle ambient glow breathes when trapped — never the droplets)
   const hazeOpacityClass = caught
     ? caughtPhase === 'down'
-      ? 'opacity-85 duration-700'
+      ? 'opacity-90 delay-0 duration-700'
       : caughtPhase === 'fall'
-        ? 'opacity-80 duration-500'
-        : 'opacity-30 duration-150'
+        ? 'opacity-85 delay-0 duration-500'
+        : 'opacity-35 delay-0 duration-150'
     : isTrapped
-      ? 'opacity-65 duration-300'
+      ? 'opacity-72 delay-0 duration-200'
       : isHardLanding
-        ? 'opacity-45 duration-150'
-        : 'opacity-0 duration-[1800ms]';
+        ? 'opacity-52 delay-0 duration-120'
+        : 'opacity-0 delay-[1200ms] duration-[3200ms]';
 
-  // Trap spray snaps on quickly when clamped, stays ROCK-STEADY (no pulsing), then slowly fades away when freed
+  // Trap spray snaps on immediately, stays rock-steady while trapped, holds 3.5s after release, then fades slowly over 8.5s
   const trapCanvasClass = caught
-    ? 'opacity-0 duration-300'
+    ? 'opacity-0 delay-0 duration-300'
     : isTrapped
-      ? 'opacity-100 duration-100'
-      : 'opacity-0 duration-[6500ms]';
+      ? 'opacity-100 delay-0 duration-100'
+      : 'opacity-0 delay-[3500ms] duration-[8500ms]';
 
-  // Hard-landing spray flashes in crisp and lingers softly as you recover
+  // Hard-landing spray flashes in crisp, holds 2s, then clears smoothly over 5.5s
   const landingCanvasClass = caught
-    ? 'opacity-0 duration-300'
+    ? 'opacity-0 delay-0 duration-300'
     : isHardLanding
-      ? 'opacity-100 duration-100'
-      : 'opacity-0 duration-[3200ms]';
+      ? 'opacity-100 delay-0 duration-100'
+      : 'opacity-0 delay-[2000ms] duration-[5500ms]';
 
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
-      {/* Subtle crimson edge haze */}
+      {/* Classic Granny-style deep crimson perimeter haze */}
       <div
         className={`absolute inset-0 transition-opacity ease-out ${hazeOpacityClass} ${
           isTrapped && !caught ? 'blood-haze-breathe' : ''
         }`}
         style={{
           background:
-            'radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(118,6,10,0.28) 76%, rgba(62,2,5,0.68) 100%)',
+            'radial-gradient(ellipse at center, rgba(0,0,0,0) 34%, rgba(88,4,8,0.44) 72%, rgba(38,1,4,0.86) 100%)',
         }}
       />
 

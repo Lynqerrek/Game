@@ -282,7 +282,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
       assert.doesNotThrow(() => traps.dispose());
     });
 
-    it('requires holding to free (no auto-release), decays on release, and blocks AI push while trapped', () => {
+    it('requires holding to free (no auto-release), preserves progress on release, and blocks AI push while trapped', () => {
       const rig = createFullSceneRig();
       try {
         const traps = new BearTrapManager(rig.scene);
@@ -309,7 +309,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
         assert.equal(after.posX, before.posX, 'Trapped player X must stay locked');
         assert.equal(after.posZ, before.posZ, 'Trapped player Z must stay locked');
 
-        // Partial hold advances progress; releasing decays it back toward 0
+        // Partial hold advances progress; releasing preserves progress without rolling back
         for (let i = 0; i < 45; i++) {
           traps.update(1 / 60, 0, 0, 0, false, false, true);
         }
@@ -319,7 +319,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
         for (let i = 0; i < 90; i++) {
           traps.update(1 / 60, 0, 0, 0, false, false, false);
         }
-        assert.ok(traps.getEscapeProgress() < midProgress, 'Progress must decay after releasing hold');
+        assert.equal(traps.getEscapeProgress(), midProgress, 'Progress must not go back after releasing hold');
         assert.equal(traps.isPlayerTrapped(), true);
 
         // Continuous hold frees player cleanly

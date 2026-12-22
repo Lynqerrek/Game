@@ -269,11 +269,8 @@ export const ReticleOverlay = memo(function ReticleOverlay({
                 )}
               </svg>
 
-              {/* Bare floating trap glyph & IM Fell English SC text centered inside circle */}
+              {/* Bare floating IM Fell English SC text centered inside circle */}
               <div className="relative z-10 flex flex-col items-center text-center select-none">
-                <div className="mb-[min(0.45vh,0.36vw)] opacity-85">
-                  <ActionGlyph kind="trap" color="rgba(248, 250, 252, 0.92)" />
-                </div>
                 <span className="font-fell-sc readable-center-text text-[min(2.65vh,2.12vw)] leading-[1.06] tracking-[0.09em]">
                   Hold to
                 </span>

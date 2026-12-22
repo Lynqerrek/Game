@@ -60,9 +60,7 @@ const TRAP_TRIGGER_RADIUS = 0.42;
 const TRAP_ITEM_TRIGGER_RADIUS = 0.44;
 const TRAP_VERTICAL_TOLERANCE = 0.45;
 const JAW_CLOSED_ANGLE = 1.22;
-const ESCAPE_HOLD_DURATION_SEC = 1.8; // hold steadily to pry jaws open like Granny
-const ESCAPE_DECAY_DELAY = 0.08;
-const ESCAPE_DECAY_RATE = 1.35;
+const ESCAPE_HOLD_DURATION_SEC = 1.8; // hold steadily to pry jaws open; progress persists on release
 const TRAP_DESPAWN_UNTRIGGERED = 75; // despawn idle armed traps with smoke after 75s
 const TRAP_DESPAWN_AFTER_SPRING = 5.0; // despawn item-triggered traps shortly after snapping shut
 const TRAP_HIDE_START = 0.10; // let dense smoke blanket the model first
@@ -180,7 +178,6 @@ export class BearTrapManager {
   private clock = 0;
   private activeTrap: BearTrapInstance | null = null;
   private escapeProgress = 0;
-  private timeSinceLastTap = 10;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -729,34 +726,24 @@ export class BearTrapManager {
           t.rearmTimer = 0;
           this.activeTrap = t;
           this.escapeProgress = 0;
-          this.timeSinceLastTap = 10;
           snapped = { snapped: true, x: t.x, y: t.y, z: t.z };
         }
       }
     }
 
     const isHoldingRemove = typeof removeInput === 'boolean' ? removeInput : removeInput > 0;
-    if (this.activeTrap) {
-      if (isHoldingRemove) {
-        this.timeSinceLastTap = 0;
-        struggled = {
-          x: this.activeTrap.x,
-          y: this.activeTrap.y,
-          z: this.activeTrap.z,
-        };
-        this.escapeProgress = Math.min(1, this.escapeProgress + safeDt / ESCAPE_HOLD_DURATION_SEC);
-        // Smoothly pry the jaws apart while holding Remove.
-        this.activeTrap.targetJawAngle = JAW_CLOSED_ANGLE * (1 - this.escapeProgress * 0.92);
-        if (this.escapeProgress >= 1) {
-          this.beginFadeAndRelease();
-          freed = true;
-        }
-      } else {
-        this.timeSinceLastTap += safeDt;
-        if (this.timeSinceLastTap > ESCAPE_DECAY_DELAY && this.escapeProgress > 0) {
-          this.escapeProgress = Math.max(0, this.escapeProgress - ESCAPE_DECAY_RATE * safeDt);
-          this.activeTrap.targetJawAngle = JAW_CLOSED_ANGLE * (1 - this.escapeProgress * 0.92);
-        }
+    if (this.activeTrap && isHoldingRemove) {
+      struggled = {
+        x: this.activeTrap.x,
+        y: this.activeTrap.y,
+        z: this.activeTrap.z,
+      };
+      this.escapeProgress = Math.min(1, this.escapeProgress + safeDt / ESCAPE_HOLD_DURATION_SEC);
+      // Smoothly pry the jaws apart while holding Remove; hold progress persists on release.
+      this.activeTrap.targetJawAngle = JAW_CLOSED_ANGLE * (1 - this.escapeProgress * 0.92);
+      if (this.escapeProgress >= 1) {
+        this.beginFadeAndRelease();
+        freed = true;
       }
     }
 
@@ -767,7 +754,6 @@ export class BearTrapManager {
     const active = this.activeTrap;
     this.activeTrap = null;
     this.escapeProgress = 0;
-    this.timeSinceLastTap = 10;
     if (active) {
       this.beginTrapFade(active);
     }
@@ -810,7 +796,6 @@ export class BearTrapManager {
     this.fadeMatPool.length = 0;
     this.activeTrap = null;
     this.escapeProgress = 0;
-    this.timeSinceLastTap = 10;
     for (let i = 0; i < this.sharedGeos.length; i++) {
       this.sharedGeos[i].dispose();
     }

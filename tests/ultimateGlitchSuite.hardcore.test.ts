@@ -490,7 +490,13 @@ describe('Ultimate Glitch & Invariant Suite', () => {
       assert.equal(rig.controller.drainItemImpactEvents(impacts), 0);
 
       const pickItem = () => {
-        rig.teleport(item.centerX, 0, item.centerZ + 1.0, 0, Math.atan2(item.centerY - 1.49, 1.0));
+        rig.teleport(
+          item.centerX,
+          0,
+          item.centerZ + 0.9,
+          0,
+          Math.atan2(item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT, 0.9),
+        );
         rig.step(2, 1 / 60);
         rig.tapKey('KeyE');
         assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
@@ -546,7 +552,13 @@ describe('Ultimate Glitch & Invariant Suite', () => {
       );
 
       // Drop onto 3-step stairs (centered x=7.5, treads from z=3.6 -> 0.6)
-      rig.teleport(item.centerX, 0, item.centerZ + 0.85, 0, Math.atan2(item.centerY - 1.49, 0.85));
+      rig.teleport(
+        item.centerX,
+        0,
+        item.centerZ + 0.85,
+        0,
+        Math.atan2(item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT, 0.85),
+      );
       rig.step(2, 1 / 60);
       rig.tapKey('KeyE');
       rig.step(2, 1 / 60);

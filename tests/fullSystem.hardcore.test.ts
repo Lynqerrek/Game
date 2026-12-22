@@ -166,13 +166,13 @@ describe('Hardcore Full-System Integration & Regression Suite', () => {
     assert.equal(detectPlayer(0, 0, 0, 0.55, sideLeft, [], [], cfg, out, 0, 0).visible, true);
     assert.equal(detectPlayer(0, 0, 0, -0.55, sideLeft, [], [], cfg, out, 0, 0).visible, false);
 
-    // Vertical gaze trade-offs
-    const lowCrouch = { posX: 0, feetY: 0, posZ: 5.0, isCrouched: true, isHidden: false };
-    const highBalcony = { posX: 0, feetY: 3.36, posZ: 13.5, isCrouched: false, isHidden: false };
+    // Vertical gaze trade-offs (matches sightRangeStand=19.5m, sightRangeCrouch=10.5m)
+    const lowCrouch = { posX: 0, feetY: 0, posZ: 7.5, isCrouched: true, isHidden: false };
+    const highBalcony = { posX: 0, feetY: 3.36, posZ: 21.5, isCrouched: false, isHidden: false };
     assert.equal(detectPlayer(0, 0, 0, 0, lowCrouch, [], [], cfg, out, -0.3, 0).visible, false);
     assert.equal(detectPlayer(0, 0, 0, 0, highBalcony, [], [], cfg, out, -0.3, 0).visible, true);
-    assert.equal(detectPlayer(0, 0, 0, 0, { ...lowCrouch, posZ: 7.8 }, [], [], cfg, out, 0.3, 0).visible, true);
-    assert.equal(detectPlayer(0, 0, 0, 0, { ...highBalcony, posZ: 9.0 }, [], [], cfg, out, 0.3, 0).visible, false);
+    assert.equal(detectPlayer(0, 0, 0, 0, { ...lowCrouch, posZ: 11.8 }, [], [], cfg, out, 0.3, 0).visible, true);
+    assert.equal(detectPlayer(0, 0, 0, 0, { ...highBalcony, posZ: 13.0 }, [], [], cfg, out, 0.3, 0).visible, false);
 
     // Blink window misses while patrolling, never blinds an active chase
     assert.equal(detectPlayer(0, 0, 0, 0, { posX: 0, feetY: 0, posZ: 4, isCrouched: false, isHidden: false }, [], [], cfg, out, 0, 0.92).visible, false);

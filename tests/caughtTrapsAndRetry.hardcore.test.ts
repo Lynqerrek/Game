@@ -216,7 +216,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
         let prevEmittedLevel = 0;
         let emitCount = 0;
         for (let i = 0; i < 600; i++) {
-          const snap = ai.update(1 / 60, makePlayerTarget({ posX: 0, feetY: 0, posZ: 2.0 }));
+          const snap = ai.update(1 / 60, makePlayerTarget({ posX: 0, feetY: 0, posZ: 1.4 }));
           const liveLevel = snap.escalationLevel ?? 0;
           assert.ok(Number.isFinite(liveLevel), 'escalationLevel must stay finite every tick');
           if (Math.abs(liveLevel - prevEmittedLevel) >= 0.008) {

@@ -116,27 +116,27 @@ export interface HudPromptConfig {
 }
 
 export const DEFAULT_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
-  pickup: 'E / F / Space · Pickup',
-  vault: 'E / F / Space · Vault',
-  doorOpen: 'E / F / Space · Open',
-  doorClose: 'E / F / Space · Close',
-  climb: 'E / F / Space · Climb',
-  hide: 'E / F / R / Space · Hide',
-  exitHide: 'E / F / R / W / Space · Exit',
-  drop: 'Q to drop',
-  freeTrap: 'Hold Click / E / F / Space',
+  pickup: 'E / F / Space / A / X · Pickup',
+  vault: 'E / F / Space / A / X · Vault',
+  doorOpen: 'E / F / Space / A / X · Open',
+  doorClose: 'E / F / Space / A / X · Close',
+  climb: 'E / F / Space / A / X · Climb',
+  hide: 'E / F / R / Space / A / X / Y · Hide',
+  exitHide: 'E / F / R / W / Space / A / X / Y · Exit',
+  drop: 'Q / LB / RB to drop',
+  freeTrap: 'Hold Click / E / F / Space / A / X',
 });
 
 export const DEFAULT_GAMEPAD_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
-  pickup: 'A / X · Pickup',
-  vault: 'A / X · Vault',
-  doorOpen: 'A / X · Open',
-  doorClose: 'A / X · Close',
-  climb: 'A / X · Climb',
-  hide: 'A / X / Y · Hide',
-  exitHide: 'A / X / Y · Exit',
-  drop: 'LB / RB to drop',
-  freeTrap: 'Hold A / X',
+  pickup: 'E / F / Space / A / X · Pickup',
+  vault: 'E / F / Space / A / X · Vault',
+  doorOpen: 'E / F / Space / A / X · Open',
+  doorClose: 'E / F / Space / A / X · Close',
+  climb: 'E / F / Space / A / X · Climb',
+  hide: 'E / F / R / Space / A / X / Y · Hide',
+  exitHide: 'E / F / R / W / Space / A / X / Y · Exit',
+  drop: 'Q / LB / RB to drop',
+  freeTrap: 'Hold Click / E / F / Space / A / X',
 });
 
 export interface DefaultAiConfig {

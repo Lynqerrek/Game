@@ -35,10 +35,10 @@ function getAction(s: ControllerState, p: HudPromptConfig): { kind: ActionKind; 
   }
   if (s.canPickup) {
     if (s.heldItemKind === 'shotgun') {
-      return { kind: 'pickup', label: s.isUsingGamepad ? 'X · Load Shell' : 'E · Load Shell' };
+      return { kind: 'pickup', label: 'E / F / Space / A / X · Load Shell' };
     }
     if (s.heldItemKind === 'shotgun_ammo') {
-      return { kind: 'pickup', label: s.isUsingGamepad ? 'X · Load Shotgun' : 'E · Load Shotgun' };
+      return { kind: 'pickup', label: 'E / F / Space / A / X · Load Shotgun' };
     }
     return { kind: 'pickup', label: p.pickup };
   }
@@ -328,22 +328,64 @@ export const ReticleOverlay = memo(function ReticleOverlay({
               }`}
             >
               {(state.heldItemUses ?? 0) > 0
-                ? `${state.isUsingGamepad ? 'Hold RT' : 'Hold Click'} · Spray (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`
+                ? `Hold Click / RT · Spray (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`
                 : `Empty (0/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`}
             </div>
           ) : state.heldItemKind === 'shotgun' ? (
-            <div
-              className={`font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide ${
-                (state.heldItemUses ?? 0) > 0 ? 'text-[#f6e3c1]' : 'text-white/65'
-              }`}
-            >
-              {(state.heldItemUses ?? 0) > 0
-                ? `${state.isUsingGamepad ? 'RT' : 'Click'} · Fire (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 2})${
-                    (state.heldItemUses ?? 0) < (state.heldItemMaxUses ?? 2)
-                      ? `  ·  ${state.isUsingGamepad ? 'X' : 'E'} · Load Shell`
-                      : ''
-                  }  ·  ${resolvedPrompts.drop}`
-                : `Empty (0/${state.heldItemMaxUses ?? 2})  ·  ${state.isUsingGamepad ? 'X' : 'E'} · Load Shell  ·  ${resolvedPrompts.drop}`}
+            <div className="hud-prompt-in flex flex-col items-center gap-[min(1vh,0.8vw)]">
+              {/* Two-slot break-action chamber HUD */}
+              <div
+                className="flex items-center gap-[min(1.1vh,0.9vw)]"
+                role="status"
+                aria-label={`Shotgun chambers: ${state.heldItemUses ?? 0} of ${state.heldItemMaxUses ?? 2} loaded`}
+              >
+                {Array.from({ length: Math.max(2, state.heldItemMaxUses ?? 2) }).map((_, idx) => {
+                  const loaded = idx < (state.heldItemUses ?? 0);
+                  return (
+                    <div
+                      key={idx}
+                      className={`relative flex h-[min(6.4vh,5.1vw)] w-[min(3.3vh,2.65vw)] items-center justify-center rounded-[2px] border transition-colors duration-200 ${
+                        loaded
+                          ? 'border-[#d4ad52]/80 bg-[#1a0d0b]/85 shadow-[0_0_12px_rgba(212,173,82,0.22)]'
+                          : 'border-white/25 bg-[#090b10]/70'
+                      }`}
+                    >
+                      {loaded ? (
+                        <svg
+                          viewBox="0 0 24 46"
+                          className="h-[82%] w-[72%] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                          aria-hidden="true"
+                        >
+                          {/* Crimson 12-gauge hull */}
+                          <rect x="4" y="4" width="16" height="27" rx="2" fill="#a8201e" />
+                          <rect x="6" y="6" width="4" height="23" rx="1" fill="#d94542" fillOpacity="0.45" />
+                          {/* Top dark crimp fold */}
+                          <rect x="4" y="2.5" width="16" height="3.5" rx="1.2" fill="#6b1414" />
+                          {/* Brass head & rim */}
+                          <rect x="3.4" y="30" width="17.2" height="10.5" rx="1" fill="#d4ad52" />
+                          <rect x="5.5" y="31" width="3.5" height="8.5" fill="#fff0b8" fillOpacity="0.45" />
+                          <rect x="2.2" y="40" width="19.6" height="3.4" rx="1" fill="#c49a40" />
+                        </svg>
+                      ) : (
+                        <div className="h-[74%] w-[52%] rounded-[1px] border border-dashed border-white/18" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div
+                className={`font-fell-sc readable-center-text whitespace-nowrap text-[min(2.35vh,1.88vw)] leading-none tracking-wide ${
+                  (state.heldItemUses ?? 0) > 0 ? 'text-[#f6e3c1]' : 'text-white/65'
+                }`}
+              >
+                {(state.heldItemUses ?? 0) > 0
+                  ? `Click / RT · Fire (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 2})${
+                      (state.heldItemUses ?? 0) < (state.heldItemMaxUses ?? 2)
+                        ? '  ·  E / F / Space / A / X · Load Shell'
+                        : ''
+                    }  ·  ${resolvedPrompts.drop}`
+                  : `Empty (0/${state.heldItemMaxUses ?? 2})  ·  E / F / Space / A / X · Load Shell  ·  ${resolvedPrompts.drop}`}
+              </div>
             </div>
           ) : state.heldItemKind === 'shotgun_ammo' ? (
             <div className="font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide text-[#f2cfa0]">

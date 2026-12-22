@@ -328,20 +328,6 @@ export function createWorldEngine(
   let cursedOverlayAlpha = 0;
   let lastAppliedCursedOpacity = -1;
   let cursedPulseClock = 0;
-  // Crisp center hit-marker X flashed briefly on shotgun hit (zero React re-renders)
-  const hitMarkerEl = document.createElement('div');
-  hitMarkerEl.className = 'pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2';
-  hitMarkerEl.style.opacity = '0';
-  hitMarkerEl.style.willChange = 'opacity, transform';
-  hitMarkerEl.innerHTML =
-    '<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-    '<line x1="7" y1="7" x2="15" y2="15" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
-    '<line x1="33" y1="7" x2="25" y2="15" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
-    '<line x1="7" y1="33" x2="15" y2="25" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
-    '<line x1="33" y1="33" x2="25" y2="25" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
-    '</svg>';
-  container.appendChild(hitMarkerEl);
-  let hitMarkerTimer = 0;
   const sprayForwardVec = new THREE.Vector3();
   const sprayLosScratch: ColliderBox[] = [];
 
@@ -458,7 +444,7 @@ export function createWorldEngine(
   };
   const SHOTGUN_RANGE = 11.0;
   const SHOTGUN_COS_HALF_ANGLE = Math.cos(0.18); // ~10.3° buckshot cone
-  const SHOTGUN_STUN_SEC = 30.0;
+  const SHOTGUN_STUN_SEC = 45.0;
   const SHOTGUN_COOLDOWN_SEC = 0.65;
 
   const tryFireShotgun = (): boolean => {
@@ -471,11 +457,11 @@ export function createWorldEngine(
     held.usesRemaining = usesLeft - 1;
     shotgunCooldownTimer = SHOTGUN_COOLDOWN_SEC;
     shotgunCameraKick = 1.0;
+    controller.applyRecoilPitch(0.24);
     controller.triggerShotgunKick();
 
     const pose = controller.getPlayerPoseInto(playerPoseScratch);
     let hitEnemy = false;
-    let fxRange = 9.5;
 
     if (enemyAI.isEnabled() && !enemyAI.isGhostMode()) {
       camera.getWorldDirection(sprayForwardVec).normalize();
@@ -508,21 +494,12 @@ export function createWorldEngine(
           (dotHead >= SHOTGUN_COS_HALF_ANGLE || distHead <= 1.2);
 
         let bestTargetY: number | null = null;
-        let bestDist = fxRange;
         if (chestValid && headValid) {
-          if (dotHead >= dotChest) {
-            bestTargetY = headY;
-            bestDist = distHead;
-          } else {
-            bestTargetY = chestY;
-            bestDist = distChest;
-          }
+          bestTargetY = dotHead >= dotChest ? headY : chestY;
         } else if (headValid) {
           bestTargetY = headY;
-          bestDist = distHead;
         } else if (chestValid) {
           bestTargetY = chestY;
-          bestDist = distChest;
         }
 
         if (bestTargetY !== null) {
@@ -537,9 +514,7 @@ export function createWorldEngine(
             sprayLosScratch,
           );
           if (clearLos) {
-            fxRange = bestDist;
             shotgunFx.triggerImpact(enemyPos.x, bestTargetY, enemyPos.z);
-            hitMarkerTimer = 0.28;
             // Safe short knockback shove along shot direction (never clips through walls)
             if (horizDist > 1e-3 && enemyAI.syncPose) {
               const nx = dx / horizDist;
@@ -570,7 +545,7 @@ export function createWorldEngine(
       }
     }
 
-    shotgunFx.trigger(camera, fxRange);
+    shotgunFx.trigger(camera);
 
     // Loud gunshot draws Granny from across the arena
     emitNoise(pose.posX, pose.posZ, {
@@ -840,15 +815,7 @@ export function createWorldEngine(
       shotgunCooldownTimer = Math.max(0, shotgunCooldownTimer - clampedDt);
     }
     if (shotgunCameraKick > 0) {
-      shotgunCameraKick = Math.max(0, shotgunCameraKick - clampedDt * 4.4);
-    }
-    if (hitMarkerTimer > 0) {
-      hitMarkerTimer = Math.max(0, hitMarkerTimer - clampedDt);
-      const t = hitMarkerTimer / 0.28;
-      hitMarkerEl.style.opacity = (t * t).toFixed(3);
-      hitMarkerEl.style.transform = `translate(-50%, -50%) scale(${(0.95 + (1 - t) * 0.45).toFixed(3)})`;
-    } else if (hitMarkerEl.style.opacity !== '0') {
-      hitMarkerEl.style.opacity = '0';
+      shotgunCameraKick = Math.max(0, shotgunCameraKick - clampedDt * 2.4);
     }
     sprayFx.update(dt);
     shotgunFx.update(dt);
@@ -1505,7 +1472,7 @@ export function createWorldEngine(
       savedCamQuat.copy(camera.quaternion);
       const s = aiShakeIntensity;
       const t = aiShakeClock;
-      const posAmp = 0.011 * s + 0.016 * kickAmt;
+      const posAmp = 0.011 * s + 0.024 * kickAmt;
       const rotAmp = 0.004 * s;
       const jx = (Math.sin(t * 23.7) * 0.6 + Math.sin(t * 41.3 + 1.1) * 0.4) * posAmp;
       const jy = (Math.sin(t * 29.1 + 2.3) * 0.65 + Math.cos(t * 53.9) * 0.35) * posAmp;
@@ -1513,9 +1480,9 @@ export function createWorldEngine(
       shakeUpVec.set(0, 1, 0).applyQuaternion(camera.quaternion);
       camera.position.addScaledVector(shakeRightVec, jx).addScaledVector(shakeUpVec, jy);
       shakeOffsetEuler.set(
-        Math.sin(t * 26.3 + 0.7) * rotAmp * 0.85 + 0.078 * kickAmt,
-        Math.sin(t * 19.9 + 1.8) * rotAmp * 0.65 + (Math.sin(t * 47.0) * 0.01 * kickAmt),
-        Math.sin(t * 33.1 + 0.4) * rotAmp + (Math.cos(t * 37.0) * 0.014 * kickAmt),
+        Math.sin(t * 26.3 + 0.7) * rotAmp * 0.85 + 0.21 * kickAmt,
+        Math.sin(t * 19.9 + 1.8) * rotAmp * 0.65 + (Math.sin(t * 47.0) * 0.014 * kickAmt),
+        Math.sin(t * 33.1 + 0.4) * rotAmp + (Math.cos(t * 37.0) * 0.018 * kickAmt),
       );
       shakeOffsetQuat.setFromEuler(shakeOffsetEuler);
       camera.quaternion.multiply(shakeOffsetQuat);
@@ -1661,9 +1628,6 @@ export function createWorldEngine(
       }
       if (cursedOverlay.parentElement === container) {
         container.removeChild(cursedOverlay);
-      }
-      if (hitMarkerEl.parentElement === container) {
-        container.removeChild(hitMarkerEl);
       }
     },
   };

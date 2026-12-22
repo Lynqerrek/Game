@@ -14,7 +14,8 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [engineEpoch, setEngineEpoch] = useState(0);
-  const [showControls, setShowControls] = useState(false);
+  const stunInitialSecRef = useRef(0);
+  const blindInitialSecRef = useRef(0);
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -77,8 +78,6 @@ export default function App() {
         engine.toggleAi();
       } else if (e.code === 'KeyG') {
         engine.toggleGhostMode();
-      } else if (e.code === 'KeyH') {
-        setShowControls((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -229,6 +228,36 @@ export default function App() {
             ? 'text-[#f0d8b2] border-[#9c8256]/60'
             : 'text-slate-100 border-white/25';
 
+  // Track the duration of the current stun/blind event so the prompt shows total duration + countdown.
+  const stunRemaining = Math.ceil(aiState.stunRemainingSec ?? 0);
+  if (aiState.isStunned && stunRemaining > stunInitialSecRef.current) {
+    stunInitialSecRef.current = stunRemaining;
+  } else if (!aiState.isStunned) {
+    stunInitialSecRef.current = 0;
+  }
+  const blindRemaining = Math.ceil(aiState.blindRemainingSec ?? 0);
+  if (aiState.isBlinded && !aiState.isStunned && blindRemaining > blindInitialSecRef.current) {
+    blindInitialSecRef.current = blindRemaining;
+  } else if (!aiState.isBlinded) {
+    blindInitialSecRef.current = 0;
+  }
+
+  const showAiStatusPrompt =
+    aiState.enabled &&
+    !aiState.ghostMode &&
+    !aiState.caught &&
+    (aiState.isStunned || aiState.isBlinded || aiState.isCursedRaged);
+  const aiStatusPromptText = aiState.isStunned
+    ? `AI Stunned for ${stunInitialSecRef.current}s · ${stunRemaining}s left`
+    : aiState.isBlinded
+      ? `AI Blinded for ${blindInitialSecRef.current}s · ${blindRemaining}s left`
+      : 'AI Enraged · Hunting You';
+  const aiStatusPromptTone = aiState.isStunned
+    ? 'text-[#f6e0b5] border-[#d1a968]/65 bg-[#120e07]/85'
+    : aiState.isBlinded
+      ? 'text-[#f0d8b2] border-[#9c8256]/60 bg-[#0d1017]/88'
+      : 'text-[#f5c0c0] border-[#b45050]/75 bg-[#1a090b]/88';
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
       <div ref={mountRef} className="h-full w-full" />
@@ -264,6 +293,20 @@ export default function App() {
               state.isVaulting
             }
           />
+          {showAiStatusPrompt && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none fixed top-[min(4.8vh,3.8vw)] left-1/2 z-30 -translate-x-1/2"
+            >
+              <div
+                key={aiState.isStunned ? 'stunned' : aiState.isBlinded ? 'blinded' : 'enraged'}
+                className={`font-fell-sc hud-prompt-in readable-center-text whitespace-nowrap rounded-[2px] border px-[min(2vh,1.6vw)] py-[min(0.7vh,0.56vw)] text-[min(2.3vh,1.84vw)] leading-none tracking-wider ${aiStatusPromptTone}`}
+              >
+                {aiStatusPromptText}
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -326,49 +369,6 @@ export default function App() {
           </div>
         )}
       </div>
-
-      {!aiState.caught && (
-        <div className="fixed bottom-[min(2.4vh,2vw)] left-[min(2.4vh,2vw)] z-30 flex flex-col items-start gap-[min(0.65vh,0.55vw)]">
-          {showControls && (
-            <div className="font-fell-sc rounded-[2px] border border-white/20 bg-[#0d1017]/92 px-[min(1.5vh,1.2vw)] py-[min(1.1vh,0.9vw)] text-[min(1.45vh,1.18vw)] leading-snug tracking-wide text-slate-200">
-              <div className="mb-[0.35em] text-slate-400">
-                {state.isUsingGamepad ? 'Controller Inputs' : 'Keyboard & Mouse'}
-              </div>
-              {state.isUsingGamepad ? (
-                <div className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 whitespace-nowrap">
-                  <span className="text-[#f6e0b5]">LS / RS</span><span>Move / Look</span>
-                  <span className="text-[#f6e0b5]">A / LB</span><span>Jump / Crouch</span>
-                  <span className="text-[#f6e0b5]">LT</span><span>Squint</span>
-                  <span className="text-[#f6e0b5]">X</span><span>Pick Up / Door / Load</span>
-                  <span className="text-[#f6e0b5]">Y</span><span>Hide / Exit Spot</span>
-                  <span className="text-[#f6e0b5]">B</span><span>Drop Item</span>
-                  <span className="text-[#f6e0b5]">RT</span><span>Fire / Hold Spray</span>
-                </div>
-              ) : (
-                <div className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 whitespace-nowrap">
-                  <span className="text-[#f6e0b5]">WASD</span><span>Move</span>
-                  <span className="text-[#f6e0b5]">C / Ctrl</span><span>Crouch</span>
-                  <span className="text-[#f6e0b5]">Space</span><span>Vault / Climb / Free Trap</span>
-                  <span className="text-[#f6e0b5]">Shift / RMB</span><span>Squint</span>
-                  <span className="text-[#f6e0b5]">E</span><span>Pick Up / Door / Load Shell</span>
-                  <span className="text-[#f6e0b5]">R</span><span>Hide / Exit Spot</span>
-                  <span className="text-[#f6e0b5]">Q</span><span>Drop Item</span>
-                  <span className="text-[#f6e0b5]">Left Click</span><span>Fire Shotgun / Hold Spray</span>
-                  <span className="text-[#f6e0b5]">K / G</span><span>AI / Ghost Mode</span>
-                </div>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowControls((v) => !v)}
-            aria-pressed={showControls}
-            className="font-fell-sc cursor-pointer rounded-[2px] border border-white/20 bg-[#0d1017]/88 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.5vh,1.2vw)] leading-none tracking-wider text-slate-300 transition-all duration-200 hover:bg-[#171c26]/95 focus:outline-none"
-          >
-            {showControls ? 'Controls [H] ×' : 'Controls [H]'}
-          </button>
-        </div>
-      )}
 
       {aiState.caught && (
         <>

@@ -281,6 +281,15 @@ export class StealthController {
     this.systems.pickup.triggerShotgunKick();
   }
 
+  public applyRecoilPitch(deltaRad: number): void {
+    if (!Number.isFinite(deltaRad) || deltaRad === 0) return;
+    this.state.pitch = THREE.MathUtils.clamp(
+      this.state.pitch + deltaRad,
+      -CONTROLLER_CONSTANTS.MAX_PITCH,
+      CONTROLLER_CONSTANTS.MAX_PITCH,
+    );
+  }
+
   public isViewModelVisible(): boolean {
     return this.systems.pickup.heldItem !== null && this.systems.pickup.heldPivot.visible;
   }

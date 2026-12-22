@@ -14,7 +14,6 @@ interface SmokePuff {
 }
 
 const MAX_SMOKE = 26;
-const PELLET_COUNT = 8;
 
 function createRadialTexture(innerHex: [number, number, number], power: number): THREE.DataTexture {
   const size = 64;
@@ -43,7 +42,7 @@ function createRadialTexture(innerHex: [number, number, number], power: number):
 }
 
 /**
- * Punchy pooled muzzle starburst flash, dynamic light flicker, buckshot pellet tracers,
+ * Punchy pooled muzzle starburst flash, dynamic light flicker,
  * billowing gunsmoke, and visceral impact sparks/mist bursts for the shotgun.
  */
 export class ShotgunFx {
@@ -56,17 +55,11 @@ export class ShotgunFx {
   private readonly flashHalo: THREE.Sprite;
   private readonly flashHaloMat: THREE.SpriteMaterial;
   private readonly flashLight: THREE.PointLight;
-  private readonly tracerGeo: THREE.BufferGeometry;
-  private readonly tracerPos: Float32Array;
-  private readonly tracerMat: THREE.LineBasicMaterial;
-  private readonly tracerLines: THREE.LineSegments;
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private readonly tmpOrigin = new THREE.Vector3();
-  private readonly tmpTarget = new THREE.Vector3();
   private flashAge = 1;
-  private tracerAge = 1;
   private cursor = 0;
 
   constructor(scene: THREE.Scene) {
@@ -103,23 +96,6 @@ export class ShotgunFx {
 
     this.flashLight = new THREE.PointLight(0xffb85c, 0, 12.0, 2);
     this.group.add(this.flashLight);
-
-    // Buckshot tracer streaks
-    this.tracerPos = new Float32Array(PELLET_COUNT * 2 * 3);
-    this.tracerGeo = new THREE.BufferGeometry();
-    this.tracerGeo.setAttribute('position', new THREE.BufferAttribute(this.tracerPos, 3));
-    this.tracerMat = new THREE.LineBasicMaterial({
-      color: 0xffdf99,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.tracerLines = new THREE.LineSegments(this.tracerGeo, this.tracerMat);
-    this.tracerLines.visible = false;
-    this.tracerLines.frustumCulled = false;
-    this.tracerLines.userData.noShadow = true;
-    this.group.add(this.tracerLines);
 
     for (let i = 0; i < MAX_SMOKE; i++) {
       const mat = new THREE.SpriteMaterial({
@@ -178,7 +154,7 @@ export class ShotgunFx {
     p.mat.opacity = peakOpacity;
   }
 
-  public trigger(camera: THREE.PerspectiveCamera, range = 9.5): void {
+  public trigger(camera: THREE.PerspectiveCamera): void {
     camera.getWorldDirection(this.tmpDir).normalize();
     this.tmpRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
     this.tmpUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
@@ -200,30 +176,6 @@ export class ShotgunFx {
     this.flashCoreMat.opacity = 1.0;
     this.flashLight.position.copy(this.tmpOrigin);
     this.flashLight.intensity = 11.5;
-
-    // Buckshot pellet tracer fan
-    this.tracerAge = 0;
-    const len = Math.max(2.0, Math.min(range, 11.0));
-    for (let i = 0; i < PELLET_COUNT; i++) {
-      const spreadX = (Math.random() - 0.5) * 0.22;
-      const spreadY = (Math.random() - 0.5) * 0.16;
-      const segDist = len * (0.55 + Math.random() * 0.45);
-      this.tmpTarget
-        .copy(this.tmpOrigin)
-        .addScaledVector(this.tmpDir, segDist)
-        .addScaledVector(this.tmpRight, spreadX * segDist)
-        .addScaledVector(this.tmpUp, spreadY * segDist);
-      const base = i * 6;
-      this.tracerPos[base] = this.tmpOrigin.x + (Math.random() - 0.5) * 0.04;
-      this.tracerPos[base + 1] = this.tmpOrigin.y + (Math.random() - 0.5) * 0.04;
-      this.tracerPos[base + 2] = this.tmpOrigin.z + (Math.random() - 0.5) * 0.04;
-      this.tracerPos[base + 3] = this.tmpTarget.x;
-      this.tracerPos[base + 4] = this.tmpTarget.y;
-      this.tracerPos[base + 5] = this.tmpTarget.z;
-    }
-    this.tracerGeo.attributes.position.needsUpdate = true;
-    this.tracerLines.visible = true;
-    this.tracerMat.opacity = 0.85;
 
     // Thick billowing gunsmoke plumes
     for (let i = 0; i < 12; i++) {
@@ -293,16 +245,6 @@ export class ShotgunFx {
       }
     }
 
-    if (this.tracerAge < 0.085) {
-      this.tracerAge += safeDt;
-      const t = Math.min(1, this.tracerAge / 0.085);
-      this.tracerMat.opacity = (1 - t) * 0.85;
-      if (t >= 1) {
-        this.tracerLines.visible = false;
-        this.tracerMat.opacity = 0;
-      }
-    }
-
     const drag = Math.exp(-safeDt * 3.8);
     for (let i = 0; i < this.puffs.length; i++) {
       const p = this.puffs[i];
@@ -334,8 +276,6 @@ export class ShotgunFx {
     }
     this.flashHaloMat.dispose();
     this.flashCoreMat.dispose();
-    this.tracerGeo.dispose();
-    this.tracerMat.dispose();
     this.smokeTex.dispose();
     this.flashTex.dispose();
     this.group.removeFromParent();

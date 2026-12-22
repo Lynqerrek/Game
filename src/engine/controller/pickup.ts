@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { ColliderBox, PickupItem } from '../types';
+import { ColliderBox, PickupItem, SceneDoor } from '../types';
 import { CONTROLLER_CONSTANTS } from './constants';
 import { hasRayHit, RaySyncState } from './math';
 import { ActiveDrop, DropImpactEvent, spawnItemDrop, stepWorldDrops } from './pickupDrop';
+import { raySegmentIntersectsAABB } from './pickupGeometry';
 import {
   computeOrientedHalfHeight,
   DEFAULT_ITEM_HALF_HEIGHT,
@@ -26,6 +27,7 @@ export class PickupHandler {
   public recoveryCount = 0;
 
   private readonly rayHits: THREE.Intersection[] = [];
+  private readonly occluderHits: THREE.Intersection[] = [];
   private readonly nearbyColliders: ColliderBox[] = [];
   private readonly recoveryColliders: ColliderBox[] = [];
   private readonly activeDrops: ActiveDrop[] = [];
@@ -216,6 +218,8 @@ export class PickupHandler {
     raycaster: THREE.Raycaster,
     pickups: PickupItem[],
     raySync?: RaySyncState,
+    colliders?: ColliderBox[],
+    doors?: SceneDoor[],
   ): PickupItem | null {
     if (this.heldItem || pickups.length === 0) return null;
 
@@ -236,6 +240,33 @@ export class PickupHandler {
 
     let closest: PickupItem | null = null;
     let closestDist = Infinity;
+
+    // Track nearest visible door panel along the view ray so closed or swinging doors
+    // strictly block picking up items behind them even when the door collider is momentarily off.
+    let nearestDoorDist = Infinity;
+    if (doors && doors.length > 0) {
+      for (let d = 0; d < doors.length; d++) {
+        const door = doors[d];
+        const ddx = door.centerX - camX;
+        const ddz = door.centerZ - camZ;
+        if (ddx * ddx + ddz * ddz > (CONTROLLER_CONSTANTS.PICKUP_RAY_RANGE + 1.5) ** 2) continue;
+        if (
+          hasRayHit(
+            camera,
+            raycaster,
+            CONTROLLER_CONSTANTS.PICKUP_RAY_RANGE,
+            door.interactMeshes,
+            this.occluderHits,
+            raySync,
+          )
+        ) {
+          const doorHitDist = this.occluderHits[0].distance;
+          if (doorHitDist < nearestDoorDist) {
+            nearestDoorDist = doorHitDist;
+          }
+        }
+      }
+    }
 
     for (let i = 0; i < pickups.length; i++) {
       const item = pickups[i];
@@ -261,10 +292,37 @@ export class PickupHandler {
         )
       ) {
         const hitDist = this.rayHits[0].distance;
-        if (hitDist < closestDist) {
-          closestDist = hitDist;
-          closest = item;
+        if (hitDist >= closestDist) continue;
+        // Block pickup if a closed/animating door leaf is closer along the ray
+        if (nearestDoorDist < hitDist - 0.01) continue;
+        // Block pickup if any solid wall or closed door collider separates the camera from the item center
+        // (skip invisible player-only barriers like the bed rail and item-only hiding shells)
+        if (colliders) {
+          let blocked = false;
+          for (let c = 0; c < colliders.length; c++) {
+            const box = colliders[c];
+            if (box.disabled || box.collisionMask === 'player' || box.collisionMask === 'item') {
+              continue;
+            }
+            if (
+              raySegmentIntersectsAABB(
+                camX,
+                camY,
+                camZ,
+                item.centerX,
+                item.centerY,
+                item.centerZ,
+                box,
+              )
+            ) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) continue;
         }
+        closestDist = hitDist;
+        closest = item;
       }
     }
 
@@ -275,8 +333,10 @@ export class PickupHandler {
     camera: THREE.PerspectiveCamera,
     raycaster: THREE.Raycaster,
     pickups: PickupItem[],
+    colliders?: ColliderBox[],
+    doors?: SceneDoor[],
   ): boolean {
-    const item = this.findCandidate(camera, raycaster, pickups);
+    const item = this.findCandidate(camera, raycaster, pickups, undefined, colliders, doors);
     if (!item) return false;
 
     const sceneRoot = findSceneRoot(item.mesh);
@@ -349,6 +409,14 @@ export class PickupHandler {
         !isConcealed && this.activeCandidate === item,
       );
     }
+  }
+
+  public triggerUseRecoil(): void {
+    this.viewModel.triggerRecoil();
+  }
+
+  public setUseSpraying(active: boolean): void {
+    this.viewModel.setSpraying(active);
   }
 
   public updateHeld(dt: number, state: PlayerMotionState, isConcealed: boolean): void {

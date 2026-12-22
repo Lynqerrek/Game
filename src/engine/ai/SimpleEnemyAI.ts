@@ -264,6 +264,13 @@ export class SimpleEnemyAI implements EnemyAIController {
   // Subtle vertical awareness cooldown for glancing up the stairwell
   private balconyGlanceCooldown = 0;
 
+  // Pepper spray (4s stun -> 25s blind) and Cursed Item rage state
+  private stunTimer = 0;
+  private blindTimer = 0;
+  private cursedRage = false;
+  private stunVisualMood: EnemyVisualMood | null = null;
+  private stunVisualEscalation: number | null = null;
+
   private readonly snapshot: EnemyAISnapshot;
 
   constructor(colliders: ColliderBox[], options: SimpleEnemyAIOptions = {}) {
@@ -665,6 +672,80 @@ export class SimpleEnemyAI implements EnemyAIController {
     return this.enabled;
   }
 
+  public isStunned(): boolean {
+    return this.stunTimer > 0;
+  }
+
+  public isBlinded(): boolean {
+    return this.stunTimer <= 0 && this.blindTimer > 0;
+  }
+
+  public getStunRemaining(): number {
+    return this.stunTimer;
+  }
+
+  public getBlindRemaining(): number {
+    return this.blindTimer;
+  }
+
+  public isCursedRaged(): boolean {
+    return this.cursedRage;
+  }
+
+  /**
+   * Pepper spray effect (Granny-style):
+   * Stuns the enemy completely in place for `stunSec` (default 4s), then blinds her
+   * for `blindSec` (default 25s) with zero vision while keeping hearing active.
+   */
+  public applyPepperSpray(stunSec = 4.0, blindSec = 25.0): void {
+    if (!this.enabled) return;
+    this.stunVisualMood = this.state === 'disabled' ? 'idle' : this.state;
+    this.stunVisualEscalation = this.cursedRage
+      ? Math.max(this.escalation.getLevel(), 0.92)
+      : this.escalation.getLevel();
+    this.stunTimer = Math.max(0, Number.isFinite(stunSec) ? stunSec : 4.0);
+    this.blindTimer = Math.max(0, Number.isFinite(blindSec) ? blindSec : 25.0);
+    this.state = 'patrol';
+    this.prevState = 'patrol';
+    this.awareness = 0;
+    this.peripheralSeen = false;
+    this.spotStareTimer = 0;
+    this.lastSeenLeadTimer = 0;
+    this.lastLockedVisible = false;
+    this.lastCanAttack = false;
+    this.sawPlayerHide = false;
+    this.visionResult.visible = false;
+    this.visionResult.distance = Infinity;
+    this.isPlacingTrap = false;
+    this.trapPlaceTimer = 0;
+    this.doorWaitingTarget = null;
+    this.doorWaitTimer = 0;
+    this.searchTimer = 0;
+    this.searchArrived = false;
+    this.searchSubGoal = null;
+    this.searchSubSpotsDone = 0;
+    this.searchSubPauseTimer = 0;
+    this.unreachableTimer = 0;
+    this.stuckTimer = 0;
+    this.clearPath();
+    this.syncMesh();
+  }
+
+  /**
+   * Cursed Item rage mode (Granny Teddy Bear mechanic):
+   * While active, the enemy tracks the player's position globally with boosted speed
+   * and crimson rage visuals until the cursed item is dropped.
+   */
+  public setCursedRage(active: boolean): void {
+    const next = Boolean(active);
+    if (this.cursedRage === next) return;
+    this.cursedRage = next;
+    if (!next && this.enabled && this.state === 'chase' && !this.lastLockedVisible) {
+      this.enterSearchState(false);
+    }
+    this.syncMesh();
+  }
+
   public recordTrapSnap(): void {
     if (!this.enabled) return;
     this.escalation.onTrapSnap();
@@ -676,6 +757,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     options?: EnemyNoiseOptions,
   ): boolean {
     if (!this.enabled) return false;
+    if (this.stunTimer > 0) return false;
     if (this.hasActiveTraits && this.traits.deaf) return false;
     if (!Number.isFinite(noiseX) || !Number.isFinite(noiseZ)) return false;
 
@@ -939,6 +1021,11 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.isPlacingTrap = false;
     this.pendingTrap = null;
     this.balconyGlanceCooldown = 0;
+    this.stunTimer = 0;
+    this.blindTimer = 0;
+    this.cursedRage = false;
+    this.stunVisualMood = null;
+    this.stunVisualEscalation = null;
     this.clearPath();
     this.gaze.reset();
     this.sideProbeTimer = 0;
@@ -1033,9 +1120,50 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.lastSeenLeadTimer = Math.max(0, this.lastSeenLeadTimer - dt);
     }
 
-    const isBlind = this.hasActiveTraits && Boolean(this.traits.blind);
+    // Handle pepper spray stun (4s full incapacitation before the 25s blind window starts)
+    if (this.stunTimer > 0) {
+      this.stunTimer = Math.max(0, this.stunTimer - dt);
+      if (this.stunTimer <= 0) {
+        this.stunVisualMood = null;
+        this.stunVisualEscalation = null;
+      }
+      this.awareness = 0;
+      this.peripheralSeen = false;
+      this.spotStareTimer = 0;
+      this.visionResult.visible = false;
+      this.visionResult.distance = Infinity;
+      this.lastLockedVisible = false;
+      this.lastCanAttack = false;
+      this.stuckTimer = 0;
+      this.gazeResult.eyeBlink = 1;
+      this.gazeResult.eyeFocus = 0;
+      this.gazeResult.eyeYawOffset = 0;
+      this.gazeResult.eyePitch = 0;
+      this.gazeResult.gazeYaw = this.yaw;
+
+      let stunDist = Infinity;
+      if (Number.isFinite(player.posX) && Number.isFinite(player.posZ)) {
+        stunDist = Math.hypot(player.posX - this.x, player.posZ - this.z);
+      }
+      // Smooth visual vertical settle if stunned mid-step
+      const yDiffStun = this.y - this.visualY;
+      if (Math.abs(yDiffStun) > 1.2) {
+        this.visualY = this.y;
+      } else if (Math.abs(yDiffStun) > 0.002) {
+        this.visualY += clamp(yDiffStun * (dt > 0 ? 1 - Math.exp(-dt * 10.5) : 0), -2.2 * dt, 2.2 * dt);
+      }
+      this.syncMesh();
+      return this.fillSnapshot(false, stunDist);
+    }
+
+    if (this.blindTimer > 0) {
+      this.blindTimer = Math.max(0, this.blindTimer - dt);
+    }
+
+    const isTempBlinded = this.blindTimer > 0;
+    const isBlind = (this.hasActiveTraits && Boolean(this.traits.blind)) || isTempBlinded;
     const hasProximitySense =
-      this.config.senseRangeStand > 0 || this.config.senseRangeCrouch > 0;
+      !isTempBlinded && (this.config.senseRangeStand > 0 || this.config.senseRangeCrouch > 0);
     const inActiveChase = this.state === 'chase';
     const inAlertSearch = this.state === 'search';
     // Keep natural blink refocus in calm patrol, but never blink-blind during active chase or alert search
@@ -1155,6 +1283,19 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.awareness = Math.max(0, this.awareness - decayRate * dt);
     }
 
+    // Cursed item rage mode: while the player holds the cursed item, Granny knows your location globally
+    if (
+      this.cursedRage &&
+      !this.ghostMode &&
+      !isTempBlinded &&
+      Number.isFinite(player.posX) &&
+      Number.isFinite(player.posZ)
+    ) {
+      lockedVisible = true;
+      this.awareness = 1;
+      this.escalation.onSight(dt * 2.5);
+    }
+
     if (lockedVisible) {
       this.lastKnownX = player.posX;
       this.lastKnownY = Number.isFinite(player.feetY) ? Math.max(0, player.feetY) : 0;
@@ -1177,12 +1318,12 @@ export class SimpleEnemyAI implements EnemyAIController {
         const longStare = this.hasActiveTraits && Boolean(this.traits.sniperChase);
         const baseStare = longStare
           ? 1.8
-          : skipStare
+          : skipStare || this.cursedRage
             ? 0
             : vision.distance <= 1.3
               ? 0.16
               : 0.42;
-        this.spotStareTimer = skipStare ? 0 : baseStare * spotStareScale;
+        this.spotStareTimer = skipStare || this.cursedRage ? 0 : baseStare * spotStareScale;
         this.gaze.triggerSpotShock();
       }
       this.searchTimer = 0;
@@ -1213,7 +1354,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       if (this.ghostMode) {
         this.sawPlayerHide = false;
         this.enterSearchState(false);
-      } else if (player.isHidden) {
+      } else if (player.isHidden && !this.cursedRage) {
         // Classic hiding rule: remember whether she actually saw you duck into the spot
         this.sawPlayerHide = this.timeSinceSeen <= 0.45;
         if (this.sawPlayerHide) {
@@ -1331,7 +1472,7 @@ export class SimpleEnemyAI implements EnemyAIController {
           : 1.55
         : 1;
 
-    this.escalation.update(dt, this.state === 'patrol' && !rawPlayerVisible);
+    this.escalation.update(dt, this.state === 'patrol' && !rawPlayerVisible && !this.cursedRage);
 
     if (this.isFrozenByGaze) {
       // Freeze completely in place — zero movement, zero turning
@@ -1505,6 +1646,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     const canAttack =
       this.enabled &&
       !this.ghostMode &&
+      this.stunTimer <= 0 &&
       !player.isHidden &&
       !(this.hasActiveTraits && this.traits.pacifist) &&
       verticalOverlap &&
@@ -1691,15 +1833,20 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.config.arenaMax,
     );
     const escMods = this.escalation.getModifiers();
+    const rageSpeedMult = this.cursedRage ? 1.24 : 1;
     const rawChaseSpeed =
-      this.config.chaseSpeed * this.chaseGoalScratch.speedMult * backstabMult * escMods.chaseSpeedMult;
-    const chaseSpeed = escMods.tier === 'paranoid' ? Math.max(2.2, rawChaseSpeed) : rawChaseSpeed;
+      this.config.chaseSpeed *
+      this.chaseGoalScratch.speedMult *
+      backstabMult *
+      escMods.chaseSpeedMult *
+      rageSpeedMult;
+    const chaseSpeed = escMods.tier === 'paranoid' || this.cursedRage ? Math.max(2.25, rawChaseSpeed) : rawChaseSpeed;
     const reachedEdge = this.followPathTo(
       this.chaseGoalScratch.goalX,
       this.chaseGoalScratch.goalZ,
       targetY,
       chaseSpeed,
-      this.config.turnRateChase * Math.min(1.45, escMods.turnRateMult),
+      this.config.turnRateChase * Math.min(1.45, escMods.turnRateMult) * (this.cursedRage ? 1.2 : 1),
       this.config.navRepathChase,
       dt,
     );
@@ -2242,8 +2389,8 @@ export class SimpleEnemyAI implements EnemyAIController {
       const escMods = this.escalation.getModifiers();
       // State-aware door urgency: slam doors open fast during active chase, briskly in search
       const stateDoorDelay =
-        this.state === 'chase'
-          ? Math.min(this.config.doorOpenDelay, 0.22)
+        this.state === 'chase' || this.cursedRage
+          ? Math.min(this.config.doorOpenDelay, this.cursedRage ? 0.16 : 0.22)
           : this.state === 'search'
             ? Math.min(this.config.doorOpenDelay, 0.45)
             : this.config.doorOpenDelay;
@@ -2462,6 +2609,11 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.snapshot.escalationQuietProgress = this.escalation.getQuietHoldProgress();
     this.snapshot.escalationQuietRemainingSec = this.escalation.getQuietHoldRemainingSec();
     this.snapshot.escalationCooling = this.escalation.isCoolingDown();
+    this.snapshot.isStunned = this.stunTimer > 0;
+    this.snapshot.isBlinded = this.stunTimer <= 0 && this.blindTimer > 0;
+    this.snapshot.stunRemainingSec = this.stunTimer;
+    this.snapshot.blindRemainingSec = this.blindTimer;
+    this.snapshot.isCursedRaged = this.cursedRage;
     if (this.hasActiveTraits) {
       this.snapshot.id = this.id;
       this.snapshot.frozen = this.isFrozenByGaze;
@@ -2504,11 +2656,24 @@ export class SimpleEnemyAI implements EnemyAIController {
 
   private syncMesh(): void {
     if (!this.mesh) return;
-    const mood: EnemyVisualMood = this.state === 'disabled' ? 'idle' : this.state;
+    const isStunnedNow = this.stunTimer > 0;
+    const isTempBlinded = this.blindTimer > 0;
+    const mood: EnemyVisualMood =
+      this.state === 'disabled'
+        ? 'idle'
+        : isStunnedNow && this.stunVisualMood
+          ? this.stunVisualMood
+          : this.state;
     const hasVisualLock =
-      this.enabled && !this.ghostMode && this.state === 'chase' && this.lastLockedVisible;
+      this.enabled &&
+      !this.ghostMode &&
+      !isStunnedNow &&
+      !isTempBlinded &&
+      this.state === 'chase' &&
+      this.lastLockedVisible;
     const visibleDist = hasVisualLock ? this.visionResult.distance : Infinity;
-    const isBlind = this.hasActiveTraits && Boolean(this.traits.blind);
+    const isTraitBlind = this.hasActiveTraits && Boolean(this.traits.blind);
+    const isBlind = isTraitBlind || isStunnedNow || isTempBlinded;
     const deadEyes = this.hasActiveTraits && Boolean(this.traits.deadEyes);
     const wideEyes = this.hasActiveTraits && Boolean(this.traits.wideEyes);
     const crossEyed = this.hasActiveTraits && Boolean(this.traits.crossEyed);
@@ -2518,21 +2683,29 @@ export class SimpleEnemyAI implements EnemyAIController {
         : hasVisualLock && Number.isFinite(visibleDist)
           ? clamp(1 - (visibleDist - 0.6) / 1.8, 0, 1)
           : 0;
-    const visualCanAttack = (hasVisualLock || (isBlind && this.state !== 'patrol')) && this.lastCanAttack;
+    const visualCanAttack =
+      !isStunnedNow && (hasVisualLock || (isTraitBlind && this.state !== 'patrol')) && this.lastCanAttack;
     const eyeBlinkOut = isBlind ? 1 : this.gazeResult.eyeBlink;
     const tiredOut =
-      this.hasActiveTraits && this.traits.sleepy
-        ? Math.max(0.85, this.gaze.getTiredness())
-        : this.gaze.getTiredness();
+      isTempBlinded && !isStunnedNow
+        ? 0.9
+        : this.hasActiveTraits && this.traits.sleepy
+          ? Math.max(0.85, this.gaze.getTiredness())
+          : this.gaze.getTiredness();
     const shockOut =
       isBlind || deadEyes
         ? 0
-        : wideEyes
+        : wideEyes || this.cursedRage
           ? 1.0
           : this.hasActiveTraits && this.traits.twitchyEyes
             ? Math.abs(Math.sin(this.elapsed * 9.5))
             : this.gaze.getSpotShock();
     const awarenessOut = isBlind || deadEyes ? 0 : this.awareness;
+    const visualEscalation = isStunnedNow && this.stunVisualEscalation !== null
+      ? this.stunVisualEscalation
+      : this.cursedRage
+        ? Math.max(this.escalation.getLevel(), 0.92)
+        : this.escalation.getLevel();
     this.mesh.setPose(
       this.x,
       this.visualY,
@@ -2548,7 +2721,10 @@ export class SimpleEnemyAI implements EnemyAIController {
       isBlind ? 0 : convergence,
       tiredOut,
       visualCanAttack,
-      this.escalation.getLevel(),
+      visualEscalation,
+    );
+    this.mesh.setFovVisible(
+      this.enabled && !isBlind && !(this.hasActiveTraits && this.traits.hideFov),
     );
     if (this.enabled && !isBlind) {
       this.updateFovRays();

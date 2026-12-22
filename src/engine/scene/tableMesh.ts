@@ -67,7 +67,7 @@ export function buildTableWithTestItem({
   addCollider(legOffX, legH * 0.5, legOffZ, legW, legH, legW);
   addCollider(0, topY - topT * 0.5, 0, W, topT, D);
 
-  // Test item resting on top of the table: a simple black brick centered at its local origin
+  // 1) Test item resting on the table: black brick centered on top
   const itemLocalX = 0;
   const itemLocalZ = 0;
   const brickW = 0.22;
@@ -99,36 +99,294 @@ export function buildTableWithTestItem({
     track,
     brickGroup,
     materials.hit,
-    0.38,
-    0.24,
-    0.32,
+    0.34,
+    0.22,
+    0.28,
     0,
     0.04,
     0,
   );
+
+  // 2) Pepper Spray canister (5 uses) resting on the left side of the table
+  const sprayLocalX = -0.64;
+  const sprayLocalZ = 0.08;
+  const sprayH = 0.215;
+  const sprayR = 0.036;
+  const sprayGroup = new THREE.Group();
+  sprayGroup.name = 'pepper-spray-item';
+  sprayGroup.position.set(sprayLocalX, topY + sprayH * 0.5, sprayLocalZ);
+  sprayGroup.rotation.y = -0.35;
+  sprayGroup.matrixAutoUpdate = false;
+  sprayGroup.updateMatrix();
+  group.add(sprayGroup);
+
+  const matSprayBody = makeStandardMat(track, 0x8f1d22, 0.36, 0.55);
+  const matSprayBand = makeStandardMat(track, 0xd8c9a8, 0.55, 0.12);
+  const matSprayCap = makeStandardMat(track, 0x171a1f, 0.48, 0.25);
+  const matSprayMetal = makeStandardMat(track, 0x9aa2ad, 0.28, 0.85);
+  const matSprayNozzle = makeStandardMat(track, 0xd46a22, 0.42, 0.1);
+
+  const sprayBodyMesh = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(sprayR, sprayR, 0.155, 16)),
+    matSprayBody,
+  );
+  sprayBodyMesh.position.y = -0.022;
+  sprayBodyMesh.castShadow = true;
+  sprayGroup.add(sprayBodyMesh);
+
+  const sprayBandMesh = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(sprayR + 0.0012, sprayR + 0.0012, 0.046, 16)),
+    matSprayBand,
+  );
+  sprayBandMesh.position.y = -0.018;
+  sprayGroup.add(sprayBandMesh);
+
+  const sprayRimBottom = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(sprayR + 0.0015, sprayR + 0.0015, 0.012, 16)),
+    matSprayMetal,
+  );
+  sprayRimBottom.position.y = -0.102;
+  sprayGroup.add(sprayRimBottom);
+
+  const sprayShoulder = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(sprayR * 0.72, sprayR, 0.018, 16)),
+    matSprayMetal,
+  );
+  sprayShoulder.position.y = 0.064;
+  sprayGroup.add(sprayShoulder);
+
+  const sprayCap = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(sprayR * 0.76, sprayR * 0.82, 0.036, 14)),
+    matSprayCap,
+  );
+  sprayCap.position.y = 0.088;
+  sprayCap.castShadow = true;
+  sprayGroup.add(sprayCap);
+
+  const sprayButton = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.022, 0.016, 0.034)),
+    matSprayNozzle,
+  );
+  sprayButton.position.set(0, 0.094, 0.014);
+  sprayGroup.add(sprayButton);
+
+  const sprayGlow = attachItemGlow({
+    track,
+    parent: sprayGroup,
+    itemMeshes: [sprayBodyMesh, sprayCap, sprayBandMesh],
+    size: 0.22,
+    phaseOffset: 1.7,
+    color: 0xffd28e,
+  });
+
+  const sprayHitMesh = attachInvisibleHitBox(
+    track,
+    sprayGroup,
+    materials.hit,
+    0.26,
+    0.32,
+    0.26,
+    0,
+    0.01,
+    0,
+  );
+
+  // 3) Cursed Item (worn Teddy Bear with glowing crimson button eyes) on the right side of the table
+  const cursedLocalX = 0.64;
+  const cursedLocalZ = 0.08;
+  const cursedH = 0.26;
+  const cursedGroup = new THREE.Group();
+  cursedGroup.name = 'cursed-teddy-item';
+  cursedGroup.position.set(cursedLocalX, topY + cursedH * 0.5, cursedLocalZ);
+  cursedGroup.rotation.y = -0.55;
+  cursedGroup.matrixAutoUpdate = false;
+  cursedGroup.updateMatrix();
+  group.add(cursedGroup);
+
+  const matPlush = makeStandardMat(track, 0x5c4738, 0.96, 0.0);
+  const matPlushPatch = makeStandardMat(track, 0x8f7a64, 0.95, 0.0);
+  const matPlushDark = makeStandardMat(track, 0x261a14, 0.9, 0.0);
+  const matCursedEye = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xd91c1c,
+      emissive: 0xb01018,
+      emissiveIntensity: 1.25,
+      roughness: 0.25,
+      metalness: 0.1,
+    }),
+  );
+
+  const torso = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.068, 12, 10)),
+    matPlush,
+  );
+  torso.scale.set(0.95, 1.12, 0.85);
+  torso.position.set(0, -0.042, 0);
+  torso.castShadow = true;
+  cursedGroup.add(torso);
+
+  const bellyPatch = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.042, 10, 8)),
+    matPlushPatch,
+  );
+  bellyPatch.scale.set(0.92, 1.0, 0.45);
+  bellyPatch.position.set(0, -0.044, 0.046);
+  cursedGroup.add(bellyPatch);
+
+  const head = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.06, 12, 10)),
+    matPlush,
+  );
+  head.position.set(0, 0.056, 0.006);
+  head.castShadow = true;
+  cursedGroup.add(head);
+
+  const snout = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.025, 10, 8)),
+    matPlushPatch,
+  );
+  snout.scale.set(1.15, 0.85, 0.9);
+  snout.position.set(0, 0.044, 0.055);
+  cursedGroup.add(snout);
+
+  const nose = new THREE.Mesh(
+    track(new THREE.IcosahedronGeometry(0.009, 0)),
+    matPlushDark,
+  );
+  nose.position.set(0, 0.052, 0.076);
+  cursedGroup.add(nose);
+
+  const earGeo = track(new THREE.SphereGeometry(0.024, 8, 8));
+  const earL = new THREE.Mesh(earGeo, matPlush);
+  earL.position.set(-0.048, 0.105, -0.004);
+  const earR = new THREE.Mesh(earGeo, matPlush);
+  earR.position.set(0.048, 0.105, -0.004);
+  cursedGroup.add(earL, earR);
+
+  const eyeGeo = track(new THREE.IcosahedronGeometry(0.011, 0));
+  const eyeL = new THREE.Mesh(eyeGeo, matCursedEye);
+  eyeL.position.set(-0.022, 0.068, 0.054);
+  const eyeR = new THREE.Mesh(eyeGeo, matCursedEye);
+  eyeR.position.set(0.022, 0.068, 0.054);
+  cursedGroup.add(eyeL, eyeR);
+
+  const armGeo = track(new THREE.SphereGeometry(0.021, 10, 8));
+  const armL = new THREE.Mesh(armGeo, matPlush);
+  armL.scale.set(0.95, 1.9, 0.95);
+  armL.position.set(-0.072, -0.028, 0.018);
+  armL.rotation.set(0.45, 0, 0.55);
+  const armR = new THREE.Mesh(armGeo, matPlush);
+  armR.scale.set(0.95, 1.9, 0.95);
+  armR.position.set(0.072, -0.028, 0.018);
+  armR.rotation.set(0.45, 0, -0.55);
+  cursedGroup.add(armL, armR);
+
+  const legGeo = track(new THREE.SphereGeometry(0.025, 10, 8));
+  const legL = new THREE.Mesh(legGeo, matPlush);
+  legL.scale.set(0.96, 1.95, 0.96);
+  legL.position.set(-0.042, -0.102, 0.042);
+  legL.rotation.set(Math.PI * 0.48, 0, 0.22);
+  const legR = new THREE.Mesh(legGeo, matPlush);
+  legR.scale.set(0.96, 1.95, 0.96);
+  legR.position.set(0.042, -0.102, 0.042);
+  legR.rotation.set(Math.PI * 0.48, 0, -0.22);
+  cursedGroup.add(legL, legR);
+
+  const cursedGlow = attachItemGlow({
+    track,
+    parent: cursedGroup,
+    itemMeshes: [torso, head, earL, earR, legL, legR],
+    size: 0.24,
+    phaseOffset: 3.1,
+    color: 0xff3b3b,
+  });
+
+  const cursedHitMesh = attachInvisibleHitBox(
+    track,
+    cursedGroup,
+    materials.hit,
+    0.3,
+    0.34,
+    0.28,
+    0,
+    0.0,
+    0.01,
+  );
+
   group.updateMatrixWorld(true);
 
   const worldX = cx + itemLocalX * cosR + itemLocalZ * sinR;
   const worldZ = cz - itemLocalX * sinR + itemLocalZ * cosR;
+  const sprayWorldX = cx + sprayLocalX * cosR + sprayLocalZ * sinR;
+  const sprayWorldZ = cz - sprayLocalX * sinR + sprayLocalZ * cosR;
+  const cursedWorldX = cx + cursedLocalX * cosR + cursedLocalZ * sinR;
+  const cursedWorldZ = cz - cursedLocalX * sinR + cursedLocalZ * cosR;
 
-  pickups.push({
-    id: 'test-item',
-    label: 'Black Brick',
-    centerX: worldX,
-    centerY: topY + brickH * 0.5,
-    centerZ: worldZ,
-    halfWidth: brickW * 0.5,
-    halfHeight: brickH * 0.5,
-    halfDepth: brickD * 0.5,
-    radius: 0.135,
-    spawnX: worldX,
-    spawnY: topY + brickH * 0.5,
-    spawnZ: worldZ,
-    spawnYaw: 0.35 + rotY,
-    mesh: brickGroup,
-    hitMesh,
-    interactMeshes: [hitMesh],
-    glow,
-    isHeld: false,
-  });
+  pickups.push(
+    {
+      id: 'test-item',
+      label: 'Black Brick',
+      kind: 'standard',
+      centerX: worldX,
+      centerY: topY + brickH * 0.5,
+      centerZ: worldZ,
+      halfWidth: brickW * 0.5,
+      halfHeight: brickH * 0.5,
+      halfDepth: brickD * 0.5,
+      radius: 0.135,
+      spawnX: worldX,
+      spawnY: topY + brickH * 0.5,
+      spawnZ: worldZ,
+      spawnYaw: 0.35 + rotY,
+      mesh: brickGroup,
+      hitMesh,
+      interactMeshes: [hitMesh],
+      glow,
+      isHeld: false,
+    },
+    {
+      id: 'pepper-spray',
+      label: 'Pepper Spray',
+      kind: 'pepper_spray',
+      usesRemaining: 5,
+      maxUses: 5,
+      centerX: sprayWorldX,
+      centerY: topY + sprayH * 0.5,
+      centerZ: sprayWorldZ,
+      halfWidth: 0.055,
+      halfHeight: sprayH * 0.5,
+      halfDepth: 0.055,
+      radius: 0.085,
+      spawnX: sprayWorldX,
+      spawnY: topY + sprayH * 0.5,
+      spawnZ: sprayWorldZ,
+      spawnYaw: -0.35 + rotY,
+      mesh: sprayGroup,
+      hitMesh: sprayHitMesh,
+      interactMeshes: [sprayHitMesh],
+      glow: sprayGlow,
+      isHeld: false,
+    },
+    {
+      id: 'cursed-teddy',
+      label: 'Cursed Teddy',
+      kind: 'cursed',
+      centerX: cursedWorldX,
+      centerY: topY + cursedH * 0.5,
+      centerZ: cursedWorldZ,
+      halfWidth: 0.095,
+      halfHeight: cursedH * 0.5,
+      halfDepth: 0.085,
+      radius: 0.125,
+      spawnX: cursedWorldX,
+      spawnY: topY + cursedH * 0.5,
+      spawnZ: cursedWorldZ,
+      spawnYaw: -0.55 + rotY,
+      mesh: cursedGroup,
+      hitMesh: cursedHitMesh,
+      interactMeshes: [cursedHitMesh],
+      glow: cursedGlow,
+      isHeld: false,
+    },
+  );
 }

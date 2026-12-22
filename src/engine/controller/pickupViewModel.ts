@@ -21,10 +21,25 @@ export class HeldViewModelAnimator {
   private strafeLag = 0;
   private fwdLag = 0;
   private airLag = 0;
+  private recoilAlpha = 0;
+  private isSpraying = false;
+  private sprayBlend = 0;
+  private sprayPhase = 0;
+
+  public triggerRecoil(): void {
+    this.recoilAlpha = 1;
+  }
+
+  public setSpraying(active: boolean): void {
+    this.isSpraying = active;
+  }
 
   public startRaise(): void {
     this.raiseAlpha = 0;
     this.tuckAlpha = 0;
+    this.recoilAlpha = 0;
+    this.isSpraying = false;
+    this.sprayBlend = 0;
     this.resetSway();
   }
 
@@ -51,11 +66,26 @@ export class HeldViewModelAnimator {
     if (!hasHeldItem) {
       heldPivot.visible = false;
       this.hasPrevAngles = false;
+      this.isSpraying = false;
+      this.sprayBlend = 0;
       return;
     }
 
     if (dt > 0) {
       this.raiseAlpha = Math.min(1, this.raiseAlpha + dt / PICKUP_RAISE_DURATION);
+      this.recoilAlpha = Math.max(0, this.recoilAlpha - dt * 6.5);
+      const sprayingNow = this.isSpraying && !isConcealed;
+      this.sprayBlend = THREE.MathUtils.damp(
+        this.sprayBlend,
+        sprayingNow ? 1 : 0,
+        sprayingNow ? 14 : 12,
+        dt,
+      );
+      if (this.sprayBlend < 1e-4 && !sprayingNow) {
+        this.sprayBlend = 0;
+      } else {
+        this.sprayPhase = (this.sprayPhase + dt * 22) % (Math.PI * 2);
+      }
       this.tuckAlpha = THREE.MathUtils.damp(this.tuckAlpha, isConcealed ? 1 : 0, 14, dt);
       if (this.tuckAlpha < 1e-4 && !isConcealed) this.tuckAlpha = 0;
 
@@ -163,21 +193,36 @@ export class HeldViewModelAnimator {
     const weightY = this.airLag + state.landingDip * 0.55;
     const weightPitch = state.landingPitch * 0.85 - this.airLag * 0.9;
     const weightRoll = state.landingRoll * 0.8 + this.strafeLag * 2.4;
+    const recoil = this.recoilAlpha * this.recoilAlpha;
+    const sprayX = (-0.004 + Math.sin(this.sprayPhase * 1.3) * 0.0016) * this.sprayBlend;
+    const sprayY = (0.0045 + Math.cos(this.sprayPhase * 1.7) * 0.0014) * this.sprayBlend;
+    const sprayZ = (0.011 + Math.sin(this.sprayPhase * 1.1) * 0.0012) * this.sprayBlend;
+    const sprayRotX = (0.022 + Math.sin(this.sprayPhase * 1.5) * 0.0045) * this.sprayBlend;
+    const sprayRotY = (0.014 + Math.cos(this.sprayPhase * 1.2) * 0.0035) * this.sprayBlend;
 
     heldPivot.position.set(
-      0.205 + breathX + swingX + this.strafeLag + this.lookSwayX,
+      0.205 + breathX + swingX + this.strafeLag + this.lookSwayX - 0.008 * recoil + sprayX,
       -0.155 +
         breathY +
         swingY +
         weightY +
         this.lookSwayY -
         0.16 * raiseRemain -
-        0.13 * this.tuckAlpha,
-      -0.36 + swingZ + this.fwdLag + 0.08 * raiseRemain,
+        0.13 * this.tuckAlpha +
+        0.012 * recoil +
+        sprayY,
+      -0.36 + swingZ + this.fwdLag + 0.08 * raiseRemain + 0.018 * recoil + sprayZ,
     );
     heldPivot.rotation.set(
-      0.2 + breathPitch + walkPitch + weightPitch + this.lookSwayY * 2.1 - 0.35 * raiseRemain,
-      -0.48 + walkYaw - this.lookSwayX * 2.3 + state.turnRoll * 0.35,
+      0.2 +
+        breathPitch +
+        walkPitch +
+        weightPitch +
+        this.lookSwayY * 2.1 -
+        0.35 * raiseRemain +
+        0.045 * recoil +
+        sprayRotX,
+      -0.48 + walkYaw - this.lookSwayX * 2.3 + state.turnRoll * 0.35 + 0.055 * recoil + sprayRotY,
       0.12 + breathRoll + walkRoll + weightRoll - this.lookSwayX * 1.4,
     );
     heldPivot.visible = this.tuckAlpha < 0.96;

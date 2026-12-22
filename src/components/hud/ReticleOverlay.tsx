@@ -313,9 +313,25 @@ export const ReticleOverlay = memo(function ReticleOverlay({
 
       {showDropPrompt && (
         <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
-          <div className="font-fell-sc readable-center-text hud-prompt-in text-[min(2.45vh,1.95vw)] leading-none tracking-wide">
-            {resolvedPrompts.drop}
-          </div>
+          {state.heldItemKind === 'pepper_spray' ? (
+            <div
+              className={`font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide ${
+                (state.heldItemUses ?? 0) > 0 ? 'text-[#f6e3c1]' : 'text-white/65'
+              }`}
+            >
+              {(state.heldItemUses ?? 0) > 0
+                ? `${state.isUsingGamepad ? 'Hold RT' : 'Hold Click'} · Spray (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`
+                : `Empty (0/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`}
+            </div>
+          ) : state.heldItemKind === 'cursed' ? (
+            <div className="font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide text-[#f2b5b5]">
+              {`${state.heldItemLabel ?? 'Cursed Item'}  ·  ${resolvedPrompts.drop}`}
+            </div>
+          ) : (
+            <div className="font-fell-sc readable-center-text hud-prompt-in text-[min(2.45vh,1.95vw)] leading-none tracking-wide">
+              {resolvedPrompts.drop}
+            </div>
+          )}
         </div>
       )}
 

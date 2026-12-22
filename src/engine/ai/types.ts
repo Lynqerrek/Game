@@ -65,6 +65,11 @@ export interface EnemyAISnapshot {
   escalationQuietRemainingSec?: number;
   escalationCooling?: boolean;
   traits?: readonly string[];
+  isStunned?: boolean;
+  isBlinded?: boolean;
+  stunRemainingSec?: number;
+  blindRemainingSec?: number;
+  isCursedRaged?: boolean;
 }
 
 export interface Vec2 {
@@ -201,4 +206,11 @@ export interface EnemyAIController {
   syncPose?(x: number, y: number, z: number, yaw: number): void;
   finishHidingCheck?(x: number, y: number, z: number, yaw: number): void;
   drainPendingTrapPlacement?(): { x: number; y: number; z: number } | null;
+  applyPepperSpray?(stunSec?: number, blindSec?: number): void;
+  setCursedRage?(active: boolean): void;
+  isStunned?(): boolean;
+  isBlinded?(): boolean;
+  getStunRemaining?(): number;
+  getBlindRemaining?(): number;
+  isCursedRaged?(): boolean;
 }

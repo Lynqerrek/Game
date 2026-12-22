@@ -28,6 +28,11 @@ export default function App() {
     escalationQuietProgress: 1,
     escalationQuietRemainingSec: 0,
     escalationCooling: false,
+    isStunned: false,
+    isBlinded: false,
+    stunRemainingSec: 0,
+    blindRemainingSec: 0,
+    isCursedRaged: false,
   });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
@@ -99,6 +104,10 @@ export default function App() {
       isHardLanding: false,
       isSquinting: false,
       isFalling: false,
+      heldItemKind: null,
+      heldItemUses: 0,
+      heldItemMaxUses: 0,
+      heldItemLabel: null,
     }));
     setAiState((prev) => ({
       ...prev,
@@ -113,6 +122,11 @@ export default function App() {
       escalationQuietProgress: 1,
       escalationQuietRemainingSec: 0,
       escalationCooling: false,
+      isStunned: false,
+      isBlinded: false,
+      stunRemainingSec: 0,
+      blindRemainingSec: 0,
+      isCursedRaged: false,
     }));
     setEngineEpoch((e) => e + 1);
   }, []);
@@ -190,19 +204,27 @@ export default function App() {
 
   const aiLabel = !aiState.enabled
     ? 'AI: Off [K]'
-    : aiState.state === 'chase'
-      ? 'AI: Hunt [K]'
-      : aiState.state === 'search'
-        ? 'AI: Search [K]'
-        : 'AI: On [K]';
+    : aiState.isStunned
+      ? 'AI: Stunned [K]'
+      : aiState.isCursedRaged && aiState.state === 'chase'
+        ? 'AI: Enraged [K]'
+        : aiState.state === 'chase'
+          ? 'AI: Hunt [K]'
+          : aiState.state === 'search'
+            ? 'AI: Search [K]'
+            : 'AI: On [K]';
 
   const aiToneClass = !aiState.enabled
     ? 'text-slate-400 border-white/15'
-    : aiState.state === 'chase'
-      ? 'text-[#f8fafc] border-white/50'
-      : aiState.state === 'search'
-        ? 'text-[#f0d8b2] border-[#9c8256]/60'
-        : 'text-slate-100 border-white/25';
+    : aiState.isStunned
+      ? 'text-[#f6e0b5] border-[#d1a968]/65'
+      : aiState.isCursedRaged
+        ? 'text-[#f5c0c0] border-[#b45050]/75'
+        : aiState.state === 'chase'
+          ? 'text-[#f8fafc] border-white/50'
+          : aiState.state === 'search'
+            ? 'text-[#f0d8b2] border-[#9c8256]/60'
+            : 'text-slate-100 border-white/25';
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
@@ -265,7 +287,34 @@ export default function App() {
           {aiState.ghostMode ? 'Ghost: On [G]' : 'Ghost: Off [G]'}
         </button>
 
-        {aiState.enabled && !aiState.ghostMode && aiState.canAttack && !aiState.caught && (
+        {aiState.enabled && !aiState.ghostMode && !aiState.caught && aiState.isStunned && (
+          <div
+            role="status"
+            className="font-fell-sc hud-prompt-in pointer-events-none rounded-[2px] border border-[#d1a968]/60 bg-[#0d1017]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider text-[#f6e0b5]"
+          >
+            {`Stunned · ${Math.ceil(aiState.stunRemainingSec ?? 0)}s`}
+          </div>
+        )}
+
+        {aiState.enabled && !aiState.ghostMode && !aiState.caught && !aiState.isStunned && aiState.isBlinded && (
+          <div
+            role="status"
+            className="font-fell-sc hud-prompt-in pointer-events-none rounded-[2px] border border-[#9c8256]/55 bg-[#0d1017]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider text-[#f0d8b2]"
+          >
+            {`Blinded · ${Math.ceil(aiState.blindRemainingSec ?? 0)}s`}
+          </div>
+        )}
+
+        {aiState.enabled && !aiState.ghostMode && !aiState.caught && aiState.isCursedRaged && (
+          <div
+            role="status"
+            className="font-fell-sc hud-prompt-in esc-alert-breathe pointer-events-none rounded-[2px] border border-[#b45050]/70 bg-[#1a090b]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider text-[#f5c0c0]"
+          >
+            Raged
+          </div>
+        )}
+
+        {aiState.enabled && !aiState.ghostMode && aiState.canAttack && !aiState.isStunned && !aiState.caught && (
           <div
             role="status"
             className="font-fell-sc hud-prompt-in esc-alert-breathe pointer-events-none rounded-[2px] border border-white/35 bg-[#0d1017]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider text-slate-100"

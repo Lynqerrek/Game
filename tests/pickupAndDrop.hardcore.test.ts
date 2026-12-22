@@ -150,11 +150,21 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
           item.centerX < -1.5 &&
           item.centerZ > 4.4 &&
           item.centerZ < 6.0;
-        const camZ = onTable ? Math.max(item.centerZ + 0.85, 6.26) : item.centerZ + 0.85;
-        const dz = camZ - item.centerZ;
+        const onMetricNorth =
+          item.centerY < 0.5 &&
+          Math.abs(item.centerX) < 1.5 &&
+          item.centerZ > 10.6 &&
+          item.centerZ < 11.3;
+        const camZ = onMetricNorth
+          ? item.centerZ - 0.85
+          : onTable
+            ? Math.max(item.centerZ + 0.85, 6.26)
+            : item.centerZ + 0.85;
+        const dz = Math.abs(camZ - item.centerZ);
+        const yaw = onMetricNorth ? Math.PI : 0;
         const dy = item.centerY - rig.state.currentEyeHeight;
         const pitch = Math.atan2(dy, dz);
-        rig.teleport(camX, 0, camZ, 0, pitch);
+        rig.teleport(camX, 0, camZ, yaw, pitch);
         const ps = rig.step(2, 1 / 60);
         assert.equal(ps.canPickup, true, `Should detect item at (${item.centerX}, ${item.centerY}, ${item.centerZ})`);
         rig.tapKey('KeyE');

@@ -63,6 +63,7 @@ export class StealthController {
   private readonly publicState: ControllerState = createDefaultControllerState();
   private readonly systems: ControllerSystems;
   private readonly input: ControllerInputHandler;
+  private onUseItemCb: (() => boolean) | null = null;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -140,6 +141,14 @@ export class StealthController {
         onDrop: () => {
           sys.pickup.tryDrop(this.state, this.colliders);
         },
+        canUseItem: () =>
+          !this.state.isTrapped &&
+          !isAnyScriptedActionAnimating(sys) &&
+          !isInsideAnyHidingSpot(sys) &&
+          sys.pickup.heldItem?.kind === 'pepper_spray',
+        onUseItem: () => {
+          this.onUseItemCb?.();
+        },
       },
       DEFAULT_KEYBINDINGS,
     );
@@ -212,6 +221,10 @@ export class StealthController {
     ps.isChestAnimating = false;
     ps.canPickup = false;
     ps.hasHeldItem = this.systems.pickup.heldItem !== null;
+    ps.heldItemKind = this.systems.pickup.heldItem?.kind ?? null;
+    ps.heldItemUses = this.systems.pickup.heldItem?.usesRemaining ?? 0;
+    ps.heldItemMaxUses = this.systems.pickup.heldItem?.maxUses ?? 0;
+    ps.heldItemLabel = this.systems.pickup.heldItem?.label ?? null;
     ps.canDoorOpen = false;
     ps.canDoorClose = false;
     ps.isDoorAnimating = this.systems.door.isAnyAnimating;
@@ -222,10 +235,45 @@ export class StealthController {
   }
 
   private finishUpdate(dt: number, ps: ControllerState, isConcealed: boolean): ControllerState {
+    this.systems.pickup.setUseSpraying(this.isUseItemHeld());
     this.systems.pickup.updateHeld(dt, this.state, isConcealed);
     this.systems.pickup.updateGlow(dt, this.refs.pickups, isConcealed);
-    ps.hasHeldItem = this.systems.pickup.heldItem !== null;
+    const held = this.systems.pickup.heldItem;
+    ps.hasHeldItem = held !== null;
+    ps.heldItemKind = held?.kind ?? null;
+    ps.heldItemUses = held?.usesRemaining ?? 0;
+    ps.heldItemMaxUses = held?.maxUses ?? 0;
+    ps.heldItemLabel = held?.label ?? null;
     return ps;
+  }
+
+  public setOnUseItem(cb: (() => boolean) | null): void {
+    this.onUseItemCb = cb;
+  }
+
+  public isUseItemHeld(): boolean {
+    const sys = this.systems;
+    if (
+      this.state.isTrapped ||
+      isAnyScriptedActionAnimating(sys) ||
+      isInsideAnyHidingSpot(sys) ||
+      sys.pickup.heldItem?.kind !== 'pepper_spray' ||
+      (sys.pickup.heldItem.usesRemaining ?? 0) <= 0
+    ) {
+      return false;
+    }
+    return (
+      (this.input.isPointerLocked && this.input.isLeftMouseDown) ||
+      this.input.isGamepadUsingItem
+    );
+  }
+
+  public getHeldItem(): PickupItem | null {
+    return this.systems.pickup.heldItem;
+  }
+
+  public triggerViewModelRecoil(): void {
+    this.systems.pickup.triggerUseRecoil();
   }
 
   public isViewModelVisible(): boolean {

@@ -125,7 +125,7 @@ export function routeInteractTrigger(
 
   if (!canAct) return;
 
-  if (sys.pickup.tryInteract(camera, raycaster, refs.pickups)) return;
+  if (sys.pickup.tryInteract(camera, raycaster, refs.pickups, refs.colliders, refs.doors)) return;
   if (!state.isCrouchBlocked && sys.vault.tryStart(camera, raycaster, state, refs.vaultWalls)) {
     return;
   }
@@ -377,7 +377,7 @@ export function updateFreeCandidates(
   sys.bed.activeCandidate = null;
   sys.chest.activeCandidate = null;
 
-  if ((sys.pickup.activeCandidate = sys.pickup.findCandidate(camera, raycaster, refs.pickups, raySync))) {
+  if ((sys.pickup.activeCandidate = sys.pickup.findCandidate(camera, raycaster, refs.pickups, raySync, refs.colliders, refs.doors))) {
     // matched pickup
   } else if ((sys.vault.activeCandidate = sys.vault.findCandidate(camera, raycaster, state, refs.vaultWalls, raySync))) {
     // matched vault

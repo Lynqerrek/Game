@@ -13,11 +13,14 @@ export interface InputCallbacks {
   onLookDelta: (dx: number, dy: number) => void;
   canDrop?: () => boolean;
   onDrop?: () => void;
+  canUseItem?: () => boolean;
+  onUseItem?: () => void;
 }
 
 export class ControllerInputHandler {
   public readonly keys = new Set<string>();
   public isPointerLocked = false;
+  public isLeftMouseDown = false;
   public isRightMouseDown = false;
   public isUsingGamepad = false;
   public get moveX(): number {
@@ -28,6 +31,9 @@ export class ControllerInputHandler {
   }
   public get isGamepadSquinting(): boolean {
     return this.gamepad.isSquinting;
+  }
+  public get isGamepadUsingItem(): boolean {
+    return this.gamepad.isUsingItem;
   }
 
   private readonly domElement: HTMLElement;
@@ -133,6 +139,7 @@ export class ControllerInputHandler {
 
   private onBlur(): void {
     this.keys.clear();
+    this.isLeftMouseDown = false;
     this.isRightMouseDown = false;
     this.isDragging = false;
     this.activePointerId = null;
@@ -144,6 +151,8 @@ export class ControllerInputHandler {
     if (this.isPointerLocked) {
       this.isDragging = false;
       this.activePointerId = null;
+    } else {
+      this.isLeftMouseDown = false;
     }
   }
 
@@ -196,7 +205,13 @@ export class ControllerInputHandler {
       return;
     }
     if (e.button !== 0) return;
-    if (this.isPointerLocked) return;
+    if (this.isPointerLocked) {
+      this.isLeftMouseDown = true;
+      if (this.callbacks.canUseItem?.()) {
+        this.callbacks.onUseItem?.();
+      }
+      return;
+    }
     this.isDragging = true;
     this.activePointerId = e.pointerId;
     this.lastDragX = e.clientX;
@@ -224,6 +239,9 @@ export class ControllerInputHandler {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (e.button === 0) {
+      this.isLeftMouseDown = false;
+    }
     if (e.button === 2) {
       this.isRightMouseDown = false;
       return;
@@ -233,11 +251,15 @@ export class ControllerInputHandler {
     this.isDragging = false;
     this.activePointerId = null;
     if (wasClick && !this.isPointerLocked) {
+      if (this.callbacks.canUseItem?.()) {
+        this.callbacks.onUseItem?.();
+      }
       this.requestPointerLock();
     }
   }
 
   private onPointerCancel(e: PointerEvent): void {
+    this.isLeftMouseDown = false;
     this.isRightMouseDown = false;
     if (e.pointerId === this.activePointerId || this.activePointerId === null) {
       this.isDragging = false;

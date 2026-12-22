@@ -42,6 +42,7 @@ export interface EnemyMeshHandle {
   ) => void;
   setPullReach?: (progress: number) => void;
   setPronePeek?: (progress: number) => void;
+  setStunned?: (stunned: boolean, clockSec?: number) => void;
   setFovRays: (dists: ArrayLike<number>) => void;
   setVisible: (visible: boolean) => void;
   setFovVisible: (visible: boolean) => void;
@@ -382,6 +383,7 @@ export function buildEnemyMesh(
   const targetBody = instPatrolColor.clone();
   let lastEscalationVisual = 0;
   let bodyPoseActive = false;
+  let stunnedActive = false;
 
   let explicitFovVisible = true;
   let isCulled = false;
@@ -473,7 +475,17 @@ export function buildEnemyMesh(
     if (!isCulled) {
       // Body & eye-head posture: progressive forward hunch, erratic side cocking, and restless tremor
       if (!proneActive) {
-        if (agitatedT > 0.005 || derangedT > 0.005) {
+        if (stunnedActive) {
+          if (bodyPoseActive) {
+            bodyPoseActive = false;
+            bean.position.set(0, BEAN_CENTER_Y, 0);
+            bean.rotation.set(0, 0, 0);
+            bean.updateMatrix();
+            eyesGroup.position.set(0, 1.44, 0.242);
+            eyesGroup.rotation.set(0, 0, 0);
+            eyesGroup.updateMatrix();
+          }
+        } else if (agitatedT > 0.005 || derangedT > 0.005) {
           bodyPoseActive = true;
           const t = tremorPhase;
           // Heavy forward stalker lean when agitated/deranged
@@ -843,7 +855,7 @@ export function buildEnemyMesh(
     if (fovCone.visible !== showFov) fovCone.visible = showFov;
 
     // Subtle weapon carry posture synced to mood + escalation when not mid-attack swing
-    if (!isCulled) {
+    if (!isCulled && !stunnedActive) {
       weapon.updateIdlePosture(mood, tremorPhase, eyeCanAttack, safeEsc);
     }
   };
@@ -891,12 +903,26 @@ export function buildEnemyMesh(
     weapon.pivot.updateMatrix();
   };
 
+  const setStunned: NonNullable<EnemyMeshHandle['setStunned']> = (stunned, _clockSec = 0) => {
+    stunnedActive = stunned;
+    if (bodyPoseActive && !proneActive) {
+      bodyPoseActive = false;
+      bean.position.set(0, BEAN_CENTER_Y, 0);
+      bean.rotation.set(0, 0, 0);
+      bean.updateMatrix();
+      eyesGroup.position.set(0, 1.44, 0.242);
+      eyesGroup.rotation.set(0, 0, 0);
+      eyesGroup.updateMatrix();
+    }
+  };
+
   return {
     root,
     setPose,
     setAttackSwing: weapon.setAttackSwing,
     setPullReach: weapon.setPullReach,
     setPronePeek,
+    setStunned,
     setFovRays,
     setVisible: (visible: boolean) => {
       root.visible = visible;

@@ -9,6 +9,8 @@ export interface GamepadCallbacks {
   onLookDelta: (dx: number, dy: number) => void;
   canDrop?: () => boolean;
   onDrop?: () => void;
+  canUseItem?: () => boolean;
+  onUseItem?: () => void;
 }
 
 const STICK_DEADZONE = 0.15;
@@ -26,7 +28,7 @@ const BTN_Y = 3; // Triangle: hide / exit hiding (r)
 const BTN_LB = 4; // L1: drop held item
 const BTN_RB = 5; // R1: drop held item
 const BTN_LT = 6; // L2: hold to squint / zoom
-const BTN_RT = 7; // R2: primary action (space)
+const BTN_RT = 7; // R2: hold to use held item (pepper spray)
 const BTN_L3 = 10; // Left stick click: toggle crouch
 const BTN_DPAD_UP = 12;
 const BTN_DPAD_DOWN = 13;
@@ -112,6 +114,7 @@ export class GamepadInputHandler {
   public moveX = 0;
   public moveZ = 0;
   public isSquinting = false;
+  public isUsingItem = false;
   public hadActivity = false;
 
   private readonly callbacks: GamepadCallbacks;
@@ -128,6 +131,7 @@ export class GamepadInputHandler {
     this.moveX = 0;
     this.moveZ = 0;
     this.isSquinting = false;
+    this.isUsingItem = false;
     this.hadActivity = false;
     this.prevButtons.fill(0);
     this.initializedForPad = false;
@@ -256,14 +260,20 @@ export class GamepadInputHandler {
       this.callbacks.onToggleCrouch();
     }
 
+    this.isUsingItem = rtNow;
+
     if (this.callbacks.canInteract()) {
       if (xPressed) {
         this.callbacks.onInteract('f');
       } else if (yPressed) {
         this.callbacks.onInteract('r');
-      } else if (aPressed || rtPressed) {
+      } else if (aPressed) {
         this.callbacks.onInteract('space');
       }
+    }
+
+    if (rtPressed && this.callbacks.canUseItem?.()) {
+      this.callbacks.onUseItem?.();
     }
 
     if ((lbPressed || rbPressed) && this.callbacks.canDrop?.()) {

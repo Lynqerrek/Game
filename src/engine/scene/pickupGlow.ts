@@ -46,6 +46,7 @@ export interface PickupGlowOptions {
   itemMeshes: THREE.Mesh[];
   size?: number;
   phaseOffset?: number;
+  color?: number;
 }
 
 export function attachItemGlow({
@@ -54,6 +55,7 @@ export function attachItemGlow({
   itemMeshes,
   size = 0.22,
   phaseOffset = 0,
+  color = GLOW_COLOR,
 }: PickupGlowOptions): PickupGlowHandle {
   // Stamp item pixels into stencil buffer (ref=1) without changing item colors or lighting
   for (let i = 0; i < itemMeshes.length; i++) {
@@ -80,7 +82,7 @@ export function attachItemGlow({
   const spriteMat = track(
     new THREE.SpriteMaterial({
       map: cachedGlimmerTex,
-      color: GLOW_COLOR,
+      color,
       transparent: true,
       opacity: 0.48,
       blending: THREE.AdditiveBlending,

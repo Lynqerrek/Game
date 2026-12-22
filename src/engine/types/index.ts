@@ -132,9 +132,14 @@ export interface PickupGlowHandle {
   update: (dt: number, elapsed: number, isHeld: boolean, isTargeted: boolean) => void;
 }
 
+export type PickupItemKind = 'standard' | 'pepper_spray' | 'cursed';
+
 export interface PickupItem {
   id: string;
   label: string;
+  kind?: PickupItemKind;
+  usesRemaining?: number;
+  maxUses?: number;
   centerX: number;
   centerY: number;
   centerZ: number;
@@ -173,6 +178,10 @@ export interface ControllerState {
   isChestAnimating: boolean;
   canPickup: boolean;
   hasHeldItem: boolean;
+  heldItemKind?: PickupItemKind | null;
+  heldItemUses?: number;
+  heldItemMaxUses?: number;
+  heldItemLabel?: string | null;
   canDoorOpen: boolean;
   canDoorClose: boolean;
   isDoorAnimating: boolean;

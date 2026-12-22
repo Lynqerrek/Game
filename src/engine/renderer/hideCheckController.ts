@@ -211,7 +211,12 @@ export class HideCheckController {
     this.activeStandTime = 0;
     const stepDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
 
-    if (!snap.enabled || snap.ghostMode || Math.abs(playerPose.feetY - snap.y) > 1.25) {
+    if (
+      !snap.enabled ||
+      snap.ghostMode ||
+      snap.isStunned ||
+      Math.abs(playerPose.feetY - snap.y) > 1.25
+    ) {
       this.hideWaitTimer.delete(ai);
       this.hideWaitTarget.delete(ai);
       this.hideStandPose.delete(ai);
@@ -222,11 +227,17 @@ export class HideCheckController {
       return null;
     }
 
+    const forcedByCurse = Boolean(snap.isCursedRaged) && !snap.isBlinded && !snap.isStunned;
+
     // Smooth blend-back when leaving after a non-witnessed fake check
     const leaving = this.hideLeavePose.get(ai);
     if (leaving) {
-      this.stepLeavePose(ai, snap, mesh, leaving, colliders, losScratch, stepDt);
-      return null;
+      if (forcedByCurse) {
+        this.hideLeavePose.delete(ai);
+      } else {
+        this.stepLeavePose(ai, snap, mesh, leaving, colliders, losScratch, stepDt);
+        return null;
+      }
     }
 
     const spot = controller.getActiveHideSpotInfo(
@@ -244,7 +255,7 @@ export class HideCheckController {
       return null;
     }
 
-    const witnessedNow = (this.sawHideMemory.get(ai) ?? 0) > 0;
+    const witnessedNow = forcedByCurse || (this.sawHideMemory.get(ai) ?? 0) > 0;
     const existing = this.hideStandPose.get(ai);
     if (existing && witnessedNow) {
       existing.witnessed = true;
@@ -262,12 +273,13 @@ export class HideCheckController {
     const hdx = spot.standX - snap.x;
     const hdz = spot.standZ - snap.z;
     const distToStand = Math.sqrt(hdx * hdx + hdz * hdz);
-    const engageRange = witnessedNow ? 2.05 : HIDE_ENGAGE_RANGE;
+    const engageRange = forcedByCurse ? 2.6 : witnessedNow ? 2.05 : HIDE_ENGAGE_RANGE;
     if (!existing) {
       const frontDot = (snap.x - spot.standX) * spot.outX + (snap.z - spot.standZ) * spot.outZ;
       const frontFromFace = (snap.x - spot.faceX) * spot.outX + (snap.z - spot.faceZ) * spot.outZ;
-      const onFrontSide =
-        spot.kind === 'bed'
+      const onFrontSide = forcedByCurse
+        ? true
+        : spot.kind === 'bed'
           ? frontDot >= (witnessedNow ? -0.45 : -0.25)
           : frontFromFace >= 0.25 && frontDot >= (witnessedNow ? -0.78 : -0.60);
       const clearLow = hasLineOfSight3D(
@@ -290,7 +302,8 @@ export class HideCheckController {
         colliders,
         losScratch,
       );
-      if (!onFrontSide || !clearLow || !clearMid || distToStand > engageRange) {
+      const hasClearApproach = forcedByCurse ? clearMid : clearLow && clearMid;
+      if (!onFrontSide || !hasClearApproach || distToStand > engageRange) {
         if (distToStand <= 5.5 && (this.hidePathNudge.get(ai) ?? 0) <= 0) {
           this.hidePathNudge.set(ai, 1.05);
           ai.alertToNoise(spot.standX, spot.standZ, {
@@ -426,9 +439,12 @@ export class HideCheckController {
     }
     let targetDelay = this.hideWaitTarget.get(ai);
     if (targetDelay === undefined) {
-      targetDelay = 3.4 + Math.random() * 1.4;
+      targetDelay = forcedByCurse ? 0.75 : 3.4 + Math.random() * 1.4;
       this.hideWaitTarget.set(ai, targetDelay);
       this.hideWaitTimer.set(ai, 0);
+    } else if (forcedByCurse && targetDelay > 0.85) {
+      targetDelay = 0.85;
+      this.hideWaitTarget.set(ai, targetDelay);
     }
     const nextWait = waitElapsed + stepDt;
     this.hideWaitTimer.set(ai, nextWait);

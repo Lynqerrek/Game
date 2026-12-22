@@ -30,6 +30,7 @@ import {
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
 import { HideCheckController } from './hideCheckController';
 import { applySceneFog, setupSceneLighting, setupViewModelLighting } from './lighting';
+import { PepperSprayFx } from './pepperSprayFx';
 import { createPickupGlowPass } from './pickupGlowPass';
 
 export type { CaughtPhase, CaughtVariant } from './caughtSequence';
@@ -54,6 +55,10 @@ const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isChestAnimating',
   'canPickup',
   'hasHeldItem',
+  'heldItemKind',
+  'heldItemUses',
+  'heldItemMaxUses',
+  'heldItemLabel',
   'canDoorOpen',
   'canDoorClose',
   'isDoorAnimating',
@@ -80,6 +85,11 @@ export interface AiHudState {
   escalationQuietProgress: number;
   escalationQuietRemainingSec: number;
   escalationCooling: boolean;
+  isStunned?: boolean;
+  isBlinded?: boolean;
+  stunRemainingSec?: number;
+  blindRemainingSec?: number;
+  isCursedRaged?: boolean;
 }
 
 export interface WorldEngineOptions {
@@ -165,6 +175,7 @@ export function createWorldEngine(
 
   const built = buildMovementTestScene(scene, renderer);
   const trapManager = new BearTrapManager(scene);
+  const sprayFx = new PepperSprayFx(scene);
   const controller = new StealthController(
     camera,
     canvas,
@@ -244,6 +255,15 @@ export function createWorldEngine(
   let prevEscalationQuietProgress = 1;
   let prevEscalationQuietRemainingSec = 0;
   let prevEscalationCooling = false;
+  let prevIsStunned = false;
+  let prevIsBlinded = false;
+  let prevStunCeil = 0;
+  let prevBlindCeil = 0;
+  let prevIsCursedRaged = false;
+  let sprayCooldownTimer = 0;
+  let sprayStreamTimer = 0;
+  let sprayNoiseTimer = 0;
+  let stunAnimClock = 0;
   let rawLastEscLevel = 0;
   let escTrendHoldTimer = 0;
   let hideDreadFovActive = false;
@@ -294,6 +314,131 @@ export function createWorldEngine(
     'radial-gradient(circle at center, rgba(2, 3, 6, 0.42) 0%, rgba(1, 2, 5, 0.78) 58%, rgba(0, 0, 0, 0.98) 100%)';
   chaseDarkOverlay.style.willChange = 'opacity';
   container.appendChild(chaseDarkOverlay);
+  const cursedOverlay = document.createElement('div');
+  cursedOverlay.className = 'pointer-events-none absolute inset-0';
+  cursedOverlay.style.opacity = '0';
+  cursedOverlay.style.background =
+    'radial-gradient(circle at center, rgba(120, 12, 18, 0) 44%, rgba(110, 10, 16, 0.34) 82%, rgba(72, 4, 10, 0.62) 100%)';
+  cursedOverlay.style.willChange = 'opacity';
+  container.appendChild(cursedOverlay);
+  let cursedOverlayAlpha = 0;
+  let lastAppliedCursedOpacity = -1;
+  let cursedPulseClock = 0;
+  const sprayForwardVec = new THREE.Vector3();
+  const sprayLosScratch: ColliderBox[] = [];
+
+  const PEPPER_SPRAY_RANGE = 1.66;
+  const PEPPER_SPRAY_COS_HALF_ANGLE = Math.cos(0.36); // ~20.6° focused cone
+  const PEPPER_SPRAY_STUN_SEC = 4.0;
+  const PEPPER_SPRAY_BLIND_SEC = 25.0;
+  const PEPPER_SPRAY_STREAM_INTERVAL = 0.085;
+  const PEPPER_SPRAY_NOISE_INTERVAL = 0.65;
+
+  const trySprayCheck = (isHoldTick: boolean): boolean => {
+    if (disposed || caughtSeq.active) return false;
+    const held = controller.getHeldItem();
+    if (!held || held.kind !== 'pepper_spray') return false;
+    const usesLeft = held.usesRemaining ?? 0;
+    if (usesLeft <= 0) return false;
+
+    if (!isHoldTick) {
+      sprayStreamTimer = PEPPER_SPRAY_STREAM_INTERVAL;
+      sprayFx.trigger(camera);
+    } else if (sprayStreamTimer <= 0) {
+      sprayStreamTimer = PEPPER_SPRAY_STREAM_INTERVAL;
+      sprayFx.emitStream(camera);
+    }
+
+    const pose = controller.getPlayerPoseInto(playerPoseScratch);
+    const enemyPos = enemyAI.getPosition();
+    let hitEnemy = false;
+
+    // Each use ONLY counts when it actually hits and stuns Granny.
+    // Holding spray while she is already stunned will not waste extra charges.
+    if (
+      enemyAI.isEnabled() &&
+      !enemyAI.isGhostMode() &&
+      !enemyAI.isStunned?.() &&
+      sprayCooldownTimer <= 0
+    ) {
+      camera.getWorldDirection(sprayForwardVec).normalize();
+      const targetX = enemyPos.x;
+      const targetZ = enemyPos.z;
+      const chestY = enemyPos.y + Math.min(1.05, enemyAI.getHeight() * 0.65);
+      const headY = enemyPos.y + Math.min(1.44, enemyAI.getHeight() * 0.87);
+      const vertGap = Math.abs(enemyPos.y - pose.feetY);
+      const dx = targetX - camera.position.x;
+      const dz = targetZ - camera.position.z;
+      const horizDist = Math.hypot(dx, dz);
+
+      if (horizDist <= PEPPER_SPRAY_RANGE && vertGap <= 1.5) {
+        const dyChest = chestY - camera.position.y;
+        const distChest = Math.hypot(horizDist, dyChest);
+        const dotChest =
+          distChest > 1e-4
+            ? (dx * sprayForwardVec.x + dyChest * sprayForwardVec.y + dz * sprayForwardVec.z) / distChest
+            : 1;
+        const dyHead = headY - camera.position.y;
+        const distHead = Math.hypot(horizDist, dyHead);
+        const dotHead =
+          distHead > 1e-4
+            ? (dx * sprayForwardVec.x + dyHead * sprayForwardVec.y + dz * sprayForwardVec.z) / distHead
+            : 1;
+
+        const chestValid =
+          distChest <= PEPPER_SPRAY_RANGE &&
+          (dotChest >= PEPPER_SPRAY_COS_HALF_ANGLE || distChest <= 0.9);
+        const headValid =
+          distHead <= PEPPER_SPRAY_RANGE &&
+          (dotHead >= PEPPER_SPRAY_COS_HALF_ANGLE || distHead <= 0.9);
+
+        let bestTargetY: number | null = null;
+        if (chestValid && headValid) {
+          bestTargetY = dotHead >= dotChest ? headY : chestY;
+        } else if (headValid) {
+          bestTargetY = headY;
+        } else if (chestValid) {
+          bestTargetY = chestY;
+        }
+
+        if (bestTargetY !== null) {
+          const clearLos = hasLineOfSight3D(
+            camera.position.x,
+            camera.position.y,
+            camera.position.z,
+            targetX,
+            bestTargetY,
+            targetZ,
+            built.colliders,
+            sprayLosScratch,
+          );
+          if (clearLos) {
+            held.usesRemaining = usesLeft - 1;
+            sprayCooldownTimer = 0.25;
+            enemyAI.applyPepperSpray?.(PEPPER_SPRAY_STUN_SEC, PEPPER_SPRAY_BLIND_SEC);
+            hideCheck.clearActiveCheck();
+            if (isHoldTick) {
+              sprayFx.trigger(camera);
+            }
+            hitEnemy = true;
+          }
+        }
+      }
+    }
+
+    if (!hitEnemy && (!isHoldTick || sprayNoiseTimer <= 0)) {
+      sprayNoiseTimer = PEPPER_SPRAY_NOISE_INTERVAL;
+      emitNoise(pose.posX, pose.posZ, {
+        y: pose.feetY,
+        radius: 9.0,
+        loudness: 0.45,
+        kind: 'custom',
+      });
+    }
+    return hitEnemy;
+  };
+  const tryUsePepperSpray = (): boolean => trySprayCheck(false);
+  controller.setOnUseItem(tryUsePepperSpray);
   const savedCamPos = new THREE.Vector3();
   const savedCamQuat = new THREE.Quaternion();
   const shakeOffsetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -357,8 +502,15 @@ export function createWorldEngine(
     escalationQuietProgress = prevEscalationQuietProgress,
     escalationQuietRemainingSec = prevEscalationQuietRemainingSec,
     escalationCooling = prevEscalationCooling,
+    isStunned = prevIsStunned,
+    isBlinded = prevIsBlinded,
+    stunRemainingSec = 0,
+    blindRemainingSec = 0,
+    isCursedRaged = prevIsCursedRaged,
   ) => {
     const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.008;
+    const stunCeil = isStunned ? Math.ceil(stunRemainingSec) : 0;
+    const blindCeil = isBlinded ? Math.ceil(blindRemainingSec) : 0;
     if (
       enabled === prevAiEnabled &&
       state === prevAiState &&
@@ -369,7 +521,12 @@ export function createWorldEngine(
       !levelChanged &&
       escalationTier === prevEscalationTier &&
       escalationDelta === prevEscalationDelta &&
-      escalationCooling === prevEscalationCooling
+      escalationCooling === prevEscalationCooling &&
+      isStunned === prevIsStunned &&
+      isBlinded === prevIsBlinded &&
+      stunCeil === prevStunCeil &&
+      blindCeil === prevBlindCeil &&
+      isCursedRaged === prevIsCursedRaged
     ) {
       return;
     }
@@ -385,6 +542,11 @@ export function createWorldEngine(
     prevEscalationQuietProgress = escalationQuietProgress;
     prevEscalationQuietRemainingSec = escalationQuietRemainingSec;
     prevEscalationCooling = escalationCooling;
+    prevIsStunned = isStunned;
+    prevIsBlinded = isBlinded;
+    prevStunCeil = stunCeil;
+    prevBlindCeil = blindCeil;
+    prevIsCursedRaged = isCursedRaged;
     options.onAiChange?.({
       enabled,
       state,
@@ -399,6 +561,11 @@ export function createWorldEngine(
       escalationQuietProgress,
       escalationQuietRemainingSec,
       escalationCooling,
+      isStunned,
+      isBlinded,
+      stunRemainingSec,
+      blindRemainingSec,
+      isCursedRaged,
     });
   };
   options.onAiChange?.({
@@ -415,6 +582,11 @@ export function createWorldEngine(
     escalationQuietProgress: prevEscalationQuietProgress,
     escalationQuietRemainingSec: prevEscalationQuietRemainingSec,
     escalationCooling: prevEscalationCooling,
+    isStunned: prevIsStunned,
+    isBlinded: prevIsBlinded,
+    stunRemainingSec: 0,
+    blindRemainingSec: 0,
+    isCursedRaged: prevIsCursedRaged,
   });
 
   if (!isSoftwareGl) {
@@ -503,8 +675,27 @@ export function createWorldEngine(
       return;
     }
 
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    if (sprayCooldownTimer > 0) {
+      sprayCooldownTimer = Math.max(0, sprayCooldownTimer - clampedDt);
+    }
+    if (sprayStreamTimer > 0) {
+      sprayStreamTimer = Math.max(0, sprayStreamTimer - clampedDt);
+    }
+    if (sprayNoiseTimer > 0) {
+      sprayNoiseTimer = Math.max(0, sprayNoiseTimer - clampedDt);
+    }
+    sprayFx.update(dt);
+
     const state = controller.update(dt);
+    if (controller.isUseItemHeld()) {
+      trySprayCheck(true);
+      const heldNow = controller.getHeldItem();
+      state.heldItemUses = heldNow?.usesRemaining ?? 0;
+    }
     const playerPose = controller.getPlayerPoseInto(playerPoseScratch);
+    const holdingCursedItem = state.heldItemKind === 'cursed';
+    enemyAI.setCursedRage?.(holdingCursedItem);
 
     // Standard doors are silent (they only block sight). Dropped items & hard landings draw the AI.
     let itemTrapPinnedThisFrame = false;
@@ -624,7 +815,7 @@ export function createWorldEngine(
         for (let i = 0; i < pads.length; i++) {
           const p = pads[i];
           if (!p || !p.connected) continue;
-          if (p.buttons[0]?.pressed || p.buttons[2]?.pressed || (p.buttons[7]?.value ?? 0) > 0.5) {
+          if (p.buttons[0]?.pressed || p.buttons[2]?.pressed) {
             padPressedNow = true;
             break;
           }
@@ -767,6 +958,7 @@ export function createWorldEngine(
     const attackerSnap: EnemyAISnapshot | null =
       aiSnapshot.enabled &&
       !aiSnapshot.ghostMode &&
+      !aiSnapshot.isStunned &&
       aiSnapshot.canAttack &&
       (aiSnapshot.state === 'chase' ||
         aiSnapshot.state === 'search' ||
@@ -800,7 +992,11 @@ export function createWorldEngine(
 
     hideCheck.activeStandAnxiety = 0;
     hideCheck.activeStandTime = 0;
-    if (playerPose.isHidden && !attackerSnap) {
+    if (
+      playerPose.isHidden &&
+      (!attackerSnap ||
+        (aiSnapshot.isCursedRaged && !aiSnapshot.isBlinded && !aiSnapshot.isStunned))
+    ) {
       const pullResult = hideCheck.evaluatePullSnap(
         enemyAI,
         aiSnapshot,
@@ -976,11 +1172,18 @@ export function createWorldEngine(
           }
         }
       }
-      if (!playerPose.isHidden) {
-        enemyMesh.root.rotation.x = 0;
-        enemyMesh.root.rotation.z = 0;
+      if (aiSnapshot.isStunned) {
+        stunAnimClock += dreadDt;
+        enemyMesh.setStunned?.(true, stunAnimClock);
+      } else if (stunAnimClock !== 0) {
+        stunAnimClock = 0;
+        enemyMesh.setStunned?.(false, 0);
       }
     } else {
+      if (stunAnimClock !== 0) {
+        stunAnimClock = 0;
+        enemyMesh.setStunned?.(false, 0);
+      }
       if (hideDreadFovActive) {
         hideDreadFovActive = false;
         hideDreadFov = CONTROLLER_CONSTANTS.FOV;
@@ -1039,6 +1242,11 @@ export function createWorldEngine(
       liveEscQuietProgress,
       liveEscQuietRemainingSec,
       liveEscCooling,
+      Boolean(aiSnapshot.isStunned),
+      Boolean(aiSnapshot.isBlinded),
+      aiSnapshot.stunRemainingSec ?? 0,
+      aiSnapshot.blindRemainingSec ?? 0,
+      Boolean(aiSnapshot.isCursedRaged),
     );
 
     const recoveryCount = controller.getItemRecoveryCount();
@@ -1110,6 +1318,15 @@ export function createWorldEngine(
     if (Math.abs(chaseDarkIntensity - lastAppliedDarkOpacity) >= 0.004) {
       lastAppliedDarkOpacity = chaseDarkIntensity;
       chaseDarkOverlay.style.opacity = chaseDarkIntensity.toFixed(3);
+    }
+
+    const cursedTarget = holdingCursedItem && !caughtSeq.active ? 0.58 + 0.22 * (0.5 + 0.5 * Math.sin(cursedPulseClock * 4.2)) : 0;
+    if (holdingCursedItem) cursedPulseClock += shakeDt;
+    cursedOverlayAlpha += (cursedTarget - cursedOverlayAlpha) * (1 - Math.exp(-shakeDt * (holdingCursedItem ? 5.0 : 4.0)));
+    if (cursedOverlayAlpha < 0.004 && cursedTarget === 0) cursedOverlayAlpha = 0;
+    if (Math.abs(cursedOverlayAlpha - lastAppliedCursedOpacity) >= 0.004) {
+      lastAppliedCursedOpacity = cursedOverlayAlpha;
+      cursedOverlay.style.opacity = cursedOverlayAlpha.toFixed(3);
     }
 
     const applyShake = aiShakeIntensity > 0.002;
@@ -1260,6 +1477,8 @@ export function createWorldEngine(
       heldTrapKeys.clear();
       isTrapMouseHeld = false;
       trapManager.dispose();
+      sprayFx.dispose();
+      controller.setOnUseItem(null);
       controller.dispose();
       enemyMesh.dispose();
       built.dispose();
@@ -1271,6 +1490,9 @@ export function createWorldEngine(
       }
       if (chaseDarkOverlay.parentElement === container) {
         container.removeChild(chaseDarkOverlay);
+      }
+      if (cursedOverlay.parentElement === container) {
+        container.removeChild(cursedOverlay);
       }
     },
   };

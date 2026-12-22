@@ -128,15 +128,15 @@ export const DEFAULT_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
 });
 
 export const DEFAULT_GAMEPAD_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
-  pickup: 'A / X / RT · Pickup',
-  vault: 'A / X / RT · Vault',
-  doorOpen: 'A / X / RT · Open',
-  doorClose: 'A / X / RT · Close',
-  climb: 'A / X / RT · Climb',
-  hide: 'A / X / Y / RT · Hide',
-  exitHide: 'A / X / Y / RT · Exit',
+  pickup: 'A / X · Pickup',
+  vault: 'A / X · Vault',
+  doorOpen: 'A / X · Open',
+  doorClose: 'A / X · Close',
+  climb: 'A / X · Climb',
+  hide: 'A / X / Y · Hide',
+  exitHide: 'A / X / Y · Exit',
   drop: 'LB / RB to drop',
-  freeTrap: 'Hold A / X / RT',
+  freeTrap: 'Hold A / X',
 });
 
 export interface DefaultAiConfig {

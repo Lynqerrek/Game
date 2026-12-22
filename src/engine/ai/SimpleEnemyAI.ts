@@ -1120,13 +1120,14 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.lastSeenLeadTimer = Math.max(0, this.lastSeenLeadTimer - dt);
     }
 
-    // Handle pepper spray stun (4s full incapacitation before the 25s blind window starts)
+    // Handle pepper spray / shotgun stun (escalation cools down immediately while incapacitated)
     if (this.stunTimer > 0) {
       this.stunTimer = Math.max(0, this.stunTimer - dt);
       if (this.stunTimer <= 0) {
         this.stunVisualMood = null;
         this.stunVisualEscalation = null;
       }
+      this.escalation.updateStunned(dt);
       this.awareness = 0;
       this.peripheralSeen = false;
       this.spotStareTimer = 0;

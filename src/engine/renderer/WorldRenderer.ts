@@ -443,7 +443,7 @@ export function createWorldEngine(
     return hitEnemy;
   };
   const SHOTGUN_RANGE = 11.0;
-  const SHOTGUN_COS_HALF_ANGLE = Math.cos(0.18); // ~10.3° buckshot cone
+  const SHOTGUN_HIT_RADIUS = 0.28;
   const SHOTGUN_STUN_SEC = 45.0;
   const SHOTGUN_COOLDOWN_SEC = 0.65;
 
@@ -465,81 +465,71 @@ export function createWorldEngine(
     if (enemyAI.isEnabled() && !enemyAI.isGhostMode()) {
       camera.getWorldDirection(sprayForwardVec).normalize();
       const enemyPos = enemyAI.getPosition();
-      const dx = enemyPos.x - camera.position.x;
-      const dz = enemyPos.z - camera.position.z;
-      const horizDist = Math.hypot(dx, dz);
-      const chestY = enemyPos.y + Math.min(1.05, enemyAI.getHeight() * 0.65);
-      const headY = enemyPos.y + Math.min(1.44, enemyAI.getHeight() * 0.87);
+      const ox = camera.position.x - enemyPos.x;
+      const oy = camera.position.y;
+      const oz = camera.position.z - enemyPos.z;
+      const dx = sprayForwardVec.x;
+      const dy = sprayForwardVec.y;
+      const dz = sprayForwardVec.z;
+      const minY = enemyPos.y + 0.05;
+      const maxY = enemyPos.y + enemyAI.getHeight();
+      const rSq = SHOTGUN_HIT_RADIUS * SHOTGUN_HIT_RADIUS;
 
-      if (horizDist <= SHOTGUN_RANGE) {
-        const dyChest = chestY - camera.position.y;
-        const distChest = Math.hypot(horizDist, dyChest);
-        const dotChest =
-          distChest > 1e-4
-            ? (dx * sprayForwardVec.x + dyChest * sprayForwardVec.y + dz * sprayForwardVec.z) / distChest
-            : 1;
-        const dyHead = headY - camera.position.y;
-        const distHead = Math.hypot(horizDist, dyHead);
-        const dotHead =
-          distHead > 1e-4
-            ? (dx * sprayForwardVec.x + dyHead * sprayForwardVec.y + dz * sprayForwardVec.z) / distHead
-            : 1;
+      const a = dx * dx + dz * dz;
+      let tEnter = 0;
+      let tExit = SHOTGUN_RANGE;
+      let hitsCylinder = false;
 
-        const chestValid =
-          distChest <= SHOTGUN_RANGE &&
-          (dotChest >= SHOTGUN_COS_HALF_ANGLE || distChest <= 1.2);
-        const headValid =
-          distHead <= SHOTGUN_RANGE &&
-          (dotHead >= SHOTGUN_COS_HALF_ANGLE || distHead <= 1.2);
-
-        let bestTargetY: number | null = null;
-        if (chestValid && headValid) {
-          bestTargetY = dotHead >= dotChest ? headY : chestY;
-        } else if (headValid) {
-          bestTargetY = headY;
-        } else if (chestValid) {
-          bestTargetY = chestY;
-        }
-
-        if (bestTargetY !== null) {
-          const clearLos = hasLineOfSight3D(
-            camera.position.x,
-            camera.position.y,
-            camera.position.z,
-            enemyPos.x,
-            bestTargetY,
-            enemyPos.z,
-            built.colliders,
-            sprayLosScratch,
-          );
-          if (clearLos) {
-            shotgunFx.triggerImpact(enemyPos.x, bestTargetY, enemyPos.z);
-            // Safe short knockback shove along shot direction (never clips through walls)
-            if (horizDist > 1e-3 && enemyAI.syncPose) {
-              const nx = dx / horizDist;
-              const nz = dz / horizDist;
-              const knockDist = 0.65;
-              const kx = enemyPos.x + nx * knockDist;
-              const kz = enemyPos.z + nz * knockDist;
-              if (
-                hasLineOfSight3D(
-                  enemyPos.x,
-                  enemyPos.y + 0.9,
-                  enemyPos.z,
-                  kx + nx * 0.28,
-                  enemyPos.y + 0.9,
-                  kz + nz * 0.28,
-                  built.colliders,
-                  sprayLosScratch,
-                )
-              ) {
-                enemyAI.syncPose(kx, enemyPos.y, kz, enemyMesh.root.rotation.y);
-              }
-            }
-            enemyAI.applyPepperSpray?.(SHOTGUN_STUN_SEC, 0);
-            hideCheck.clearActiveCheck();
-            hitEnemy = true;
+      if (a < 1e-6) {
+        hitsCylinder = ox * ox + oz * oz <= rSq;
+      } else {
+        const b = 2 * (ox * dx + oz * dz);
+        const c = ox * ox + oz * oz - rSq;
+        const disc = b * b - 4 * a * c;
+        if (disc >= 0) {
+          const sqrtDisc = Math.sqrt(disc);
+          const t0 = (-b - sqrtDisc) / (2 * a);
+          const t1 = (-b + sqrtDisc) / (2 * a);
+          // Only hit targets in front of the reticle (if overlapping radius, require aiming toward center)
+          if (t0 >= 0 || b < 0) {
+            tEnter = Math.max(0, t0);
+            tExit = Math.min(SHOTGUN_RANGE, t1);
+            hitsCylinder = tEnter <= tExit;
           }
+        }
+      }
+
+      if (hitsCylinder) {
+        if (Math.abs(dy) < 1e-6) {
+          if (oy < minY || oy > maxY) hitsCylinder = false;
+        } else {
+          const ty0 = (minY - oy) / dy;
+          const ty1 = (maxY - oy) / dy;
+          tEnter = Math.max(tEnter, Math.min(ty0, ty1));
+          tExit = Math.min(tExit, Math.max(ty0, ty1));
+          hitsCylinder = tEnter <= tExit;
+        }
+      }
+
+      if (hitsCylinder) {
+        const hitX = camera.position.x + dx * tEnter;
+        const hitY = camera.position.y + dy * tEnter;
+        const hitZ = camera.position.z + dz * tEnter;
+        const clearLos = hasLineOfSight3D(
+          camera.position.x,
+          camera.position.y,
+          camera.position.z,
+          hitX,
+          hitY,
+          hitZ,
+          built.colliders,
+          sprayLosScratch,
+        );
+        if (clearLos) {
+          shotgunFx.triggerImpact(hitX, hitY, hitZ);
+          enemyAI.applyPepperSpray?.(SHOTGUN_STUN_SEC, 0);
+          hideCheck.clearActiveCheck();
+          hitEnemy = true;
         }
       }
     }

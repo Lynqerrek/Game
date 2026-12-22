@@ -179,6 +179,26 @@ export class EnemyEscalationSystem {
     }
   }
 
+  public updateStunned(dt: number): void {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    if (!Number.isFinite(this.level)) this.level = 0;
+    this.clock += dt;
+    this.timeSinceEvent = Math.max(this.timeSinceEvent, this.getQuietHoldSec());
+    if (this.noiseBurst > 0) {
+      this.noiseBurst = Math.max(0, this.noiseBurst - dt * 0.55);
+    }
+    if (this.creakBurst > 0) {
+      this.creakBurst = Math.max(0, this.creakBurst - dt * 0.5);
+    }
+    if (this.level > 0) {
+      // Stun cools escalation down immediately (4s pepper spray drops ~10%, 45s shotgun resets Deranged -> Calm).
+      this.level = Math.max(0, this.level - 0.024 * dt);
+      this.isCooling = this.level > 0;
+    } else {
+      this.isCooling = false;
+    }
+  }
+
   public getModifiers(): EscalationModifiers {
     const l = this.level;
     const tier = this.getTier();

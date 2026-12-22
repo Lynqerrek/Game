@@ -14,8 +14,10 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [engineEpoch, setEngineEpoch] = useState(0);
-  const stunInitialSecRef = useRef(0);
-  const blindInitialSecRef = useRef(0);
+  const [stunToast, setStunToast] = useState<{ id: number; text: string } | null>(null);
+  const prevIsStunnedRef = useRef(false);
+  const prevStunPeakRef = useRef(0);
+  const stunToastIdRef = useRef(0);
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -130,6 +132,9 @@ export default function App() {
       blindRemainingSec: 0,
       isCursedRaged: false,
     }));
+    prevIsStunnedRef.current = false;
+    prevStunPeakRef.current = 0;
+    setStunToast(null);
     setEngineEpoch((e) => e + 1);
   }, []);
 
@@ -228,35 +233,45 @@ export default function App() {
             ? 'text-[#f0d8b2] border-[#9c8256]/60'
             : 'text-slate-100 border-white/25';
 
-  // Track the duration of the current stun/blind event so the prompt shows total duration + countdown.
-  const stunRemaining = Math.ceil(aiState.stunRemainingSec ?? 0);
-  if (aiState.isStunned && stunRemaining > stunInitialSecRef.current) {
-    stunInitialSecRef.current = stunRemaining;
-  } else if (!aiState.isStunned) {
-    stunInitialSecRef.current = 0;
-  }
-  const blindRemaining = Math.ceil(aiState.blindRemainingSec ?? 0);
-  if (aiState.isBlinded && !aiState.isStunned && blindRemaining > blindInitialSecRef.current) {
-    blindInitialSecRef.current = blindRemaining;
-  } else if (!aiState.isBlinded) {
-    blindInitialSecRef.current = 0;
-  }
+  // Trigger a transient Granny-style center text prompt only when stunned (never when blinded).
+  useEffect(() => {
+    const active = aiState.enabled && !aiState.ghostMode && !aiState.caught;
+    if (!active) {
+      prevIsStunnedRef.current = false;
+      prevStunPeakRef.current = 0;
+      setStunToast(null);
+      return;
+    }
 
-  const showAiStatusPrompt =
+    const isStunned = Boolean(aiState.isStunned);
+    const stunCeil = isStunned ? Math.max(1, Math.ceil(aiState.stunRemainingSec ?? 0)) : 0;
+
+    if (isStunned && (!prevIsStunnedRef.current || stunCeil > prevStunPeakRef.current + 1)) {
+      prevStunPeakRef.current = stunCeil;
+      stunToastIdRef.current += 1;
+      setStunToast({
+        id: stunToastIdRef.current,
+        text: `Stunned for ${stunCeil} ${stunCeil === 1 ? 'second' : 'seconds'}`,
+      });
+    } else if (!isStunned) {
+      prevStunPeakRef.current = 0;
+    }
+    prevIsStunnedRef.current = isStunned;
+  }, [aiState.enabled, aiState.ghostMode, aiState.caught, aiState.isStunned, aiState.stunRemainingSec]);
+
+  useEffect(() => {
+    if (!stunToast) return;
+    const timer = window.setTimeout(() => {
+      setStunToast((current) => (current?.id === stunToast.id ? null : current));
+    }, 3250);
+    return () => window.clearTimeout(timer);
+  }, [stunToast]);
+
+  const showAiRagePrompt =
     aiState.enabled &&
     !aiState.ghostMode &&
     !aiState.caught &&
-    (aiState.isStunned || aiState.isBlinded || aiState.isCursedRaged);
-  const aiStatusPromptText = aiState.isStunned
-    ? `AI Stunned for ${stunInitialSecRef.current}s · ${stunRemaining}s left`
-    : aiState.isBlinded
-      ? `AI Blinded for ${blindInitialSecRef.current}s · ${blindRemaining}s left`
-      : 'AI Enraged · Hunting You';
-  const aiStatusPromptTone = aiState.isStunned
-    ? 'text-[#f6e0b5] border-[#d1a968]/65 bg-[#120e07]/85'
-    : aiState.isBlinded
-      ? 'text-[#f0d8b2] border-[#9c8256]/60 bg-[#0d1017]/88'
-      : 'text-[#f5c0c0] border-[#b45050]/75 bg-[#1a090b]/88';
+    Boolean(aiState.isCursedRaged);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
@@ -293,17 +308,28 @@ export default function App() {
               state.isVaulting
             }
           />
-          {showAiStatusPrompt && (
+          {stunToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none fixed left-1/2 top-[43%] z-30 -translate-x-1/2 -translate-y-1/2"
+            >
+              <div
+                key={stunToast.id}
+                className="font-fell-sc readable-center-text stun-toast-fade whitespace-nowrap text-[min(3.4vh,2.7vw)] leading-none tracking-[0.06em]"
+              >
+                {stunToast.text}
+              </div>
+            </div>
+          )}
+          {showAiRagePrompt && (
             <div
               role="status"
               aria-live="polite"
               className="pointer-events-none fixed top-[min(4.8vh,3.8vw)] left-1/2 z-30 -translate-x-1/2"
             >
-              <div
-                key={aiState.isStunned ? 'stunned' : aiState.isBlinded ? 'blinded' : 'enraged'}
-                className={`font-fell-sc hud-prompt-in readable-center-text whitespace-nowrap rounded-[2px] border px-[min(2vh,1.6vw)] py-[min(0.7vh,0.56vw)] text-[min(2.3vh,1.84vw)] leading-none tracking-wider ${aiStatusPromptTone}`}
-              >
-                {aiStatusPromptText}
+              <div className="font-fell-sc hud-prompt-in readable-center-text whitespace-nowrap rounded-[2px] border border-[#b45050]/75 bg-[#1a090b]/88 px-[min(2vh,1.6vw)] py-[min(0.7vh,0.56vw)] text-[min(2.3vh,1.84vw)] leading-none tracking-wider text-[#f5c0c0]">
+                AI Enraged · Hunting You
               </div>
             </div>
           )}

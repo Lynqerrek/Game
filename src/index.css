@@ -150,6 +150,17 @@
   animation: hud-prompt-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes stun-toast-fade {
+  0% { opacity: 0; transform: translateY(4px); }
+  10% { opacity: 1; transform: translateY(0); }
+  68% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-2px); }
+}
+
+.stun-toast-fade {
+  animation: stun-toast-fade 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @keyframes caught-impact-flash {
   0% { opacity: 0; }
   22% { opacity: 0.16; }

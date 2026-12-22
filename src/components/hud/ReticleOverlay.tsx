@@ -332,10 +332,10 @@ export const ReticleOverlay = memo(function ReticleOverlay({
                 : `Empty (0/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`}
             </div>
           ) : state.heldItemKind === 'shotgun' ? (
-            <div className="hud-prompt-in flex flex-col items-center gap-[min(1vh,0.8vw)]">
-              {/* Two-slot break-action chamber HUD */}
+            <div className="hud-prompt-in flex flex-col items-center gap-[min(0.9vh,0.72vw)]">
+              {/* Minimal Granny-style bone-white shotgun chamber silhouettes */}
               <div
-                className="flex items-center gap-[min(1.1vh,0.9vw)]"
+                className="flex items-center gap-[min(1.4vh,1.12vw)]"
                 role="status"
                 aria-label={`Shotgun chambers: ${state.heldItemUses ?? 0} of ${state.heldItemMaxUses ?? 2} loaded`}
               >
@@ -344,30 +344,53 @@ export const ReticleOverlay = memo(function ReticleOverlay({
                   return (
                     <div
                       key={idx}
-                      className={`relative flex h-[min(6.4vh,5.1vw)] w-[min(3.3vh,2.65vw)] items-center justify-center rounded-[2px] border transition-colors duration-200 ${
-                        loaded
-                          ? 'border-[#d4ad52]/80 bg-[#1a0d0b]/85 shadow-[0_0_12px_rgba(212,173,82,0.22)]'
-                          : 'border-white/25 bg-[#090b10]/70'
-                      }`}
+                      className="relative flex h-[min(5.8vh,4.65vw)] w-[min(2.6vh,2.08vw)] items-center justify-center"
                     >
                       {loaded ? (
                         <svg
-                          viewBox="0 0 24 46"
-                          className="h-[82%] w-[72%] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                          viewBox="0 0 24 48"
+                          className="h-full w-full drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]"
                           aria-hidden="true"
                         >
-                          {/* Crimson 12-gauge hull */}
-                          <rect x="4" y="4" width="16" height="27" rx="2" fill="#a8201e" />
-                          <rect x="6" y="6" width="4" height="23" rx="1" fill="#d94542" fillOpacity="0.45" />
-                          {/* Top dark crimp fold */}
-                          <rect x="4" y="2.5" width="16" height="3.5" rx="1.2" fill="#6b1414" />
-                          {/* Brass head & rim */}
-                          <rect x="3.4" y="30" width="17.2" height="10.5" rx="1" fill="#d4ad52" />
-                          <rect x="5.5" y="31" width="3.5" height="8.5" fill="#fff0b8" fillOpacity="0.45" />
-                          <rect x="2.2" y="40" width="19.6" height="3.4" rx="1" fill="#c49a40" />
+                          {/* Bone-white 12-gauge shell hull */}
+                          <rect x="4" y="4" width="16" height="27" rx="1.8" fill="rgba(248, 250, 252, 0.94)" stroke="rgba(0, 0, 0, 0.65)" strokeWidth="1" />
+                          {/* Top crimp fold line */}
+                          <line x1="5.5" y1="8.5" x2="18.5" y2="8.5" stroke="rgba(13, 16, 23, 0.5)" strokeWidth="1.2" />
+                          {/* Subtle hull reflection */}
+                          <rect x="6.5" y="10.5" width="2.5" height="18" rx="0.8" fill="rgba(255, 255, 255, 0.45)" />
+                          {/* Base head & rim */}
+                          <rect x="3.5" y="31.5" width="17" height="10" rx="1" fill="rgba(248, 250, 252, 0.88)" stroke="rgba(0, 0, 0, 0.65)" strokeWidth="1" />
+                          <rect x="2.2" y="41.5" width="19.6" height="3.2" rx="1" fill="rgba(248, 250, 252, 0.96)" stroke="rgba(0, 0, 0, 0.7)" strokeWidth="0.9" />
                         </svg>
                       ) : (
-                        <div className="h-[74%] w-[52%] rounded-[1px] border border-dashed border-white/18" />
+                        <svg
+                          viewBox="0 0 24 48"
+                          className="h-full w-full drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                          aria-hidden="true"
+                        >
+                          {/* Empty chamber dashed hairline shell outline */}
+                          <rect
+                            x="4.2"
+                            y="4.2"
+                            width="15.6"
+                            height="36.6"
+                            rx="1.8"
+                            fill="none"
+                            stroke="rgba(248, 250, 252, 0.32)"
+                            strokeWidth="1.25"
+                            strokeDasharray="3.2 2.4"
+                          />
+                          <rect
+                            x="2.4"
+                            y="41.2"
+                            width="19.2"
+                            height="3.2"
+                            rx="1"
+                            fill="none"
+                            stroke="rgba(248, 250, 252, 0.28)"
+                            strokeWidth="1.1"
+                          />
+                        </svg>
                       )}
                     </div>
                   );
@@ -375,7 +398,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({
               </div>
               <div
                 className={`font-fell-sc readable-center-text whitespace-nowrap text-[min(2.35vh,1.88vw)] leading-none tracking-wide ${
-                  (state.heldItemUses ?? 0) > 0 ? 'text-[#f6e3c1]' : 'text-white/65'
+                  (state.heldItemUses ?? 0) > 0 ? '' : 'opacity-60'
                 }`}
               >
                 {(state.heldItemUses ?? 0) > 0
@@ -388,7 +411,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({
               </div>
             </div>
           ) : state.heldItemKind === 'shotgun_ammo' ? (
-            <div className="font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide text-[#f2cfa0]">
+            <div className="font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide">
               {`Shotgun Ammo  ·  ${resolvedPrompts.drop}`}
             </div>
           ) : state.heldItemKind === 'cursed' ? (

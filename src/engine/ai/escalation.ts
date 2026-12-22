@@ -99,9 +99,9 @@ export class EnemyEscalationSystem {
 
   public onSight(dt: number): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
-    // Actual sustained sightings build ~2.5x slower (~13.7s to Deranged, ~16.8s to max)
-    const tierBoost = this.level >= 0.55 ? 1.15 : 1.0;
-    this.addHeat(dt * 0.056 * tierBoost);
+    // Sustained sightings charge 2%/sec below 55% (27.5s to 0.55) and 3%/sec at/above 55% (15s to max; 42.5s total)
+    const rate = this.level >= 0.55 ? 0.03 : 0.02;
+    this.addHeat(dt * rate);
   }
 
   public onSpotLock(): void {

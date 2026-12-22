@@ -154,8 +154,15 @@ describe('Massive Hardcore Glitch Torture Suite', () => {
       const seenTiers = new Set<EscalationTier>();
       seenTiers.add(esc.getTier());
 
-      // Sustained sight ramps ~2.5x slower through Calm -> Alert -> Agitated -> Deranged (~17s to max)
-      for (let i = 0; i < 1080; i++) {
+      // Sustained sight ramps at 2%/s below 55% and 3%/s at/above 55% (~42.5s to max)
+      esc.onSight(1.0);
+      assert.ok(Math.abs(esc.getLevel() - 0.02) < 1e-9, `Expected 2%/s below 55%, got ${esc.getLevel()}`);
+      esc.addHeat(0.55 - esc.getLevel());
+      esc.onSight(1.0);
+      assert.ok(Math.abs(esc.getLevel() - 0.58) < 1e-9, `Expected 3%/s at/above 55%, got ${esc.getLevel()}`);
+      esc.reset();
+
+      for (let i = 0; i < 2600; i++) {
         esc.onSight(1 / 60);
         esc.update(1 / 60, false);
         seenTiers.add(esc.getTier());

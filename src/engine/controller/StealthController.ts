@@ -172,6 +172,25 @@ export class StealthController {
     this.state.landingRoll = (Math.random() < 0.5 ? -1 : 1) * 0.06;
   }
 
+  public triggerTrapLimp(): void {
+    const baseDur = CONTROLLER_CONSTANTS.TRAP_LIMP_DURATION;
+    const duration =
+      Number.isFinite(baseDur) && baseDur > 0
+        ? Math.min(CONTROLLER_CONSTANTS.LIMP_MAX_DURATION, baseDur)
+        : 0;
+    if (duration <= 0) return;
+    if (this.state.limpTimer <= 0) {
+      this.state.limpSide = Math.random() < 0.5 ? -1 : 1;
+      this.state.limpPrevCycle = 0;
+      this.state.limpStepVar = 0.90 + Math.random() * 0.22;
+    }
+    this.state.limpDuration = Math.max(this.state.limpDuration, duration);
+    this.state.limpTimer = Math.max(this.state.limpTimer, duration);
+    // Subtle release dip/roll as the player pulls free of the jaws.
+    this.state.landingDipTarget = Math.max(this.state.landingDipTarget, 0.045);
+    this.state.landingRollTarget = this.state.limpSide * 0.022;
+  }
+
   private resetPublicState(): ControllerState {
     const ps = this.publicState;
     ps.isCrouched = false;

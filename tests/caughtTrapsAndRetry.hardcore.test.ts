@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import { SimpleEnemyAI } from '../src/engine/ai';
+import { CONTROLLER_CONSTANTS } from '../src/engine/controller/constants';
 import { CaughtSequenceController, type CaughtPhase } from '../src/engine/renderer/caughtSequence';
 import { BearTrapManager } from '../src/engine/scene/bearTrapMesh';
 import { buildEnemyMesh } from '../src/engine/scene/enemyMesh';
@@ -181,7 +182,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
           // Drive heat up via sight + trap snap noise
           let peakLevel = 0;
           ai.alertToNoise(0.5, 0.5, { y: 0, radius: 30, loudness: 1.0, kind: 'custom' });
-          for (let i = 0; i < 600; i++) {
+          for (let i = 0; i < 900; i++) {
             const s = ai.update(1 / 60, makePlayerTarget({ posX: 0, feetY: 0, posZ: 1.8 }));
             const lvl = s.escalationLevel ?? 0;
             assert.ok(Number.isFinite(lvl) && lvl >= 0 && lvl <= 1);
@@ -215,7 +216,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
 
         let prevEmittedLevel = 0;
         let emitCount = 0;
-        for (let i = 0; i < 600; i++) {
+        for (let i = 0; i < 900; i++) {
           const snap = ai.update(1 / 60, makePlayerTarget({ posX: 0, feetY: 0, posZ: 1.4 }));
           const liveLevel = snap.escalationLevel ?? 0;
           assert.ok(Number.isFinite(liveLevel), 'escalationLevel must stay finite every tick');
@@ -335,6 +336,67 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
         assert.equal(traps.isPlayerTrapped(), false);
 
         traps.dispose();
+      } finally {
+        rig.dispose();
+      }
+    });
+
+    it('triggers a temporary limp similar to a hard fall after freeing from a trap without shortening a longer limp', () => {
+      const rig = createFullSceneRig();
+      try {
+        // 1) Normal release via setTrapped(false) without triggerTrapLimp (e.g. caught) must NOT limp
+        rig.teleport(-1.5, 0, 10.5, 0, 0);
+        rig.controller.setTrapped(true);
+        rig.controller.setTrapped(false);
+        assert.equal(rig.state.limpTimer, 0, 'Unlocking without freeing must not trigger a limp');
+
+        // 2) Freeing from a trap starts a bounded limp with valid leg side
+        rig.controller.triggerTrapLimp();
+        assert.equal(rig.state.limpTimer, CONTROLLER_CONSTANTS.TRAP_LIMP_DURATION);
+        assert.equal(rig.state.limpDuration, CONTROLLER_CONSTANTS.TRAP_LIMP_DURATION);
+        assert.ok(rig.state.limpTimer > 0 && rig.state.limpTimer <= CONTROLLER_CONSTANTS.LIMP_MAX_DURATION);
+        assert.ok(rig.state.limpSide === 1 || rig.state.limpSide === -1);
+
+        // 3) Walking while limping produces asymmetric gait without drifting player yaw
+        const startYaw = rig.state.yaw;
+        let maxLimpYaw = 0;
+        let minVert = 0;
+        let minRoll = 0;
+        let maxRoll = 0;
+        rig.keyDown('KeyW');
+        for (let i = 0; i < 150; i++) {
+          rig.step(1, 1 / 60);
+          assertAllFinite(rig, `trap limp walk frame ${i}`);
+          assert.equal(rig.state.yaw, startYaw, 'Trap limp must never drift facing yaw');
+          maxLimpYaw = Math.max(maxLimpYaw, Math.abs(rig.state.limpYaw));
+          minVert = Math.min(minVert, rig.state.bobOffset);
+          minRoll = Math.min(minRoll, rig.state.bobRoll);
+          maxRoll = Math.max(maxRoll, rig.state.bobRoll);
+        }
+        assert.ok(maxLimpYaw > 0.005, `Expected limp yaw hitch after trap escape, got ${maxLimpYaw}`);
+        assert.ok(minVert < -0.02, `Expected heavy downward limp dip after trap escape, got ${minVert}`);
+        const strongRoll = Math.max(Math.abs(minRoll), Math.abs(maxRoll));
+        const weakRoll = Math.min(Math.abs(minRoll), Math.abs(maxRoll));
+        assert.ok(
+          strongRoll > weakRoll * 1.8,
+          `Expected strongly asymmetric limp roll (minRoll=${minRoll}, maxRoll=${maxRoll})`,
+        );
+
+        // 4) Limp expires cleanly within TRAP_LIMP_DURATION
+        rig.keyUp('KeyW');
+        const remainingFrames = Math.ceil(CONTROLLER_CONSTANTS.TRAP_LIMP_DURATION * 60);
+        rig.step(remainingFrames, 1 / 60);
+        assert.equal(rig.state.limpTimer, 0, 'Trap limp must end cleanly after its duration');
+        assert.ok(Math.abs(rig.state.limpYaw) < 1e-4, `Trap limpYaw should settle to 0, got ${rig.state.limpYaw}`);
+
+        // 5) Freeing from a trap while already suffering a longer hard-fall limp must not shorten it
+        rig.state.limpDuration = CONTROLLER_CONSTANTS.LIMP_MAX_DURATION;
+        rig.state.limpTimer = CONTROLLER_CONSTANTS.LIMP_MAX_DURATION - 0.5;
+        const prevSide = rig.state.limpSide;
+        rig.controller.triggerTrapLimp();
+        assert.equal(rig.state.limpTimer, CONTROLLER_CONSTANTS.LIMP_MAX_DURATION - 0.5);
+        assert.equal(rig.state.limpDuration, CONTROLLER_CONSTANTS.LIMP_MAX_DURATION);
+        assert.equal(rig.state.limpSide, prevSide);
       } finally {
         rig.dispose();
       }

@@ -610,9 +610,11 @@ export function createWorldEngine(
       }
     }
 
-    // Hold Click / E / F / Space / gamepad button ONLY while looking at the trap (prompt visible).
-    const canRemoveTrapNow =
-      trapManager.isPlayerTrapped() && trapManager.isLookingAtActiveTrap(camera);
+    // Hold Click / E / F / Space / gamepad button while looking at the trap OR while crouching.
+    const canReachTrap =
+      trapManager.isPlayerTrapped() &&
+      (state.isCrouched || trapManager.isLookingAtActiveTrap(camera));
+    const canRemoveTrapNow = canReachTrap;
     let isHoldingRemove = false;
     if (canRemoveTrapNow) {
       let padPressedNow = false;
@@ -652,12 +654,13 @@ export function createWorldEngine(
         skipEscalation: true,
       });
       state.isTrapped = true;
-      state.canRemoveTrap = trapManager.isLookingAtActiveTrap(camera);
+      state.canRemoveTrap = state.isCrouched || trapManager.isLookingAtActiveTrap(camera);
       state.trapEscapeProgress = 0;
       state.trapAutoReleaseRemainingSec = 0;
       state.trapAutoReleaseProgress = 0;
     } else if (trapRes.freed) {
       controller.setTrapped(false);
+      controller.triggerTrapLimp();
       state.isTrapped = false;
       state.canRemoveTrap = false;
       state.trapEscapeProgress = 0;
@@ -665,7 +668,7 @@ export function createWorldEngine(
       state.trapAutoReleaseProgress = 0;
     } else if (trapManager.isPlayerTrapped()) {
       state.isTrapped = true;
-      state.canRemoveTrap = trapManager.isLookingAtActiveTrap(camera);
+      state.canRemoveTrap = canReachTrap;
       state.trapEscapeProgress = trapManager.getEscapeProgress();
       state.trapAutoReleaseRemainingSec = 0;
       state.trapAutoReleaseProgress = 0;

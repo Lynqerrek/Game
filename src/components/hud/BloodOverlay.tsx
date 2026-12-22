@@ -535,7 +535,7 @@ export const BloodOverlay = memo(function BloodOverlay({
       : 'opacity-0 delay-[2000ms] duration-[5500ms]';
 
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[15] overflow-hidden">
       {/* Classic Granny-style deep crimson perimeter haze */}
       <div
         className={`absolute inset-0 transition-opacity ease-out ${hazeOpacityClass} ${

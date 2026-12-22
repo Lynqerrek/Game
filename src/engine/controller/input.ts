@@ -51,6 +51,8 @@ export class ControllerInputHandler {
   private readonly boundBlur: () => void;
   private readonly boundVisibilityChange: () => void;
   private readonly boundMouseMove: (e: MouseEvent) => void;
+  private readonly boundMouseDown: (e: MouseEvent) => void;
+  private readonly boundMouseUp: (e: MouseEvent) => void;
   private readonly boundPointerDown: (e: PointerEvent) => void;
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
@@ -75,6 +77,8 @@ export class ControllerInputHandler {
       if (document.visibilityState === 'hidden') this.onBlur();
     };
     this.boundMouseMove = this.onMouseMove.bind(this);
+    this.boundMouseDown = this.onMouseDown.bind(this);
+    this.boundMouseUp = this.onMouseUp.bind(this);
     this.boundPointerDown = this.onPointerDown.bind(this);
     this.boundPointerMove = this.onPointerMove.bind(this);
     this.boundPointerUp = this.onPointerUp.bind(this);
@@ -87,6 +91,8 @@ export class ControllerInputHandler {
     window.addEventListener('blur', this.boundBlur);
     document.addEventListener('visibilitychange', this.boundVisibilityChange);
     document.addEventListener('mousemove', this.boundMouseMove);
+    document.addEventListener('mousedown', this.boundMouseDown);
+    window.addEventListener('mouseup', this.boundMouseUp);
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     this.domElement.addEventListener('pointerdown', this.boundPointerDown);
     this.domElement.addEventListener('contextmenu', this.boundContextMenu);
@@ -122,6 +128,8 @@ export class ControllerInputHandler {
     window.removeEventListener('blur', this.boundBlur);
     document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     document.removeEventListener('mousemove', this.boundMouseMove);
+    document.removeEventListener('mousedown', this.boundMouseDown);
+    window.removeEventListener('mouseup', this.boundMouseUp);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     this.domElement.removeEventListener('pointerdown', this.boundPointerDown);
     this.domElement.removeEventListener('contextmenu', this.boundContextMenu);
@@ -198,20 +206,38 @@ export class ControllerInputHandler {
     this.callbacks.onLookDelta(e.movementX, e.movementY);
   }
 
-  private onPointerDown(e: PointerEvent): void {
+  private onMouseDown(e: MouseEvent): void {
+    const insideCanvas =
+      e.target instanceof Node ? this.domElement.contains(e.target) : e.target === this.domElement;
+    if (!this.isPointerLocked && !insideCanvas) return;
+    if (!this.isPointerLocked && e.target instanceof Element && e.target.closest('button')) return;
+
     this.isUsingGamepad = false;
     if (e.button === 2) {
       this.isRightMouseDown = true;
       return;
     }
     if (e.button !== 0) return;
-    if (this.isPointerLocked) {
+    // Use mousedown (not pointerdown) so left-click fires even while right-click zoom is already held.
+    if (this.isPointerLocked || this.isRightMouseDown) {
       this.isLeftMouseDown = true;
       if (this.callbacks.canUseItem?.()) {
         this.callbacks.onUseItem?.();
       }
-      return;
     }
+  }
+
+  private onMouseUp(e: MouseEvent): void {
+    if (e.button === 0) {
+      this.isLeftMouseDown = false;
+    } else if (e.button === 2) {
+      this.isRightMouseDown = false;
+    }
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    this.isUsingGamepad = false;
+    if (e.button !== 0 || this.isPointerLocked || this.isRightMouseDown) return;
     this.isDragging = true;
     this.activePointerId = e.pointerId;
     this.lastDragX = e.clientX;
@@ -239,13 +265,6 @@ export class ControllerInputHandler {
   }
 
   private onPointerUp(e: PointerEvent): void {
-    if (e.button === 0) {
-      this.isLeftMouseDown = false;
-    }
-    if (e.button === 2) {
-      this.isRightMouseDown = false;
-      return;
-    }
     if (e.pointerId !== this.activePointerId) return;
     const wasClick = !this.dragMoved;
     this.isDragging = false;

@@ -366,6 +366,62 @@ export class EnemyNavGrid {
   }
 
   /**
+   * Finds the closest walkable cell center within `maxDist` horizontally at the same elevation
+   * (`STEP_EDGE_TOLERANCE + 0.18`). Used to distinguish standing flush against a wall/furniture/stair
+   * rim from genuinely unreachable spots (overhead crawlspaces, isolated elevated tops).
+   */
+  public findClosestWalkableAtSameElevation(
+    x: number,
+    z: number,
+    y: number,
+    maxDist: number,
+    out: Vec2,
+  ): boolean {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(y) || maxDist <= 0) {
+      return false;
+    }
+    this.ensureBaked();
+    const maxRing = Math.max(1, Math.ceil(maxDist * this.invCellSize));
+    const c0 = clamp(this.worldToCol(x), 0, this.cols - 1);
+    const r0 = clamp(this.worldToRow(z), 0, this.rows - 1);
+    const cMin = Math.max(0, c0 - maxRing);
+    const cMax = Math.min(this.cols - 1, c0 + maxRing);
+    const rMin = Math.max(0, r0 - maxRing);
+    const rMax = Math.min(this.rows - 1, r0 + maxRing);
+    const maxLayer = this.hasElevatedLayer ? 1 : 0;
+    const elevTol = STEP_EDGE_TOLERANCE + 0.18;
+    const maxDistSq = maxDist * maxDist;
+    let bestDistSq = maxDistSq;
+    let found = false;
+
+    for (let r = rMin; r <= rMax; r++) {
+      const cz = this.cellCenterZ(r);
+      const dz = cz - z;
+      const dzSq = dz * dz;
+      if (dzSq > bestDistSq) continue;
+      const rowOff = r * this.cols;
+      for (let c = cMin; c <= cMax; c++) {
+        const cx = this.cellCenterX(c);
+        const dx = cx - x;
+        const dSq = dx * dx + dzSq;
+        if (dSq > bestDistSq) continue;
+        const base = rowOff + c;
+        for (let l = 0; l <= maxLayer; l++) {
+          const idx = l * this.layerSize + base;
+          if (this.walkable[idx] === 1 && Math.abs(this.surfaceY[idx] - y) <= elevTol) {
+            bestDistSq = dSq;
+            out.x = cx;
+            out.z = cz;
+            found = true;
+            break;
+          }
+        }
+      }
+    }
+    return found;
+  }
+
+  /**
    * Resolves the real walkable floor/stair-tread elevation at (x, z) closest to `hintY`.
    * Prevents noises/goals dropped on solid stair treads without an explicit `y` from
    * snapping to ground level beside the staircase.

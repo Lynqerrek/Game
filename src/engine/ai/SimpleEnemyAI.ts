@@ -246,6 +246,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   private avoidFlipCooldown = 0;
   private steerOffsetSmoothed = 0;
   private goalUnwalkable = false;
+  private readonly reachCheckScratch: Vec2 = { x: 0, z: 0 };
 
   // Door-opening delay state
   private doorWaitingTarget: SceneDoor | null = null;
@@ -1396,7 +1397,17 @@ export class SimpleEnemyAI implements EnemyAIController {
     // Wait until she is actually near the unreachable edge (or blocked), never while still running over
     // or right during a player's fall-stun recovery.
     if (this.state === 'chase') {
-      if (!player.isHidden && !isPlayerReachable()) {
+      const pdx = player.posX - this.x;
+      const pdz = player.posZ - this.z;
+      const directReach = Math.max(this.config.canAttackDistance, this.config.chaseStopDistance) + 0.15;
+      const inDirectArmReach =
+        !player.isHidden &&
+        Number.isFinite(player.posX) &&
+        Number.isFinite(player.posZ) &&
+        pdx * pdx + pdz * pdz <= directReach * directReach &&
+        Math.abs((Number.isFinite(player.feetY) ? player.feetY : 0) - this.y) <= 0.8 &&
+        !(player.isCrouched && this.hasOverheadBlocker(player.posX, player.feetY, player.posZ));
+      if (!player.isHidden && !inDirectArmReach && !isPlayerReachable()) {
         const tailPt = this.path.length > 0 ? this.path[this.path.length - 1] : null;
         const pathTailDistSq = tailPt
           ? (tailPt.x - player.posX) * (tailPt.x - player.posX) +
@@ -1408,7 +1419,7 @@ export class SimpleEnemyAI implements EnemyAIController {
           : 0;
         const nearUnreachableEdge =
           this.spotStareTimer <= 0 &&
-          (this.goalUnwalkable ||
+          ((this.goalUnwalkable && (this.path.length === 0 || enemyNearTailSq <= 1.6 * 1.6)) ||
             (pathTailDistSq > UNREACHABLE_PATH_GAP_SQ && enemyNearTailSq <= 1.6 * 1.6));
         if (nearUnreachableEdge) {
           this.unreachableTimer += dt;
@@ -1676,28 +1687,73 @@ export class SimpleEnemyAI implements EnemyAIController {
     }
   }
 
+  private hasOverheadBlocker(x: number, y: number, z: number): boolean {
+    const minOverhangY = y + 0.5;
+    const maxOverhangY = y + this.config.height;
+    for (let i = 0; i < this.colliders.length; i++) {
+      const b = this.colliders[i];
+      if (b.disabled || b.collisionMask === 'item' || this.doorColliders.has(b)) continue;
+      if (b.minY <= minOverhangY || b.minY >= maxOverhangY) continue;
+      if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private isPlayerSpotReachable(player: EnemyAIPlayerTarget): boolean {
-    if (!this.navGrid.isWorldWalkable(player.posX, player.posZ, player.feetY)) {
+    const feetY = Number.isFinite(player.feetY) ? player.feetY : 0;
+    // Overhead clearance: crouched directly under a low table/vent/shelf where standing height cannot fit.
+    if (player.isCrouched && this.hasOverheadBlocker(player.posX, feetY, player.posZ)) {
       return false;
     }
-    // Check overhead clearance too: crouched under a low table/vent where the enemy's
-    // full standing height cannot fit is treated as unreachable.
-    if (
-      player.isCrouched &&
-      isCircleBlockedForEnemy(
-        player.posX,
-        player.posZ,
-        player.feetY,
-        this.config.radius,
-        this.colliders,
-        this.nearbyColliders,
-        this.config,
-        this.doorColliders,
-      )
-    ) {
+
+    if (this.navGrid.isWorldWalkable(player.posX, player.posZ, feetY)) {
+      if (
+        player.isCrouched &&
+        isCircleBlockedForEnemy(
+          player.posX,
+          player.posZ,
+          feetY,
+          this.config.radius,
+          this.colliders,
+          this.nearbyColliders,
+          this.config,
+          this.doorColliders,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    // The nav grid inflates obstacles by radius + margin (~0.32m) and quantizes to 0.25m cells,
+    // so standing flush against a wall, vault wall, table edge, or stair/balcony rim lands in an
+    // unwalkable rim cell even though the player is in the open and directly reachable.
+    const foundEdgeCell = this.navGrid.findClosestWalkableAtSameElevation(
+      player.posX,
+      player.posZ,
+      feetY,
+      0.48,
+      this.reachCheckScratch,
+    );
+    if (!foundEdgeCell) {
       return false;
     }
-    return true;
+    if (this.hasOverheadBlocker(player.posX, feetY, player.posZ)) {
+      return false;
+    }
+    const checkY = feetY + 0.45;
+    return hasLineOfSight3D(
+      this.reachCheckScratch.x,
+      checkY,
+      this.reachCheckScratch.z,
+      player.posX,
+      checkY,
+      player.posZ,
+      this.colliders,
+      this.losColliders,
+    );
   }
 
   private loseInterestInUnreachableSpot(spotX: number, spotZ: number): void {
@@ -2274,12 +2330,13 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.goalUnwalkable = unreachableSurface;
     this.pathIndex = 0;
 
-    // Skip leading nodes already within arrival reach (never skip hairpin corners through walls/stairs)
+    // Skip leading nodes already within arrival reach on the same elevation (never skip past a step transition)
     while (this.pathIndex + 1 < this.path.length) {
       const a = this.path[this.pathIndex];
+      const aY = this.navGrid.resolveGroundY(a.x, a.z, this.y);
       const dax = a.x - this.x;
       const daz = a.z - this.z;
-      if (dax * dax + daz * daz <= 0.34 * 0.34) {
+      if (Math.abs(aY - this.y) <= 0.12 && dax * dax + daz * daz <= 0.34 * 0.34) {
         this.pathIndex++;
         continue;
       }
@@ -2308,14 +2365,22 @@ export class SimpleEnemyAI implements EnemyAIController {
       const ndx = node.x - this.x;
       const ndz = node.z - this.z;
       const isLast = this.pathIndex === this.path.length - 1;
-      const reach = isLast ? (this.goalUnwalkable ? 0.24 : 0.16) : 0.34;
-      if (ndx * ndx + ndz * ndz <= reach * reach) {
+      const nodeY = this.navGrid.resolveGroundY(node.x, node.z, this.y);
+      const needsStepTransition = !isLast && Math.abs(nodeY - this.y) > 0.12;
+      const reach = isLast
+        ? this.goalUnwalkable
+          ? 0.24
+          : 0.16
+        : needsStepTransition
+          ? 0.14
+          : 0.34;
+      if (ndx * ndx + ndz * ndz <= reach * reach && !needsStepTransition) {
         this.pathIndex++;
         continue;
       }
-      // Smooth corner cut: if the next waypoint ahead is directly reachable along a valid slope,
-      // advance early so she rounds doorways, corners, and stair side entrances in one smooth arc.
-      if (!isLast && ndx * ndx + ndz * ndz <= 1.25 * 1.25) {
+      // Smooth corner cut: only cut ahead when we are already on the current node's elevation
+      // so we never dive straight into the side riser of a staircase before stepping onto it.
+      if (!isLast && !needsStepTransition && ndx * ndx + ndz * ndz <= 1.25 * 1.25) {
         const nextNode = this.path[this.pathIndex + 1];
         const nextY = this.navGrid.resolveGroundY(nextNode.x, nextNode.z, goalY);
         if (

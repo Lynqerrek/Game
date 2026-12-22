@@ -18,6 +18,9 @@ export interface HideStandPose {
   bobPhase: number;
   bobAmp: number;
   settleBlend: number;
+  lookSide: number;
+  lookAmp: number;
+  tiltAmp: number;
 }
 
 interface HideLeavePose {
@@ -311,98 +314,100 @@ export class HideCheckController {
       bobPhase: 0,
       bobAmp: 0,
       settleBlend: 0,
+      lookSide: Math.random() < 0.5 ? -1 : 1,
+      lookAmp: 0.11 + Math.random() * 0.05,
+      tiltAmp: 0.014 + Math.random() * 0.010,
     };
     if (!existing) {
       this.hideStandPose.set(ai, pose);
     }
 
-    // Smooth ease-out creeping approach onto the front standing spot
+    // Slow, heavy creeping approach easing calmly into a dead stop in front of the spot
     const toX = spot.standX - pose.x;
     const toZ = spot.standZ - pose.z;
     const rem = Math.sqrt(toX * toX + toZ * toZ);
     let speedNow = 0;
-    if (rem > 0.035) {
-      speedNow = Math.min(1.52, Math.max(0.28, rem * 3.0));
+    if (rem > 0.03) {
+      speedNow = Math.min(1.22, Math.max(0.22, rem * 2.2));
       const move = Math.min(rem, speedNow * stepDt);
       pose.x += (toX / rem) * move;
       pose.z += (toZ / rem) * move;
-      pose.arrived = rem <= 0.09;
+      pose.arrived = rem <= 0.08;
     } else {
-      pose.x += (spot.standX - pose.x) * (1 - Math.exp(-stepDt * 12));
-      pose.z += (spot.standZ - pose.z) * (1 - Math.exp(-stepDt * 12));
+      pose.x += (spot.standX - pose.x) * (1 - Math.exp(-stepDt * 7.5));
+      pose.z += (spot.standZ - pose.z) * (1 - Math.exp(-stepDt * 7.5));
       pose.arrived = true;
     }
-    const targetBobAmp = Math.min(1, speedNow / 1.15) * 0.020;
-    pose.bobAmp += (targetBobAmp - pose.bobAmp) * (1 - Math.exp(-stepDt * 9));
-    pose.bobPhase += stepDt * (4.2 + speedNow * 2.4);
+    const targetBobAmp = Math.min(1, speedNow / 1.15) * 0.013;
+    pose.bobAmp += (targetBobAmp - pose.bobAmp) * (1 - Math.exp(-stepDt * 6.5));
+    pose.bobPhase += stepDt * (3.6 + speedNow * 1.8);
     const walkBob = Math.abs(Math.sin(pose.bobPhase)) * pose.bobAmp;
 
     const faceYaw = Math.atan2(spot.faceX - pose.x, spot.faceZ - pose.z);
-    const walkYaw = rem > 0.22 ? Math.atan2(toX, toZ) : faceYaw;
-    const yawBlend = Math.max(0, Math.min(1, (rem - 0.16) / 0.26));
+    const walkYaw = rem > 0.24 ? Math.atan2(toX, toZ) : faceYaw;
+    const yawBlend = Math.max(0, Math.min(1, (rem - 0.18) / 0.30));
     const sinT = Math.sin(faceYaw) * (1 - yawBlend) + Math.sin(walkYaw) * yawBlend;
     const cosT = Math.cos(faceYaw) * (1 - yawBlend) + Math.cos(walkYaw) * yawBlend;
     const targetYaw = Math.atan2(sinT, cosT);
     let dyaw = targetYaw - pose.yaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    pose.yaw += dyaw * (1 - Math.exp(-stepDt * (pose.arrived ? 5.2 : 6.5)));
+    pose.yaw += dyaw * (1 - Math.exp(-stepDt * (pose.arrived ? 3.2 : 4.4)));
 
     const waitElapsed = this.hideWaitTimer.get(ai) ?? 0;
-    const targetDelayForPose = this.hideWaitTarget.get(ai) ?? 3.5;
+    const targetDelayForPose = this.hideWaitTarget.get(ai) ?? 4.0;
     const progress = pose.arrived ? Math.min(1, waitElapsed / Math.max(1, targetDelayForPose)) : 0;
-    pose.settleBlend += ((pose.arrived ? 1 : 0) - pose.settleBlend) * (1 - Math.exp(-stepDt * 5.8));
+    pose.settleBlend += ((pose.arrived ? 1 : 0) - pose.settleBlend) * (1 - Math.exp(-stepDt * 3.0));
 
+    // Granny-style eerie stillness: hold dead still staring in, drift into one slow slight
+    // glance/tilt, then glide back to center for a cold, unblinking hold with zero twitching.
     let desiredHeadYaw = 0;
     let desiredHeadRoll = 0;
     let desiredLeanX = 0;
-    let desiredShock = 0;
+    const desiredShock = 0;
     if (pose.arrived) {
-      const lookLeft =
-        smooth01((waitElapsed - 0.45) / 0.36) * (1 - smooth01((waitElapsed - 1.25) / 0.34));
-      const lookRight =
-        smooth01((waitElapsed - 1.65) / 0.36) * (1 - smooth01((waitElapsed - 2.45) / 0.34));
-      const lockOn = smooth01((waitElapsed - 2.55) / 0.48);
-      desiredHeadYaw = -0.24 * lookLeft + 0.26 * lookRight;
-      desiredHeadRoll = 0.048 * lookLeft - 0.052 * lookRight + 0.026 * lockOn;
-      desiredLeanX =
-        (spot.kind === 'chest' ? 0.11 : 0.085) * smooth01(waitElapsed / 1.4) + 0.045 * lockOn;
-      desiredShock =
-        0.35 * (1 - lookLeft) * (1 - lookRight) * smooth01(waitElapsed / 0.9) + 0.55 * lockOn;
+      const slowGlance =
+        smooth01((waitElapsed - 0.95) / 0.85) * (1 - smooth01((waitElapsed - 2.35) / 0.95));
+      const settleTilt = smooth01((waitElapsed - 0.4) / 1.4);
+      desiredHeadYaw = pose.lookSide * pose.lookAmp * slowGlance;
+      desiredHeadRoll = pose.lookSide * pose.tiltAmp * (0.35 * settleTilt + 0.65 * slowGlance);
+      desiredLeanX = (spot.kind === 'chest' ? 0.058 : 0.042) * smooth01(waitElapsed / 1.6);
       if (progress > this.activeStandAnxiety) {
         this.activeStandAnxiety = progress;
         this.activeStandTime = waitElapsed;
       }
     }
-    const headLerp = 1 - Math.exp(-stepDt * 5.5);
+    const headLerp = 1 - Math.exp(-stepDt * 2.1);
     pose.headYaw += (desiredHeadYaw - pose.headYaw) * headLerp;
     pose.headRoll += (desiredHeadRoll - pose.headRoll) * headLerp;
-    pose.leanX += (desiredLeanX - pose.leanX) * (1 - Math.exp(-stepDt * 3.8));
+    pose.leanX += (desiredLeanX - pose.leanX) * (1 - Math.exp(-stepDt * 1.8));
     pose.shock += (desiredShock - pose.shock) * headLerp;
 
-    const breathY = pose.settleBlend * Math.sin(waitElapsed * 2.2) * 0.011;
+    const breathY = pose.settleBlend * Math.sin(waitElapsed * 1.15) * 0.004;
     const eyePitch =
       spot.kind === 'bed'
-        ? 0.24 + 0.06 * progress
+        ? 0.22 + 0.02 * progress
         : spot.kind === 'chest'
-          ? 0.18 + 0.06 * progress
-          : 0.04 + 0.04 * progress;
+          ? 0.16 + 0.02 * progress
+          : 0.03 + 0.02 * progress;
 
+    // Avoid 'search' mood and eyeCanAttack while standing still so pupil tremor,
+    // pinpoint jumping, and weapon twitch stay completely silent during the dread hold.
     mesh.setPose(
       pose.x,
       spot.floorY + walkBob + breathY,
       pose.z,
       pose.yaw,
-      'search',
+      pose.witnessed ? 'chase' : 'patrol',
       pose.headYaw,
       eyePitch,
       0,
-      1.0,
-      1.0,
+      pose.witnessed ? 0.65 : 0.35,
+      pose.witnessed ? 1.0 : 0.15,
       pose.shock,
-      0.45 + 0.30 * progress,
+      0.30 + 0.15 * progress,
       0,
-      pose.arrived && progress > 0.58,
+      false,
     );
     mesh.root.rotation.order = 'YXZ';
     mesh.root.rotation.x = pose.leanX;
@@ -415,7 +420,7 @@ export class HideCheckController {
     }
     let targetDelay = this.hideWaitTarget.get(ai);
     if (targetDelay === undefined) {
-      targetDelay = 2.4 + Math.random() * 2.0;
+      targetDelay = 3.4 + Math.random() * 1.4;
       this.hideWaitTarget.set(ai, targetDelay);
       this.hideWaitTimer.set(ai, 0);
     }
@@ -466,7 +471,7 @@ export class HideCheckController {
     stepDt: number,
   ): void {
     leaving.timer += stepDt;
-    const relax = 1 - Math.exp(-stepDt * 5.2);
+    const relax = 1 - Math.exp(-stepDt * 3.0);
     leaving.leanX += (0 - leaving.leanX) * relax;
     leaving.rollZ += (0 - leaving.rollZ) * relax;
     if (leaving.syncRootOnly) {
@@ -522,9 +527,9 @@ export class HideCheckController {
     let dyaw = awayYaw - leaving.yaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    leaving.yaw += dyaw * (1 - Math.exp(-stepDt * 4.8));
-    const bobFade = Math.min(1, leaving.timer / 0.28) * Math.min(1, rem / 0.25);
-    const walkBob = Math.abs(Math.sin(leaving.timer * 6.8)) * 0.018 * bobFade;
+    leaving.yaw += dyaw * (1 - Math.exp(-stepDt * 3.4));
+    const bobFade = Math.min(1, leaving.timer / 0.35) * Math.min(1, rem / 0.25);
+    const walkBob = Math.abs(Math.sin(leaving.timer * 5.4)) * 0.013 * bobFade;
     mesh.setPose(
       leaving.x,
       leaving.y + walkBob,

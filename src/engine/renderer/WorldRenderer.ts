@@ -460,17 +460,22 @@ export function createWorldEngine(
     controller.triggerShotgunKick();
 
     const pose = controller.getPlayerPoseInto(playerPoseScratch);
+    camera.getWorldDirection(sprayForwardVec).normalize();
+    const dx = sprayForwardVec.x;
+    const dy = sprayForwardVec.y;
+    const dz = sprayForwardVec.z;
+    const camX = camera.position.x;
+    const camY = camera.position.y;
+    const camZ = camera.position.z;
+
     let hitEnemy = false;
+    let maxItemDist = SHOTGUN_RANGE;
 
     if (enemyAI.isEnabled() && !enemyAI.isGhostMode()) {
-      camera.getWorldDirection(sprayForwardVec).normalize();
       const enemyPos = enemyAI.getPosition();
-      const ox = camera.position.x - enemyPos.x;
-      const oy = camera.position.y;
-      const oz = camera.position.z - enemyPos.z;
-      const dx = sprayForwardVec.x;
-      const dy = sprayForwardVec.y;
-      const dz = sprayForwardVec.z;
+      const ox = camX - enemyPos.x;
+      const oy = camY;
+      const oz = camZ - enemyPos.z;
       const minY = enemyPos.y + 0.05;
       const maxY = enemyPos.y + enemyAI.getHeight();
       const rSq = SHOTGUN_HIT_RADIUS * SHOTGUN_HIT_RADIUS;
@@ -512,13 +517,13 @@ export function createWorldEngine(
       }
 
       if (hitsCylinder) {
-        const hitX = camera.position.x + dx * tEnter;
-        const hitY = camera.position.y + dy * tEnter;
-        const hitZ = camera.position.z + dz * tEnter;
+        const hitX = camX + dx * tEnter;
+        const hitY = camY + dy * tEnter;
+        const hitZ = camZ + dz * tEnter;
         const clearLos = hasLineOfSight3D(
-          camera.position.x,
-          camera.position.y,
-          camera.position.z,
+          camX,
+          camY,
+          camZ,
           hitX,
           hitY,
           hitZ,
@@ -530,6 +535,98 @@ export function createWorldEngine(
           enemyAI.applyPepperSpray?.(SHOTGUN_STUN_SEC, 0);
           hideCheck.clearActiveCheck();
           hitEnemy = true;
+          maxItemDist = tEnter;
+        }
+      }
+    }
+
+    // Check world pickup items along the shot ray and flick the closest unobstructed one
+    if (built.pickups.length > 0) {
+      const invX = Math.abs(dx) > 1e-6 ? 1 / dx : 0;
+      const invY = Math.abs(dy) > 1e-6 ? 1 / dy : 0;
+      const invZ = Math.abs(dz) > 1e-6 ? 1 / dz : 0;
+      let hitItem: (typeof built.pickups)[number] | null = null;
+      let hitItemDist = maxItemDist;
+      let hitItemX = 0;
+      let hitItemY = 0;
+      let hitItemZ = 0;
+
+      for (let i = 0; i < built.pickups.length; i++) {
+        const item = built.pickups[i];
+        if (item.isHeld || item.consumed) continue;
+
+        const r = item.radius ?? 0.14;
+        const halfXZ = Math.max(item.halfWidth ?? r, item.halfDepth ?? r, r) + 0.06;
+        const halfY = Math.max(item.halfHeight ?? r * 0.5, r * 0.5) + 0.06;
+
+        let tMin = 0;
+        let tMax = hitItemDist;
+
+        if (invX === 0) {
+          if (camX < item.centerX - halfXZ || camX > item.centerX + halfXZ) continue;
+        } else {
+          let tx0 = (item.centerX - halfXZ - camX) * invX;
+          let tx1 = (item.centerX + halfXZ - camX) * invX;
+          if (tx0 > tx1) {
+            const tmp = tx0;
+            tx0 = tx1;
+            tx1 = tmp;
+          }
+          tMin = Math.max(tMin, tx0);
+          tMax = Math.min(tMax, tx1);
+          if (tMin > tMax) continue;
+        }
+
+        if (invY === 0) {
+          if (camY < item.centerY - halfY || camY > item.centerY + halfY) continue;
+        } else {
+          let ty0 = (item.centerY - halfY - camY) * invY;
+          let ty1 = (item.centerY + halfY - camY) * invY;
+          if (ty0 > ty1) {
+            const tmp = ty0;
+            ty0 = ty1;
+            ty1 = tmp;
+          }
+          tMin = Math.max(tMin, ty0);
+          tMax = Math.min(tMax, ty1);
+          if (tMin > tMax) continue;
+        }
+
+        if (invZ === 0) {
+          if (camZ < item.centerZ - halfXZ || camZ > item.centerZ + halfXZ) continue;
+        } else {
+          let tz0 = (item.centerZ - halfXZ - camZ) * invZ;
+          let tz1 = (item.centerZ + halfXZ - camZ) * invZ;
+          if (tz0 > tz1) {
+            const tmp = tz0;
+            tz0 = tz1;
+            tz1 = tmp;
+          }
+          tMin = Math.max(tMin, tz0);
+          tMax = Math.min(tMax, tz1);
+          if (tMin > tMax) continue;
+        }
+
+        const ix = camX + dx * tMin;
+        const iy = camY + dy * tMin;
+        const iz = camZ + dz * tMin;
+        if (!hasLineOfSight3D(camX, camY, camZ, ix, iy, iz, built.colliders, sprayLosScratch)) {
+          continue;
+        }
+
+        hitItemDist = tMin;
+        hitItem = item;
+        hitItemX = ix;
+        hitItemY = iy;
+        hitItemZ = iz;
+      }
+
+      if (hitItem) {
+        const falloff = 1 - Math.min(1, hitItemDist / SHOTGUN_RANGE);
+        const flickSpeed = 4.8 + falloff * 4.7;
+        controller.applyItemImpulse(hitItem, dx, dy, dz, flickSpeed);
+        if (!hitEnemy) {
+          shotgunFx.triggerImpact(hitItemX, hitItemY, hitItemZ);
         }
       }
     }

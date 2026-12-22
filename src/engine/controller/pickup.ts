@@ -111,6 +111,96 @@ export class PickupHandler {
     this.verifiedRest.delete(item);
   }
 
+  public applyItemImpulse(
+    item: PickupItem,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    speed: number,
+  ): void {
+    if (item.isHeld || item.consumed || !Number.isFinite(speed) || speed <= 0) return;
+
+    const dirLen = Math.hypot(dirX, dirY, dirZ);
+    if (!Number.isFinite(dirLen) || dirLen < 1e-6) return;
+    const nx = dirX / dirLen;
+    const ny = dirY / dirLen;
+    const nz = dirZ / dirLen;
+
+    const sceneRoot = findSceneRoot(item.mesh);
+    if (sceneRoot) this.worldScene = sceneRoot;
+
+    const itemR = item.radius ?? DEFAULT_ITEM_RADIUS;
+    const halfW = item.halfWidth ?? itemR * 0.85;
+    const halfH = item.halfHeight ?? DEFAULT_ITEM_HALF_HEIGHT;
+    const halfD = item.halfDepth ?? itemR * 0.55;
+
+    // Pop slightly upward so shooting an item resting on a floor/table launches it cleanly
+    const horizBoost = 1.0;
+    const ivx = nx * speed * horizBoost;
+    const ivz = nz * speed * horizBoost;
+    const ivy = Math.max(ny * speed, 0) * 0.85 + 2.1 + Math.min(speed, 10) * 0.14;
+
+    const spinScale = Math.min(1.8, Math.max(0.7, speed / 6.0));
+    const spinSignYaw = Math.random() < 0.5 ? 1 : -1;
+    const spinPitchKick = (-nz * 5.2 + (Math.random() - 0.5) * 3.0) * spinScale;
+    const spinRollKick = (nx * 5.2 + (Math.random() - 0.5) * 3.0) * spinScale;
+    const spinYawKick = spinSignYaw * (4.5 + Math.random() * 5.0) * spinScale;
+
+    let existing: ActiveDrop | null = null;
+    for (let i = 0; i < this.activeDrops.length; i++) {
+      if (this.activeDrops[i].item === item) {
+        existing = this.activeDrops[i];
+        break;
+      }
+    }
+
+    if (existing) {
+      existing.vx = THREE.MathUtils.clamp(existing.vx + ivx, -14, 14);
+      existing.vy = THREE.MathUtils.clamp(Math.max(existing.vy, 0) + ivy, -12, 11);
+      existing.vz = THREE.MathUtils.clamp(existing.vz + ivz, -14, 14);
+      existing.spinPitch = THREE.MathUtils.clamp(existing.spinPitch + spinPitchKick, -14, 14);
+      existing.spinYaw = THREE.MathUtils.clamp(existing.spinYaw + spinYawKick, -14, 14);
+      existing.spinRoll = THREE.MathUtils.clamp(existing.spinRoll + spinRollKick, -14, 14);
+      existing.onGround = false;
+      existing.age = 0;
+      this.verifiedRest.delete(item);
+      return;
+    }
+
+    item.isHeld = false;
+    item.hitMesh.visible = true;
+    item.mesh.matrixAutoUpdate = true;
+    item.mesh.rotation.order = 'YXZ';
+
+    const dropState: ActiveDrop = {
+      item,
+      x: item.centerX,
+      y: item.centerY + 0.02,
+      z: item.centerZ,
+      vx: THREE.MathUtils.clamp(ivx, -14, 14),
+      vy: THREE.MathUtils.clamp(ivy, -12, 11),
+      vz: THREE.MathUtils.clamp(ivz, -14, 14),
+      yaw: item.mesh.rotation.y,
+      pitch: item.mesh.rotation.x,
+      roll: item.mesh.rotation.z,
+      spinPitch: THREE.MathUtils.clamp(spinPitchKick, -14, 14),
+      spinYaw: THREE.MathUtils.clamp(spinYawKick, -14, 14),
+      spinRoll: THREE.MathUtils.clamp(spinRollKick, -14, 14),
+      halfW,
+      halfH,
+      halfD,
+      radius: itemR,
+      onGround: false,
+      age: 0,
+    };
+
+    item.centerY = dropState.y;
+    item.mesh.position.set(dropState.x, dropState.y, dropState.z);
+    item.mesh.updateMatrixWorld(true);
+    this.activeDrops.push(dropState);
+    this.verifiedRest.delete(item);
+  }
+
   public drainImpactEvents(out: DropImpactEvent[]): number {
     const count = this.pendingImpacts.length;
     if (count === 0) return 0;

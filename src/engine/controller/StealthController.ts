@@ -325,6 +325,16 @@ export class StealthController {
     this.systems.pickup.immobilizeItemInTrap(item, trapX, trapY, trapZ);
   }
 
+  public applyItemImpulse(
+    item: PickupItem,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    speed: number,
+  ): void {
+    this.systems.pickup.applyItemImpulse(item, dirX, dirY, dirZ, speed);
+  }
+
   public getPlayerPoseInto(out: {
     posX: number;
     feetY: number;

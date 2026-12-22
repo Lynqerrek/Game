@@ -132,7 +132,7 @@ export function stepWorldDrops(
 
       const supportY = probeItemSupportY(d.x, prevBottomY, d.z, 0.018, nearbyScratch);
       const contactTol = d.onGround ? 0.008 : 0;
-      if (d.y - effHalfH <= supportY + contactTol) {
+      if ((d.onGround || d.vy <= 0) && d.y - effHalfH <= supportY + contactTol) {
         const impactVy = Math.abs(d.vy || preVy);
         d.y = supportY + effHalfH;
         d.vy = 0;

@@ -281,5 +281,63 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
       assert.doesNotThrow(() => traps.dispose());
       assert.doesNotThrow(() => traps.dispose());
     });
+
+    it('requires holding to free (no auto-release), decays on release, and blocks AI push while trapped', () => {
+      const rig = createFullSceneRig();
+      try {
+        const traps = new BearTrapManager(rig.scene);
+        assert.equal(traps.placeTrap(0, 0, 0), true);
+
+        rig.teleport(0, 0, 0, 0, 0);
+        const snap = traps.update(1 / 60, 0, 0, 0, false, false, false);
+        assert.ok(snap.snapped, 'Expected trap to snap player');
+        assert.equal(traps.isPlayerTrapped(), true);
+        rig.controller.setTrapped(true);
+
+        // No auto-release even after > 15 seconds without holding
+        for (let i = 0; i < 1000; i++) {
+          const res = traps.update(1 / 60, 0, 0, 0, false, false, false);
+          assert.equal(res.freed, false, 'Trap must never auto-release');
+        }
+        assert.equal(traps.isPlayerTrapped(), true);
+        assert.equal(traps.getAutoReleaseRemainingSec(), 0);
+
+        // AI walking straight into the trapped player must NOT push them off the trap
+        const before = rig.controller.getPlayerPose();
+        rig.controller.resolveExternalCircleCollider(0.1, 0, 0.05, 0.3, 1.66);
+        const after = rig.controller.getPlayerPose();
+        assert.equal(after.posX, before.posX, 'Trapped player X must stay locked');
+        assert.equal(after.posZ, before.posZ, 'Trapped player Z must stay locked');
+
+        // Partial hold advances progress; releasing decays it back toward 0
+        for (let i = 0; i < 45; i++) {
+          traps.update(1 / 60, 0, 0, 0, false, false, true);
+        }
+        const midProgress = traps.getEscapeProgress();
+        assert.ok(midProgress > 0.25 && midProgress < 0.85, `Unexpected mid hold progress: ${midProgress}`);
+
+        for (let i = 0; i < 90; i++) {
+          traps.update(1 / 60, 0, 0, 0, false, false, false);
+        }
+        assert.ok(traps.getEscapeProgress() < midProgress, 'Progress must decay after releasing hold');
+        assert.equal(traps.isPlayerTrapped(), true);
+
+        // Continuous hold frees player cleanly
+        let freed = false;
+        for (let i = 0; i < 180; i++) {
+          const res = traps.update(1 / 60, 0, 0, 0, false, false, true);
+          if (res.freed) {
+            freed = true;
+            break;
+          }
+        }
+        assert.equal(freed, true, 'Holding continuously must free the player');
+        assert.equal(traps.isPlayerTrapped(), false);
+
+        traps.dispose();
+      } finally {
+        rig.dispose();
+      }
+    });
   });
 });

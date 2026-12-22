@@ -179,7 +179,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({
       <div className="pointer-events-none fixed inset-0 z-20" aria-hidden="false">
         <div
           className={`fixed left-1/2 top-1/2 z-30 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/90 transition-opacity duration-150 ${
-            isTrapPrompt ? 'opacity-80' : 'opacity-100'
+            isTrapPrompt ? 'opacity-0' : 'opacity-100'
           }`}
           style={{ backgroundColor: reticleColor }}
           aria-hidden="true"
@@ -187,51 +187,106 @@ export const ReticleOverlay = memo(function ReticleOverlay({
 
         {isTrapPrompt && action ? (
           <div className="hud-prompt-in fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">
-            {/* Granny-style black oval with glowing crimson double border */}
+            {/* Minimal bone-white circular hold-to-remove ring matching the left-side HUD */}
             <div
-              className="relative flex h-[min(14.8vh,11.8vw)] w-[min(22.5vh,18vw)] flex-col items-center justify-center rounded-[50%] border-[3.5px] border-[#ff1010] bg-black px-[min(2vh,1.6vw)] text-center transition-shadow duration-150"
+              className="relative flex h-[min(19vh,15.2vw)] w-[min(19vh,15.2vw)] items-center justify-center rounded-full transition-transform duration-150 ease-out"
               style={{
-                boxShadow:
-                  trapProgress > 0
-                    ? '0 0 0 2px #8f0000, 0 0 18px rgba(255, 20, 20, 0.55), inset 0 0 10px rgba(255, 16, 16, 0.22)'
-                    : '0 0 0 2px #8f0000, 0 0 12px rgba(255, 0, 0, 0.3), inset 0 0 8px rgba(180, 0, 0, 0.18)',
+                transform: trapProgress > 0 ? 'scale(1.015)' : 'scale(1)',
+                background:
+                  'radial-gradient(circle at center, rgba(6, 8, 12, 0.34) 0%, rgba(6, 8, 12, 0.16) 58%, rgba(6, 8, 12, 0) 74%)',
               }}
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(trapProgress * 100)}
+              aria-label="Remove bear trap progress"
             >
-              <span className="font-fell-sc select-none text-[min(3.5vh,2.8vw)] leading-[1.12] tracking-[0.04em] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
-                Hold to
-              </span>
-              <span className="font-fell-sc select-none text-[min(3.5vh,2.8vw)] leading-[1.12] tracking-[0.04em] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
-                Remove
-              </span>
+              <svg
+                viewBox="0 0 120 120"
+                className="absolute inset-0 h-full w-full drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]"
+                aria-hidden="true"
+              >
+                {/* Delicate outer hairline ring echoing EscalationMeter rail */}
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="54"
+                  fill="none"
+                  stroke="rgba(248, 250, 252, 0.18)"
+                  strokeWidth="0.9"
+                />
 
-              {/* Hold-to-remove completion bar & hint anchored below oval rim */}
-              <div className="absolute left-1/2 top-full mt-[min(1.25vh,1vw)] flex -translate-x-1/2 flex-col items-center">
-                <div
-                  className="h-[min(1.15vh,0.92vw)] w-[min(19.5vh,15.6vw)] overflow-hidden rounded-full border-[1.5px] border-[#ff1414] bg-black/95"
+                {/* Spare cardinal hairline ticks */}
+                <line x1="60" y1="2.5" x2="60" y2="9.5" stroke="rgba(248, 250, 252, 0.58)" strokeWidth="1.1" />
+                <line x1="117.5" y1="60" x2="110.5" y2="60" stroke="rgba(248, 250, 252, 0.42)" strokeWidth="1.1" />
+                <line x1="60" y1="117.5" x2="60" y2="110.5" stroke="rgba(248, 250, 252, 0.42)" strokeWidth="1.1" />
+                <line x1="2.5" y1="60" x2="9.5" y2="60" stroke="rgba(248, 250, 252, 0.42)" strokeWidth="1.1" />
+
+                {/* Minor diagonal ticks */}
+                <line x1="99.6" y1="20.4" x2="96.4" y2="23.6" stroke="rgba(248, 250, 252, 0.24)" strokeWidth="0.85" />
+                <line x1="99.6" y1="99.6" x2="96.4" y2="96.4" stroke="rgba(248, 250, 252, 0.24)" strokeWidth="0.85" />
+                <line x1="20.4" y1="99.6" x2="23.6" y2="96.4" stroke="rgba(248, 250, 252, 0.24)" strokeWidth="0.85" />
+                <line x1="20.4" y1="20.4" x2="23.6" y2="23.6" stroke="rgba(248, 250, 252, 0.24)" strokeWidth="0.85" />
+
+                {/* Inner progress track */}
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="47"
+                  fill="none"
+                  stroke="rgba(248, 250, 252, 0.22)"
+                  strokeWidth="2.2"
+                />
+
+                {/* Active white clockwise completion arc */}
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="47"
+                  fill="none"
+                  stroke="rgba(248, 250, 252, 0.96)"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeDasharray={2 * Math.PI * 47}
+                  strokeDashoffset={2 * Math.PI * 47 * (1 - trapProgress)}
+                  transform="rotate(-90 60 60)"
                   style={{
-                    boxShadow: '0 0 0 1px rgba(120,0,0,0.8), 0 0 10px rgba(0,0,0,0.85)',
+                    filter:
+                      trapProgress > 0
+                        ? 'drop-shadow(0 0 3px rgba(248, 250, 252, 0.65))'
+                        : 'none',
                   }}
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(trapProgress * 100)}
-                  aria-label="Remove bear trap progress"
-                >
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#b80000] via-[#ff1a1a] to-[#ff4d4d]"
-                    style={{
-                      width: `${(trapProgress * 100).toFixed(1)}%`,
-                      boxShadow: trapProgress > 0 ? '0 0 8px rgba(255, 42, 42, 0.7)' : 'none',
-                    }}
-                  />
-                </div>
+                />
 
-                {/* Key/button hint below completion bar */}
-                <div
-                  className={`font-fell-sc mt-[min(0.75vh,0.6vw)] whitespace-nowrap text-[min(1.75vh,1.4vw)] leading-none tracking-wider text-white/85 ${SHADOW_TEXT}`}
-                >
-                  {action.label}
+                {/* Tiny leading diamond marker matching EscalationMeter needle */}
+                {trapProgress > 0 && (
+                  <g transform={`rotate(${(trapProgress * 360).toFixed(2)} 60 60)`}>
+                    <polygon
+                      points="60,8.8 63.4,13 60,17.2 56.6,13"
+                      fill="rgba(248, 250, 252, 0.98)"
+                    />
+                  </g>
+                )}
+              </svg>
+
+              {/* Bare floating trap glyph & IM Fell English SC text centered inside circle */}
+              <div className="relative z-10 flex flex-col items-center text-center select-none">
+                <div className="mb-[min(0.45vh,0.36vw)] opacity-85">
+                  <ActionGlyph kind="trap" color="rgba(248, 250, 252, 0.92)" />
                 </div>
+                <span className="font-fell-sc readable-center-text text-[min(2.65vh,2.12vw)] leading-[1.06] tracking-[0.09em]">
+                  Hold to
+                </span>
+                <span className="font-fell-sc readable-center-text text-[min(2.65vh,2.12vw)] leading-[1.06] tracking-[0.09em]">
+                  Remove
+                </span>
+              </div>
+
+              {/* Bare floating control caption below circle */}
+              <div
+                className={`font-fell-sc absolute left-1/2 top-full mt-[min(1vh,0.8vw)] -translate-x-1/2 whitespace-nowrap text-[min(1.65vh,1.32vw)] leading-none tracking-[0.14em] text-white/68 ${SHADOW_TEXT}`}
+              >
+                {action.label}
               </div>
             </div>
           </div>

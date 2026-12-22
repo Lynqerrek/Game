@@ -39,3 +39,5 @@ PRESERVE THESE CORE FEEL & DESIGN PRINCIPLES:
      - Check for and prevent gameplay/engine glitches: NaN/Infinity values, wall/floor/prop clipping, stuck states or locked controls, broken camera/hiding/vault/ladder/door/pickup transitions, and AI pathing or sight bugs.
      - Add or update tests in `tests/` whenever changing gameplay or fixing a bug so regressions cannot sneak back in.
      - Keep `.github/workflows/deploy.yml` compatible with npm (do not assume `package-lock.json` exists unless committed) and do not commit unrelated lockfiles like `bun.lock`.
+     - Do NOT delete or modify gitignored/platform-managed files (such as `bun.lock`, `.aistudio/`, `dist/`, or `node_modules/`), and do NOT modify `.env.example`, `package.json`, or `metadata.json` unless actually adding a required env var or dependency.
+     - Before finishing, verify edited JSON configs (`package.json`, `tsconfig.json`, `metadata.json`) parse cleanly, avoid leaving merge conflict markers or unrequested binary files, and keep changes minimal and clean so commits and syncs never fail.

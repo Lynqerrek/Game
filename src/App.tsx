@@ -14,6 +14,7 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [engineEpoch, setEngineEpoch] = useState(0);
+  const [showControls, setShowControls] = useState(false);
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -76,6 +77,8 @@ export default function App() {
         engine.toggleAi();
       } else if (e.code === 'KeyG') {
         engine.toggleGhostMode();
+      } else if (e.code === 'KeyH') {
+        setShowControls((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -323,6 +326,49 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {!aiState.caught && (
+        <div className="fixed bottom-[min(2.4vh,2vw)] left-[min(2.4vh,2vw)] z-30 flex flex-col items-start gap-[min(0.65vh,0.55vw)]">
+          {showControls && (
+            <div className="font-fell-sc rounded-[2px] border border-white/20 bg-[#0d1017]/92 px-[min(1.5vh,1.2vw)] py-[min(1.1vh,0.9vw)] text-[min(1.45vh,1.18vw)] leading-snug tracking-wide text-slate-200">
+              <div className="mb-[0.35em] text-slate-400">
+                {state.isUsingGamepad ? 'Controller Inputs' : 'Keyboard & Mouse'}
+              </div>
+              {state.isUsingGamepad ? (
+                <div className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 whitespace-nowrap">
+                  <span className="text-[#f6e0b5]">LS / RS</span><span>Move / Look</span>
+                  <span className="text-[#f6e0b5]">A / LB</span><span>Jump / Crouch</span>
+                  <span className="text-[#f6e0b5]">LT</span><span>Squint</span>
+                  <span className="text-[#f6e0b5]">X</span><span>Pick Up / Door / Load</span>
+                  <span className="text-[#f6e0b5]">Y</span><span>Hide / Exit Spot</span>
+                  <span className="text-[#f6e0b5]">B</span><span>Drop Item</span>
+                  <span className="text-[#f6e0b5]">RT</span><span>Fire / Hold Spray</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 whitespace-nowrap">
+                  <span className="text-[#f6e0b5]">WASD</span><span>Move</span>
+                  <span className="text-[#f6e0b5]">C / Ctrl</span><span>Crouch</span>
+                  <span className="text-[#f6e0b5]">Space</span><span>Vault / Climb / Free Trap</span>
+                  <span className="text-[#f6e0b5]">Shift / RMB</span><span>Squint</span>
+                  <span className="text-[#f6e0b5]">E</span><span>Pick Up / Door / Load Shell</span>
+                  <span className="text-[#f6e0b5]">R</span><span>Hide / Exit Spot</span>
+                  <span className="text-[#f6e0b5]">Q</span><span>Drop Item</span>
+                  <span className="text-[#f6e0b5]">Left Click</span><span>Fire Shotgun / Hold Spray</span>
+                  <span className="text-[#f6e0b5]">K / G</span><span>AI / Ghost Mode</span>
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowControls((v) => !v)}
+            aria-pressed={showControls}
+            className="font-fell-sc cursor-pointer rounded-[2px] border border-white/20 bg-[#0d1017]/88 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.5vh,1.2vw)] leading-none tracking-wider text-slate-300 transition-all duration-200 hover:bg-[#171c26]/95 focus:outline-none"
+          >
+            {showControls ? 'Controls [H] ×' : 'Controls [H]'}
+          </button>
+        </div>
+      )}
 
       {aiState.caught && (
         <>

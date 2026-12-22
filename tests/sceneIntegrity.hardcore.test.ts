@@ -162,9 +162,15 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
       assert.equal(built.chests.length, 1);
       assert.equal(built.ladders.length, 1);
       assert.equal(built.doors.length, 4); // 1 room door + 1 single cabinet door + 2 double cabinet doors
-      assert.equal(built.pickups.length, 3);
+      assert.equal(built.pickups.length, 8);
       assert.ok(built.pickups.some((p) => p.kind === 'pepper_spray' && p.maxUses === 5));
       assert.ok(built.pickups.some((p) => p.kind === 'cursed'));
+      assert.ok(built.pickups.some((p) => p.kind === 'shotgun' && p.maxUses === 2));
+      assert.equal(
+        built.pickups.filter((p) => p.kind === 'shotgun_ammo').length,
+        4,
+        'Expected 4 laying shotgun ammo shells',
+      );
 
       for (let i = 0; i < built.colliders.length; i++) {
         const b = built.colliders[i];

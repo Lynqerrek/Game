@@ -19,6 +19,7 @@ import { buildClimbLadder } from './ladderMesh';
 import { buildHidingLocker } from './lockerMesh';
 import type { ResourceTracker, SharedSceneMaterials } from './meshHelpers';
 import { buildMetricHeightWall } from './metricWallMesh';
+import { buildShotgunShellPickup, SHOTGUN_SHELL_RADIUS } from './shotgunMesh';
 import { buildTableWithTestItem } from './tableMesh';
 
 export interface ScenePropBuildEnv {
@@ -45,7 +46,8 @@ export type BuiltInScenePropDescriptor =
   | { type: 'ladder'; edgeX: number; edgeZ: number; topY: number; rotY: number }
   | { type: 'door'; cx: number; cz: number; rotY: number }
   | { type: 'metricWall'; cx: number; cz: number; rotY: number }
-  | { type: 'tableWithItem'; cx: number; cz: number; rotY: number };
+  | { type: 'tableWithItem'; cx: number; cz: number; rotY: number }
+  | { type: 'shotgunAmmo'; id: string; cx: number; cz: number; rotY: number; floorY?: number };
 
 export interface CustomScenePropDescriptor {
   type: string;
@@ -132,6 +134,28 @@ registerSceneProp<Extract<BuiltInScenePropDescriptor, { type: 'tableWithItem' }>
   'tableWithItem',
   (env, d) => buildTableWithTestItem({ ...env, cx: d.cx, cz: d.cz, rotY: d.rotY }),
 );
+registerSceneProp<Extract<BuiltInScenePropDescriptor, { type: 'shotgunAmmo' }>>(
+  'shotgunAmmo',
+  (env, d) => {
+    const baseY = d.floorY ?? 0;
+    const item = buildShotgunShellPickup({
+      id: d.id,
+      track: env.track,
+      materials: env.materials,
+      parent: env.scene,
+      localX: d.cx,
+      localY: baseY + SHOTGUN_SHELL_RADIUS,
+      localZ: d.cz,
+      rotY: d.rotY,
+      worldX: d.cx,
+      worldY: baseY + SHOTGUN_SHELL_RADIUS,
+      worldZ: d.cz,
+      worldYaw: d.rotY,
+      phaseOffset: Math.abs(d.cx * 0.7 + d.cz * 0.3),
+    });
+    env.pickups.push(item);
+  },
+);
 
 /** Declarative default layout matching the original movement test arena 1:1. */
 export const DEFAULT_SCENE_LAYOUT: readonly BuiltInScenePropDescriptor[] = Object.freeze([
@@ -144,4 +168,7 @@ export const DEFAULT_SCENE_LAYOUT: readonly BuiltInScenePropDescriptor[] = Objec
   { type: 'ladder', edgeX: 10.3, edgeZ: -1.6, topY: 3.36, rotY: -Math.PI * 0.5 },
   { type: 'metricWall', cx: 0, cz: 11.4, rotY: 0 },
   { type: 'tableWithItem', cx: -2.6, cz: 5.2, rotY: 0 },
+  { type: 'shotgunAmmo', id: 'shotgun-ammo-1', cx: 1.2, cz: 5.4, rotY: -0.7 },
+  { type: 'shotgunAmmo', id: 'shotgun-ammo-2', cx: -1.6, cz: 2.1, rotY: 0.9 },
+  { type: 'shotgunAmmo', id: 'shotgun-ammo-3', cx: 0.9, cz: -2.5, rotY: 1.8 },
 ]);

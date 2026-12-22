@@ -145,7 +145,8 @@ export class StealthController {
           !this.state.isTrapped &&
           !isAnyScriptedActionAnimating(sys) &&
           !isInsideAnyHidingSpot(sys) &&
-          sys.pickup.heldItem?.kind === 'pepper_spray',
+          (sys.pickup.heldItem?.kind === 'pepper_spray' ||
+            sys.pickup.heldItem?.kind === 'shotgun'),
         onUseItem: () => {
           this.onUseItemCb?.();
         },
@@ -274,6 +275,10 @@ export class StealthController {
 
   public triggerViewModelRecoil(): void {
     this.systems.pickup.triggerUseRecoil();
+  }
+
+  public triggerShotgunKick(): void {
+    this.systems.pickup.triggerShotgunKick();
   }
 
   public isViewModelVisible(): boolean {

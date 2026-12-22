@@ -33,7 +33,15 @@ function getAction(s: ControllerState, p: HudPromptConfig): { kind: ActionKind; 
   ) {
     return null;
   }
-  if (s.canPickup) return { kind: 'pickup', label: p.pickup };
+  if (s.canPickup) {
+    if (s.heldItemKind === 'shotgun') {
+      return { kind: 'pickup', label: s.isUsingGamepad ? 'X · Load Shell' : 'E · Load Shell' };
+    }
+    if (s.heldItemKind === 'shotgun_ammo') {
+      return { kind: 'pickup', label: s.isUsingGamepad ? 'X · Load Shotgun' : 'E · Load Shotgun' };
+    }
+    return { kind: 'pickup', label: p.pickup };
+  }
   if (s.canVault) return { kind: 'vault', label: p.vault };
   if (s.canDoorOpen) return { kind: 'doorOpen', label: p.doorOpen };
   if (s.canDoorClose) return { kind: 'doorClose', label: p.doorClose };
@@ -322,6 +330,24 @@ export const ReticleOverlay = memo(function ReticleOverlay({
               {(state.heldItemUses ?? 0) > 0
                 ? `${state.isUsingGamepad ? 'Hold RT' : 'Hold Click'} · Spray (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`
                 : `Empty (0/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`}
+            </div>
+          ) : state.heldItemKind === 'shotgun' ? (
+            <div
+              className={`font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide ${
+                (state.heldItemUses ?? 0) > 0 ? 'text-[#f6e3c1]' : 'text-white/65'
+              }`}
+            >
+              {(state.heldItemUses ?? 0) > 0
+                ? `${state.isUsingGamepad ? 'RT' : 'Click'} · Fire (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 2})${
+                    (state.heldItemUses ?? 0) < (state.heldItemMaxUses ?? 2)
+                      ? `  ·  ${state.isUsingGamepad ? 'X' : 'E'} · Load Shell`
+                      : ''
+                  }  ·  ${resolvedPrompts.drop}`
+                : `Empty (0/${state.heldItemMaxUses ?? 2})  ·  ${state.isUsingGamepad ? 'X' : 'E'} · Load Shell  ·  ${resolvedPrompts.drop}`}
+            </div>
+          ) : state.heldItemKind === 'shotgun_ammo' ? (
+            <div className="font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide text-[#f2cfa0]">
+              {`Shotgun Ammo  ·  ${resolvedPrompts.drop}`}
             </div>
           ) : state.heldItemKind === 'cursed' ? (
             <div className="font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide text-[#f2b5b5]">

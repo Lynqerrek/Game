@@ -10,6 +10,12 @@ import {
   SharedSceneMaterials,
 } from './meshHelpers';
 import { attachItemGlow } from './pickupGlow';
+import {
+  buildShotgunPickup,
+  buildShotgunShellPickup,
+  SHOTGUN_HALF_HEIGHT,
+  SHOTGUN_SHELL_RADIUS,
+} from './shotgunMesh';
 
 export interface TableWithTestItemBuildContext {
   scene: THREE.Scene;
@@ -313,6 +319,50 @@ export function buildTableWithTestItem({
     0.01,
   );
 
+  // 4) Double-barrel Shotgun laying flat along the back edge of the table (1 shell loaded, max 2)
+  const shotgunLocalX = 0;
+  const shotgunLocalZ = -0.40;
+  const shotgunLocalRotY = Math.PI * 0.5 + 0.04;
+  const shotgunWorldX = cx + shotgunLocalX * cosR + shotgunLocalZ * sinR;
+  const shotgunWorldZ = cz - shotgunLocalX * sinR + shotgunLocalZ * cosR;
+  const shotgunItem = buildShotgunPickup({
+    track,
+    materials,
+    parent: group,
+    localX: shotgunLocalX,
+    localY: topY + SHOTGUN_HALF_HEIGHT,
+    localZ: shotgunLocalZ,
+    rotY: shotgunLocalRotY,
+    worldX: shotgunWorldX,
+    worldY: topY + SHOTGUN_HALF_HEIGHT,
+    worldZ: shotgunWorldZ,
+    worldYaw: shotgunLocalRotY + rotY,
+    initialUses: 1,
+    maxUses: 2,
+  });
+
+  // 5) Laying Shotgun Ammo shell on the front-left corner of the table
+  const shellLocalX = -0.58;
+  const shellLocalZ = 0.42;
+  const shellLocalRotY = 0.65;
+  const shellWorldX = cx + shellLocalX * cosR + shellLocalZ * sinR;
+  const shellWorldZ = cz - shellLocalX * sinR + shellLocalZ * cosR;
+  const tableShellItem = buildShotgunShellPickup({
+    id: 'shotgun-ammo-table',
+    track,
+    materials,
+    parent: group,
+    localX: shellLocalX,
+    localY: topY + SHOTGUN_SHELL_RADIUS,
+    localZ: shellLocalZ,
+    rotY: shellLocalRotY,
+    worldX: shellWorldX,
+    worldY: topY + SHOTGUN_SHELL_RADIUS,
+    worldZ: shellWorldZ,
+    worldYaw: shellLocalRotY + rotY,
+    phaseOffset: 0.4,
+  });
+
   group.updateMatrixWorld(true);
 
   const worldX = cx + itemLocalX * cosR + itemLocalZ * sinR;
@@ -388,5 +438,7 @@ export function buildTableWithTestItem({
       glow: cursedGlow,
       isHeld: false,
     },
+    shotgunItem,
+    tableShellItem,
   );
 }

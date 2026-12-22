@@ -132,7 +132,7 @@ export interface PickupGlowHandle {
   update: (dt: number, elapsed: number, isHeld: boolean, isTargeted: boolean) => void;
 }
 
-export type PickupItemKind = 'standard' | 'pepper_spray' | 'cursed';
+export type PickupItemKind = 'standard' | 'pepper_spray' | 'cursed' | 'shotgun' | 'shotgun_ammo';
 
 export interface PickupItem {
   id: string;
@@ -140,6 +140,7 @@ export interface PickupItem {
   kind?: PickupItemKind;
   usesRemaining?: number;
   maxUses?: number;
+  consumed?: boolean;
   centerX: number;
   centerY: number;
   centerZ: number;

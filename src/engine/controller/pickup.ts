@@ -153,7 +153,7 @@ export class PickupHandler {
     const dropCount = this.activeDrops.length;
     for (let i = 0; i < pickups.length; i++) {
       const item = pickups[i];
-      if (item.isHeld) {
+      if (item.isHeld || item.consumed) {
         this.verifiedRest.delete(item);
         continue;
       }
@@ -221,7 +221,17 @@ export class PickupHandler {
     colliders?: ColliderBox[],
     doors?: SceneDoor[],
   ): PickupItem | null {
-    if (this.heldItem || pickups.length === 0) return null;
+    const heldKind = this.heldItem?.kind;
+    const canReloadAmmoWhileHoldingShotgun =
+      heldKind === 'shotgun' &&
+      (this.heldItem?.usesRemaining ?? 0) < (this.heldItem?.maxUses ?? 2);
+    const canLoadHeldShellIntoShotgun = heldKind === 'shotgun_ammo';
+    if (
+      (this.heldItem && !canReloadAmmoWhileHoldingShotgun && !canLoadHeldShellIntoShotgun) ||
+      pickups.length === 0
+    ) {
+      return null;
+    }
 
     if (!raySync?.ready) {
       camera.updateMatrixWorld();
@@ -270,7 +280,14 @@ export class PickupHandler {
 
     for (let i = 0; i < pickups.length; i++) {
       const item = pickups[i];
-      if (item.isHeld) continue;
+      if (item.isHeld || item.consumed) continue;
+      if (canReloadAmmoWhileHoldingShotgun && item.kind !== 'shotgun_ammo') continue;
+      if (
+        canLoadHeldShellIntoShotgun &&
+        (item.kind !== 'shotgun' || (item.usesRemaining ?? 0) >= (item.maxUses ?? 2))
+      ) {
+        continue;
+      }
 
       const dx = item.centerX - camX;
       const dy = item.centerY - camY;
@@ -342,6 +359,47 @@ export class PickupHandler {
     const sceneRoot = findSceneRoot(item.mesh);
     if (sceneRoot) this.worldScene = sceneRoot;
 
+    // Reload directly when holding the shotgun and picking up a laying shell
+    if (this.heldItem?.kind === 'shotgun' && item.kind === 'shotgun_ammo') {
+      const cur = this.heldItem.usesRemaining ?? 0;
+      const max = this.heldItem.maxUses ?? 2;
+      if (cur >= max) return false;
+      this.heldItem.usesRemaining = cur + 1;
+      for (let i = this.activeDrops.length - 1; i >= 0; i--) {
+        if (this.activeDrops[i].item === item) {
+          this.activeDrops.splice(i, 1);
+        }
+      }
+      item.consumed = true;
+      item.isHeld = false;
+      item.mesh.visible = false;
+      item.hitMesh.visible = false;
+      item.glow?.update(0, this.glowClock, true, false);
+      this.activeCandidate = null;
+      this.viewModel.triggerReload();
+      return true;
+    }
+
+    // Or load a held shell straight into a shotgun resting in the world
+    if (this.heldItem?.kind === 'shotgun_ammo' && item.kind === 'shotgun') {
+      const cur = item.usesRemaining ?? 0;
+      const max = item.maxUses ?? 2;
+      if (cur >= max) return false;
+      item.usesRemaining = cur + 1;
+      const shell = this.heldItem;
+      shell.consumed = true;
+      shell.isHeld = false;
+      shell.mesh.visible = false;
+      shell.hitMesh.visible = false;
+      shell.glow?.update(0, this.glowClock, true, false);
+      shell.mesh.removeFromParent();
+      this.heldItem = null;
+      this.heldPivot.visible = false;
+      this.activeCandidate = null;
+      this.viewModel.resetSway();
+      return true;
+    }
+
     for (let i = this.activeDrops.length - 1; i >= 0; i--) {
       if (this.activeDrops[i].item === item) {
         this.activeDrops.splice(i, 1);
@@ -405,8 +463,8 @@ export class PickupHandler {
       item.glow?.update(
         dt,
         this.glowClock,
-        Boolean(item.isHeld),
-        !isConcealed && this.activeCandidate === item,
+        Boolean(item.isHeld || item.consumed),
+        !isConcealed && !item.consumed && this.activeCandidate === item,
       );
     }
   }
@@ -415,11 +473,22 @@ export class PickupHandler {
     this.viewModel.triggerRecoil();
   }
 
+  public triggerShotgunKick(): void {
+    this.viewModel.triggerShotgunKick();
+  }
+
   public setUseSpraying(active: boolean): void {
     this.viewModel.setSpraying(active);
   }
 
   public updateHeld(dt: number, state: PlayerMotionState, isConcealed: boolean): void {
-    this.viewModel.update(this.heldPivot, this.heldItem !== null, dt, state, isConcealed);
+    this.viewModel.update(
+      this.heldPivot,
+      this.heldItem !== null,
+      dt,
+      state,
+      isConcealed,
+      this.heldItem?.kind === 'shotgun',
+    );
   }
 }

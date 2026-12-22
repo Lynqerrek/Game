@@ -32,6 +32,7 @@ import { HideCheckController } from './hideCheckController';
 import { applySceneFog, setupSceneLighting, setupViewModelLighting } from './lighting';
 import { PepperSprayFx } from './pepperSprayFx';
 import { createPickupGlowPass } from './pickupGlowPass';
+import { ShotgunFx } from './shotgunFx';
 
 export type { CaughtPhase, CaughtVariant } from './caughtSequence';
 
@@ -176,6 +177,7 @@ export function createWorldEngine(
   const built = buildMovementTestScene(scene, renderer);
   const trapManager = new BearTrapManager(scene);
   const sprayFx = new PepperSprayFx(scene);
+  const shotgunFx = new ShotgunFx(scene);
   const controller = new StealthController(
     camera,
     canvas,
@@ -263,6 +265,8 @@ export function createWorldEngine(
   let sprayCooldownTimer = 0;
   let sprayStreamTimer = 0;
   let sprayNoiseTimer = 0;
+  let shotgunCooldownTimer = 0;
+  let shotgunCameraKick = 0;
   let stunAnimClock = 0;
   let rawLastEscLevel = 0;
   let escTrendHoldTimer = 0;
@@ -324,6 +328,20 @@ export function createWorldEngine(
   let cursedOverlayAlpha = 0;
   let lastAppliedCursedOpacity = -1;
   let cursedPulseClock = 0;
+  // Crisp center hit-marker X flashed briefly on shotgun hit (zero React re-renders)
+  const hitMarkerEl = document.createElement('div');
+  hitMarkerEl.className = 'pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2';
+  hitMarkerEl.style.opacity = '0';
+  hitMarkerEl.style.willChange = 'opacity, transform';
+  hitMarkerEl.innerHTML =
+    '<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+    '<line x1="7" y1="7" x2="15" y2="15" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
+    '<line x1="33" y1="7" x2="25" y2="15" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
+    '<line x1="7" y1="33" x2="15" y2="25" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
+    '<line x1="33" y1="33" x2="25" y2="25" stroke="#ffdfaa" stroke-width="2.6" stroke-linecap="round"/>' +
+    '</svg>';
+  container.appendChild(hitMarkerEl);
+  let hitMarkerTimer = 0;
   const sprayForwardVec = new THREE.Vector3();
   const sprayLosScratch: ColliderBox[] = [];
 
@@ -354,11 +372,12 @@ export function createWorldEngine(
     let hitEnemy = false;
 
     // Each use ONLY counts when it actually hits and stuns Granny.
-    // Holding spray while she is already stunned will not waste extra charges.
+    // Cannot re-apply pepper spray until the previous stun AND blind fully wear off.
     if (
       enemyAI.isEnabled() &&
       !enemyAI.isGhostMode() &&
       !enemyAI.isStunned?.() &&
+      !enemyAI.isBlinded?.() &&
       sprayCooldownTimer <= 0
     ) {
       camera.getWorldDirection(sprayForwardVec).normalize();
@@ -437,8 +456,140 @@ export function createWorldEngine(
     }
     return hitEnemy;
   };
-  const tryUsePepperSpray = (): boolean => trySprayCheck(false);
-  controller.setOnUseItem(tryUsePepperSpray);
+  const SHOTGUN_RANGE = 11.0;
+  const SHOTGUN_COS_HALF_ANGLE = Math.cos(0.18); // ~10.3° buckshot cone
+  const SHOTGUN_STUN_SEC = 30.0;
+  const SHOTGUN_COOLDOWN_SEC = 0.65;
+
+  const tryFireShotgun = (): boolean => {
+    if (disposed || caughtSeq.active || shotgunCooldownTimer > 0) return false;
+    const held = controller.getHeldItem();
+    if (!held || held.kind !== 'shotgun') return false;
+    const usesLeft = held.usesRemaining ?? 0;
+    if (usesLeft <= 0) return false;
+
+    held.usesRemaining = usesLeft - 1;
+    shotgunCooldownTimer = SHOTGUN_COOLDOWN_SEC;
+    shotgunCameraKick = 1.0;
+    controller.triggerShotgunKick();
+
+    const pose = controller.getPlayerPoseInto(playerPoseScratch);
+    let hitEnemy = false;
+    let fxRange = 9.5;
+
+    if (enemyAI.isEnabled() && !enemyAI.isGhostMode()) {
+      camera.getWorldDirection(sprayForwardVec).normalize();
+      const enemyPos = enemyAI.getPosition();
+      const dx = enemyPos.x - camera.position.x;
+      const dz = enemyPos.z - camera.position.z;
+      const horizDist = Math.hypot(dx, dz);
+      const chestY = enemyPos.y + Math.min(1.05, enemyAI.getHeight() * 0.65);
+      const headY = enemyPos.y + Math.min(1.44, enemyAI.getHeight() * 0.87);
+
+      if (horizDist <= SHOTGUN_RANGE) {
+        const dyChest = chestY - camera.position.y;
+        const distChest = Math.hypot(horizDist, dyChest);
+        const dotChest =
+          distChest > 1e-4
+            ? (dx * sprayForwardVec.x + dyChest * sprayForwardVec.y + dz * sprayForwardVec.z) / distChest
+            : 1;
+        const dyHead = headY - camera.position.y;
+        const distHead = Math.hypot(horizDist, dyHead);
+        const dotHead =
+          distHead > 1e-4
+            ? (dx * sprayForwardVec.x + dyHead * sprayForwardVec.y + dz * sprayForwardVec.z) / distHead
+            : 1;
+
+        const chestValid =
+          distChest <= SHOTGUN_RANGE &&
+          (dotChest >= SHOTGUN_COS_HALF_ANGLE || distChest <= 1.2);
+        const headValid =
+          distHead <= SHOTGUN_RANGE &&
+          (dotHead >= SHOTGUN_COS_HALF_ANGLE || distHead <= 1.2);
+
+        let bestTargetY: number | null = null;
+        let bestDist = fxRange;
+        if (chestValid && headValid) {
+          if (dotHead >= dotChest) {
+            bestTargetY = headY;
+            bestDist = distHead;
+          } else {
+            bestTargetY = chestY;
+            bestDist = distChest;
+          }
+        } else if (headValid) {
+          bestTargetY = headY;
+          bestDist = distHead;
+        } else if (chestValid) {
+          bestTargetY = chestY;
+          bestDist = distChest;
+        }
+
+        if (bestTargetY !== null) {
+          const clearLos = hasLineOfSight3D(
+            camera.position.x,
+            camera.position.y,
+            camera.position.z,
+            enemyPos.x,
+            bestTargetY,
+            enemyPos.z,
+            built.colliders,
+            sprayLosScratch,
+          );
+          if (clearLos) {
+            fxRange = bestDist;
+            shotgunFx.triggerImpact(enemyPos.x, bestTargetY, enemyPos.z);
+            hitMarkerTimer = 0.28;
+            // Safe short knockback shove along shot direction (never clips through walls)
+            if (horizDist > 1e-3 && enemyAI.syncPose) {
+              const nx = dx / horizDist;
+              const nz = dz / horizDist;
+              const knockDist = 0.65;
+              const kx = enemyPos.x + nx * knockDist;
+              const kz = enemyPos.z + nz * knockDist;
+              if (
+                hasLineOfSight3D(
+                  enemyPos.x,
+                  enemyPos.y + 0.9,
+                  enemyPos.z,
+                  kx + nx * 0.28,
+                  enemyPos.y + 0.9,
+                  kz + nz * 0.28,
+                  built.colliders,
+                  sprayLosScratch,
+                )
+              ) {
+                enemyAI.syncPose(kx, enemyPos.y, kz, enemyMesh.root.rotation.y);
+              }
+            }
+            enemyAI.applyPepperSpray?.(SHOTGUN_STUN_SEC, 0);
+            hideCheck.clearActiveCheck();
+            hitEnemy = true;
+          }
+        }
+      }
+    }
+
+    shotgunFx.trigger(camera, fxRange);
+
+    // Loud gunshot draws Granny from across the arena
+    emitNoise(pose.posX, pose.posZ, {
+      y: pose.feetY,
+      radius: 36.0,
+      loudness: 1.0,
+      kind: 'custom',
+    });
+    return hitEnemy;
+  };
+
+  const tryUseHeldItem = (): boolean => {
+    const held = controller.getHeldItem();
+    if (!held) return false;
+    if (held.kind === 'shotgun') return tryFireShotgun();
+    if (held.kind === 'pepper_spray') return trySprayCheck(false);
+    return false;
+  };
+  controller.setOnUseItem(tryUseHeldItem);
   const savedCamPos = new THREE.Vector3();
   const savedCamQuat = new THREE.Quaternion();
   const shakeOffsetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -685,7 +836,22 @@ export function createWorldEngine(
     if (sprayNoiseTimer > 0) {
       sprayNoiseTimer = Math.max(0, sprayNoiseTimer - clampedDt);
     }
+    if (shotgunCooldownTimer > 0) {
+      shotgunCooldownTimer = Math.max(0, shotgunCooldownTimer - clampedDt);
+    }
+    if (shotgunCameraKick > 0) {
+      shotgunCameraKick = Math.max(0, shotgunCameraKick - clampedDt * 4.4);
+    }
+    if (hitMarkerTimer > 0) {
+      hitMarkerTimer = Math.max(0, hitMarkerTimer - clampedDt);
+      const t = hitMarkerTimer / 0.28;
+      hitMarkerEl.style.opacity = (t * t).toFixed(3);
+      hitMarkerEl.style.transform = `translate(-50%, -50%) scale(${(0.95 + (1 - t) * 0.45).toFixed(3)})`;
+    } else if (hitMarkerEl.style.opacity !== '0') {
+      hitMarkerEl.style.opacity = '0';
+    }
     sprayFx.update(dt);
+    shotgunFx.update(dt);
 
     const state = controller.update(dt);
     if (controller.isUseItemHeld()) {
@@ -1329,7 +1495,8 @@ export function createWorldEngine(
       cursedOverlay.style.opacity = cursedOverlayAlpha.toFixed(3);
     }
 
-    const applyShake = aiShakeIntensity > 0.002;
+    const kickAmt = shotgunCameraKick * shotgunCameraKick;
+    const applyShake = aiShakeIntensity > 0.002 || kickAmt > 0.002;
     let activeGlowFrustum = frameFrustum;
     let activeGlowProjScreenMat = frameProjScreenMat;
     if (applyShake) {
@@ -1338,7 +1505,7 @@ export function createWorldEngine(
       savedCamQuat.copy(camera.quaternion);
       const s = aiShakeIntensity;
       const t = aiShakeClock;
-      const posAmp = 0.011 * s;
+      const posAmp = 0.011 * s + 0.016 * kickAmt;
       const rotAmp = 0.004 * s;
       const jx = (Math.sin(t * 23.7) * 0.6 + Math.sin(t * 41.3 + 1.1) * 0.4) * posAmp;
       const jy = (Math.sin(t * 29.1 + 2.3) * 0.65 + Math.cos(t * 53.9) * 0.35) * posAmp;
@@ -1346,9 +1513,9 @@ export function createWorldEngine(
       shakeUpVec.set(0, 1, 0).applyQuaternion(camera.quaternion);
       camera.position.addScaledVector(shakeRightVec, jx).addScaledVector(shakeUpVec, jy);
       shakeOffsetEuler.set(
-        Math.sin(t * 26.3 + 0.7) * rotAmp * 0.85,
-        Math.sin(t * 19.9 + 1.8) * rotAmp * 0.65,
-        Math.sin(t * 33.1 + 0.4) * rotAmp,
+        Math.sin(t * 26.3 + 0.7) * rotAmp * 0.85 + 0.078 * kickAmt,
+        Math.sin(t * 19.9 + 1.8) * rotAmp * 0.65 + (Math.sin(t * 47.0) * 0.01 * kickAmt),
+        Math.sin(t * 33.1 + 0.4) * rotAmp + (Math.cos(t * 37.0) * 0.014 * kickAmt),
       );
       shakeOffsetQuat.setFromEuler(shakeOffsetEuler);
       camera.quaternion.multiply(shakeOffsetQuat);
@@ -1478,6 +1645,7 @@ export function createWorldEngine(
       isTrapMouseHeld = false;
       trapManager.dispose();
       sprayFx.dispose();
+      shotgunFx.dispose();
       controller.setOnUseItem(null);
       controller.dispose();
       enemyMesh.dispose();
@@ -1493,6 +1661,9 @@ export function createWorldEngine(
       }
       if (cursedOverlay.parentElement === container) {
         container.removeChild(cursedOverlay);
+      }
+      if (hitMarkerEl.parentElement === container) {
+        container.removeChild(hitMarkerEl);
       }
     },
   };

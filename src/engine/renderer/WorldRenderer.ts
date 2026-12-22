@@ -247,6 +247,13 @@ export function createWorldEngine(
   let rawLastEscLevel = 0;
   let escTrendHoldTimer = 0;
   let hideDreadFovActive = false;
+  let hideDreadFov = CONTROLLER_CONSTANTS.FOV;
+  let hideDreadLookActive = false;
+  const hideDreadQuat = new THREE.Quaternion();
+  const hideDreadTargetQuat = new THREE.Quaternion();
+  const hideDreadLookMat = new THREE.Matrix4();
+  const hideDreadLookTarget = new THREE.Vector3();
+  const hideDreadUp = new THREE.Vector3(0, 1, 0);
   let prevHardLanding = false;
   let lastAiSnapshot: EnemyAISnapshot | null = null;
 
@@ -904,35 +911,75 @@ export function createWorldEngine(
       }
     }
 
+    const dreadDt = Math.min(Math.max(dt, 0), 0.05);
     if (!caughtSeq.active && playerPose.isHidden && hideCheck.activeStandAnxiety > 0) {
-      hideDreadFovActive = true;
+      if (!hideDreadFovActive) {
+        hideDreadFov = camera.fov;
+        hideDreadFovActive = true;
+      }
+      if (!hideDreadLookActive) {
+        hideDreadQuat.copy(camera.quaternion);
+        hideDreadLookActive = true;
+      }
       const eased =
         hideCheck.activeStandAnxiety *
         hideCheck.activeStandAnxiety *
         (3 - 2 * hideCheck.activeStandAnxiety);
-      const lubDub = Math.pow(Math.max(0, Math.sin(hideCheck.activeStandTime * 6.8)), 8) * 2.0;
+      const lubDub = Math.pow(Math.max(0, Math.sin(hideCheck.activeStandTime * 6.8)), 8) * 1.8;
+      // Track FOV in hideDreadFov so controller.update() resetting camera.fov cannot wipe progress
       const targetFov = Math.max(
-        34,
-        CONTROLLER_CONSTANTS.FOV - (3.5 + 11.5 * eased + lubDub),
+        26,
+        CONTROLLER_CONSTANTS.FOV - (8 + 25 * eased + lubDub),
       );
-      camera.fov +=
-        (targetFov - camera.fov) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.05) * 6.5));
+      hideDreadFov += (targetFov - hideDreadFov) * (1 - Math.exp(-dreadDt * 3.8));
+      camera.fov = hideDreadFov;
       camera.updateProjectionMatrix();
+
+      // Smoothly turn the camera toward the standing AI's eyes using persistent hideDreadQuat
+      hideDreadLookTarget.set(
+        hideCheck.activeStandLookX,
+        hideCheck.activeStandLookY,
+        hideCheck.activeStandLookZ,
+      );
+      if (hideDreadLookTarget.distanceToSquared(camera.position) > 1e-4) {
+        hideDreadLookMat.lookAt(camera.position, hideDreadLookTarget, hideDreadUp);
+        hideDreadTargetQuat.setFromRotationMatrix(hideDreadLookMat);
+        hideDreadQuat.slerp(hideDreadTargetQuat, 1 - Math.exp(-dreadDt * 3.2));
+      }
+      camera.quaternion.copy(hideDreadQuat);
     } else if (!caughtSeq.active) {
       if (hideDreadFovActive) {
         const targetFov = CONTROLLER_CONSTANTS.FOV;
-        camera.fov +=
-          (targetFov - camera.fov) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.05) * 4.2));
-        if (Math.abs(camera.fov - targetFov) < 0.08) {
-          camera.fov = targetFov;
+        hideDreadFov += (targetFov - hideDreadFov) * (1 - Math.exp(-dreadDt * 2.2));
+        if (Math.abs(hideDreadFov - targetFov) < 0.08) {
+          hideDreadFov = targetFov;
           hideDreadFovActive = false;
         }
+        camera.fov = hideDreadFov;
         camera.updateProjectionMatrix();
+      }
+      if (hideDreadLookActive) {
+        if (!playerPose.isHidden) {
+          hideDreadLookActive = false;
+        } else {
+          hideDreadQuat.slerp(camera.quaternion, 1 - Math.exp(-dreadDt * 2.4));
+          if (hideDreadQuat.angleTo(camera.quaternion) < 0.004) {
+            hideDreadLookActive = false;
+          } else {
+            camera.quaternion.copy(hideDreadQuat);
+          }
+        }
       }
       if (!playerPose.isHidden) {
         enemyMesh.root.rotation.x = 0;
         enemyMesh.root.rotation.z = 0;
       }
+    } else {
+      if (hideDreadFovActive) {
+        hideDreadFovActive = false;
+        hideDreadFov = CONTROLLER_CONSTANTS.FOV;
+      }
+      hideDreadLookActive = false;
     }
 
     const rawEscLevel = aiSnapshot.escalationLevel ?? 0;

@@ -65,6 +65,9 @@ export class HideCheckController {
 
   public activeStandAnxiety = 0;
   public activeStandTime = 0;
+  public activeStandLookX = 0;
+  public activeStandLookY = 0;
+  public activeStandLookZ = 0;
 
   public isHoldingAi(ai: EnemyAIController): boolean {
     return this.hideStandPose.has(ai);
@@ -372,10 +375,6 @@ export class HideCheckController {
       desiredHeadYaw = pose.lookSide * pose.lookAmp * slowGlance;
       desiredHeadRoll = pose.lookSide * pose.tiltAmp * (0.35 * settleTilt + 0.65 * slowGlance);
       desiredLeanX = (spot.kind === 'chest' ? 0.058 : 0.042) * smooth01(waitElapsed / 1.6);
-      if (progress > this.activeStandAnxiety) {
-        this.activeStandAnxiety = progress;
-        this.activeStandTime = waitElapsed;
-      }
     }
     const headLerp = 1 - Math.exp(-stepDt * 2.1);
     pose.headYaw += (desiredHeadYaw - pose.headYaw) * headLerp;
@@ -384,6 +383,13 @@ export class HideCheckController {
     pose.shock += (desiredShock - pose.shock) * headLerp;
 
     const breathY = pose.settleBlend * Math.sin(waitElapsed * 1.15) * 0.004;
+    if (pose.arrived && progress > this.activeStandAnxiety) {
+      this.activeStandAnxiety = progress;
+      this.activeStandTime = waitElapsed;
+      this.activeStandLookX = pose.x;
+      this.activeStandLookY = spot.floorY + 1.44 + walkBob + breathY;
+      this.activeStandLookZ = pose.z;
+    }
     const eyePitch =
       spot.kind === 'bed'
         ? 0.22 + 0.02 * progress
@@ -391,19 +397,19 @@ export class HideCheckController {
           ? 0.16 + 0.02 * progress
           : 0.03 + 0.02 * progress;
 
-    // Avoid 'search' mood and eyeCanAttack while standing still so pupil tremor,
-    // pinpoint jumping, and weapon twitch stay completely silent during the dread hold.
+    // Use 'search' mood to keep the subtle pupil micro-tremor active while keeping
+    // shock at 0 and eyeCanAttack false for a calm, unblinking dread hold.
     mesh.setPose(
       pose.x,
       spot.floorY + walkBob + breathY,
       pose.z,
       pose.yaw,
-      pose.witnessed ? 'chase' : 'patrol',
+      'search',
       pose.headYaw,
       eyePitch,
       0,
       pose.witnessed ? 0.65 : 0.35,
-      pose.witnessed ? 1.0 : 0.15,
+      pose.witnessed ? 1.0 : 0.25,
       pose.shock,
       0.30 + 0.15 * progress,
       0,

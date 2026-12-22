@@ -269,6 +269,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.doorColliders = new Set();
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
+      if (d.isCabinetDoor) continue;
       this.doorColliders.add(d.closedCollider);
       this.doorColliders.add(d.openPosCollider);
       this.doorColliders.add(d.openNegCollider);

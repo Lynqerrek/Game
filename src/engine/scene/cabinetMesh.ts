@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { CabinetVariant, ColliderBox, HidingCabinet } from '../types';
+import { CabinetVariant, ColliderBox, HidingCabinet, SceneDoor } from '../types';
 import {
-  attachInvisibleHitBox,
   createStaticPropGroup,
   makeBoxPart,
   makeStandardMat,
@@ -10,12 +9,19 @@ import {
   SharedSceneMaterials,
 } from './meshHelpers';
 
+// Identical door dimensions across every cabinet (single & double) so players can crouch
+// (radius 0.32m / height 0.68m) and walk comfortably straight inside like in Granny.
+export const CABINET_DOOR_WIDTH = 0.76;
+export const CABINET_DOOR_HEIGHT = 0.80;
+export const CABINET_DOOR_THICKNESS = 0.04;
+
 export interface CabinetBuildContext {
   scene: THREE.Scene;
   track: ResourceTracker;
   materials: SharedSceneMaterials;
   colliders: ColliderBox[];
   cabinets: HidingCabinet[];
+  doors?: SceneDoor[];
   cx: number;
   cz: number;
   rotY: number;
@@ -27,24 +33,27 @@ export function buildHidingCabinet({
   track,
   materials,
   colliders,
-  cabinets,
+  doors,
   cx,
   cz,
   rotY,
   variant,
 }: CabinetBuildContext): void {
   const isDouble = variant === 'double';
-  const W = isDouble ? 1.18 : 0.94;
-  const D = 0.86;
-  const H = 0.90;
-  const counterH = 0.045;
+  const seamGap = 0.02;
   const wallT = 0.05;
-  const floorT = 0.06;
-  const doorT = 0.04;
+  const floorT = 0.04;
+  const topT = 0.05;
+  const doorT = CABINET_DOOR_THICKNESS;
+  const innerH = CABINET_DOOR_HEIGHT;
+  const innerW = isDouble ? CABINET_DOOR_WIDTH * 2 + seamGap : CABINET_DOOR_WIDTH;
+  const W = innerW + wallT * 2;
+  // Deep enough behind the closed door (0.96 - 0.05 - 0.04 = 0.87m) for a crouched player (0.64m dia)
+  const D = 0.96;
+  const H = floorT + innerH + topT; // 0.89m body; countertop top sits at 0.935m
+  const counterH = 0.045;
   const halfW = W * 0.5;
   const halfD = D * 0.5;
-  const innerH = H - floorT - wallT;
-  const innerW = W - wallT * 2;
   const wallCenterY = floorT + innerH * 0.5;
 
   const matBody = makeStandardMat(track, isDouble ? 0x627065 : 0x706558, 0.78);
@@ -52,7 +61,7 @@ export function buildHidingCabinet({
 
   const { group, addCollider, cosR, sinR } = createStaticPropGroup(scene, colliders, cx, cz, rotY);
 
-  // Interior floor + back wall
+  // Hollow interior floor + back wall (walkable & blocks items/AI LOS cleanly)
   mergeStaticParts(
     track,
     group,
@@ -62,25 +71,27 @@ export function buildHidingCabinet({
     ],
     materials.cabinetInside,
   );
-  addCollider(0, floorT * 0.5, 0, W, floorT, D, false, 'player');
-  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT, false, 'player');
+  addCollider(0, floorT * 0.5, 0, W, floorT, D, false, 'all');
+  addCollider(0, wallCenterY, -halfD + wallT * 0.5, innerW, innerH, wallT, false, 'all');
 
-  // Exterior cabinet body
+  // Exterior cabinet top + side walls (blocks standing players so you must crouch to enter)
   mergeStaticParts(
     track,
     group,
     [
-      makeBoxPart(0, H - wallT * 0.5, 0, W, wallT, D),
+      makeBoxPart(0, H - topT * 0.5, 0, W, topT, D),
       makeBoxPart(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D),
       makeBoxPart(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D),
     ],
     matBody,
   );
-  addCollider(0, H - wallT * 0.5, 0, W, wallT, D, false, 'player');
-  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
-  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'player');
+  addCollider(0, H - topT * 0.5, 0, W, topT, D, false, 'all');
+  addCollider(-halfW + wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'all');
+  addCollider(halfW - wallT * 0.5, wallCenterY, 0, wallT, innerH, D, false, 'all');
 
-  // Kitchen countertop slab + backsplash strip
+  // Subtle center divider strip between double doors (visual only? No, keep hollow wide interior
+  // so you can crouch left/right freely inside a double cabinet just like in Granny!)
+  // Countertop slab + backsplash strip (solid for player & items)
   mergeStaticParts(
     track,
     group,
@@ -90,106 +101,123 @@ export function buildHidingCabinet({
     ],
     materials.cabinetCounter,
   );
-  addCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05, false, 'player');
+  addCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05, false, 'all');
+  addCollider(0, H + counterH + 0.04, -halfD + 0.02, W + 0.06, 0.08, 0.04, false, 'item');
 
   const doorZ = halfD - doorT * 0.5;
-  const holeMinY = 0.54;
-  const holeMaxY = 0.65;
-  const holeH = holeMaxY - holeMinY;
-  const holeMidY = (holeMinY + holeMaxY) * 0.5;
+  const leafW = CABINET_DOOR_WIDTH;
+  const leafH = CABINET_DOOR_HEIGHT;
 
-  const buildDoorLeaf = (
-    pivotX: number,
-    leafDir: 1 | -1,
-    leafW: number,
-    holeCenterLocalX: number,
-    holeW: number,
-    knobLocalX: number,
-  ): THREE.Group => {
+  const buildCabinetDoor = (pivotX: number, leafDir: 1 | -1): void => {
     const pivot = new THREE.Group();
-    pivot.position.set(pivotX, 0, doorZ);
+    pivot.position.set(pivotX, floorT, doorZ);
     group.add(pivot);
 
     const cxLocal = leafDir * (leafW * 0.5);
-    const minX = Math.min(0, leafDir * leafW);
-    const maxX = Math.max(0, leafDir * leafW);
-    const holeMinX = holeCenterLocalX - holeW * 0.5;
-    const holeMaxX = holeCenterLocalX + holeW * 0.5;
-    const leftStileW = Math.max(0.03, holeMinX - minX);
-    const rightStileW = Math.max(0.03, maxX - holeMaxX);
+    const doorCenterX = pivotX + cxLocal;
+    const knobLocalX = leafDir * (leafW - 0.075);
 
-    mergeStaticParts(
+    // Solid normal cabinet door leaf (same 0.76m x 0.80m size on every cabinet, no peek hole)
+    const doorMesh = mergeStaticParts(
       track,
       pivot,
-      [
-        makeBoxPart(cxLocal, (floorT + holeMinY) * 0.5, 0, leafW, holeMinY - floorT, doorT),
-        makeBoxPart(cxLocal, (holeMaxY + (H - wallT)) * 0.5, 0, leafW, H - wallT - holeMaxY, doorT),
-        makeBoxPart(minX + leftStileW * 0.5, holeMidY, 0, leftStileW, holeH, doorT),
-        makeBoxPart(maxX - rightStileW * 0.5, holeMidY, 0, rightStileW, holeH, doorT),
-      ],
+      [makeBoxPart(cxLocal, leafH * 0.5, 0, leafW - 0.004, leafH - 0.004, doorT)],
       matDoor,
     );
 
-    mergeStaticParts(
+    const trimMesh = mergeStaticParts(
       track,
       pivot,
-      [makeBoxPart(cxLocal, 0.29, doorT * 0.5 + 0.005, leafW - 0.12, 0.34, 0.012)],
+      [
+        makeBoxPart(cxLocal, leafH * 0.5, doorT * 0.5 + 0.005, leafW - 0.14, leafH - 0.16, 0.012),
+        makeBoxPart(cxLocal, leafH * 0.5, -doorT * 0.5 - 0.005, leafW - 0.14, leafH - 0.16, 0.012),
+      ],
       materials.cabinetTrim,
     );
 
-    mergeStaticParts(
+    const handleMesh = mergeStaticParts(
       track,
       pivot,
-      [makeBoxPart(knobLocalX, 0.72, doorT * 0.5 + 0.02, 0.03, 0.09, 0.032)],
+      [
+        makeBoxPart(knobLocalX, leafH * 0.68, doorT * 0.5 + 0.02, 0.028, 0.11, 0.032),
+        makeBoxPart(knobLocalX, leafH * 0.68, -doorT * 0.5 - 0.02, 0.028, 0.11, 0.032),
+      ],
       materials.cabinetHardware,
     );
 
-    return pivot;
+    // Empty handle pivot so rigid vertical cabinet pulls don't rotate like door levers
+    const handlePivot = new THREE.Group();
+    pivot.add(handlePivot);
+
+    // Left-hinged leaf (leafDir=1) swings -PI/2 outward (+Z);
+    // Right-hinged leaf (leafDir=-1) swings +PI/2 outward (+Z).
+    const fixedOpenAngle = leafDir === 1 ? -Math.PI * 0.5 : Math.PI * 0.5;
+    const closedCollider = addCollider(
+      doorCenterX,
+      floorT + leafH * 0.5,
+      doorZ,
+      leafW,
+      leafH,
+      doorT,
+      false,
+      'all',
+    );
+    const openPosCollider = addCollider(
+      pivotX,
+      floorT + leafH * 0.5,
+      doorZ + leafW * 0.5,
+      doorT,
+      leafH,
+      leafW,
+      true,
+      'player',
+    );
+    const openNegCollider = addCollider(
+      pivotX,
+      floorT + leafH * 0.5,
+      doorZ - leafW * 0.5,
+      doorT,
+      leafH,
+      leafW,
+      true,
+      'player',
+    );
+
+    const worldCenterX = cx + doorCenterX * cosR + doorZ * sinR;
+    const worldCenterZ = cz - doorCenterX * sinR + doorZ * cosR;
+
+    if (doors) {
+      doors.push({
+        centerX: worldCenterX,
+        centerZ: worldCenterZ,
+        fwdX: sinR,
+        fwdZ: cosR,
+        doorPivot: pivot,
+        handlePivot,
+        openAngle: fixedOpenAngle,
+        fixedOpenAngle,
+        isCabinetDoor: true,
+        isOpen: false,
+        isAnimating: false,
+        isOpeningAnim: true,
+        animTime: 0,
+        fromAngle: 0,
+        toAngle: 0,
+        closedCollider,
+        openPosCollider,
+        openNegCollider,
+        pendingCollider: null,
+        interactMeshes: [doorMesh, trimMesh, handleMesh],
+      });
+    }
   };
 
-  let leftDoorPivot: THREE.Object3D;
-  let rightDoorPivot: THREE.Object3D | null = null;
-
   if (isDouble) {
-    const seamGap = 0.016;
-    const leafW = (innerW - seamGap) * 0.5;
-    leftDoorPivot = buildDoorLeaf(-halfW + wallT, 1, leafW, leafW - 0.11, 0.14, leafW - 0.06);
-    rightDoorPivot = buildDoorLeaf(halfW - wallT, -1, leafW, -leafW + 0.11, 0.14, -leafW + 0.06);
+    buildCabinetDoor(-innerW * 0.5, 1);
+    buildCabinetDoor(innerW * 0.5, -1);
   } else {
-    leftDoorPivot = buildDoorLeaf(-halfW + wallT, 1, innerW, innerW * 0.5, 0.34, innerW - 0.08);
+    buildCabinetDoor(-innerW * 0.5, 1);
   }
 
-  const doorCollider = addCollider(0, wallCenterY, doorZ, innerW, innerH, doorT, false, 'player');
-  // Item colliders: solid sealed cabinet base + exact countertop & backsplash geometry
-  addCollider(0, H * 0.5, 0, W, H, D, false, 'item');
-  addCollider(0, H + counterH * 0.5, 0.02, W + 0.06, counterH, D + 0.05, false, 'item');
-  addCollider(0, H + counterH + 0.04, -halfD + 0.02, W + 0.06, 0.08, 0.04, false, 'item');
-
-  // Invisible raycast use box covering cabinet body, countertop, doors, and peek slits
-  const hitMesh = attachInvisibleHitBox(
-    track,
-    group,
-    materials.hit,
-    W + 0.16,
-    H + counterH + 0.14,
-    D + 0.16,
-  );
   group.updateMatrixWorld(true);
-
-  cabinets.push({
-    variant,
-    centerX: cx,
-    centerZ: cz,
-    outX: sinR,
-    outZ: cosR,
-    intoYaw: rotY,
-    outYaw: rotY + Math.PI,
-    floorY: floorT,
-    frontAnchorDist: halfD + 1.02,
-    insideDist: 0.08,
-    leftDoorPivot,
-    rightDoorPivot,
-    interactMeshes: [hitMesh],
-    doorCollider,
-  });
 }

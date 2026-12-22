@@ -58,9 +58,14 @@ export class DoorHandler {
 
     const opening = !d.isOpen;
     if (opening) {
-      // Swing away from whichever side of the doorway the player is standing on
-      const relZ = (state.posX - d.centerX) * d.fwdX + (state.posZ - d.centerZ) * d.fwdZ;
-      d.openAngle = relZ >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      // Cabinet doors declare fixedOpenAngle so they always swing outward from the interior;
+      // room doors swing away from whichever side the player stands on.
+      if (d.fixedOpenAngle !== undefined) {
+        d.openAngle = d.fixedOpenAngle;
+      } else {
+        const relZ = (state.posX - d.centerX) * d.fwdX + (state.posZ - d.centerZ) * d.fwdZ;
+        d.openAngle = relZ >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      }
       d.fromAngle = 0;
       d.toAngle = d.openAngle;
     } else {
@@ -107,9 +112,11 @@ export class DoorHandler {
         d.handlePivot.rotation.z = 0;
 
         const targetCol = d.isOpen
-          ? d.openAngle >= 0
-            ? d.openNegCollider
-            : d.openPosCollider
+          ? d.fixedOpenAngle !== undefined
+            ? d.openPosCollider
+            : d.openAngle >= 0
+              ? d.openNegCollider
+              : d.openPosCollider
           : d.closedCollider;
 
         d.closedCollider.disabled = true;

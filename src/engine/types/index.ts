@@ -124,6 +124,8 @@ export interface SceneDoor {
   openNegCollider: ColliderBox;
   pendingCollider: ColliderBox | null;
   interactMeshes: THREE.Object3D[];
+  isCabinetDoor?: boolean;
+  fixedOpenAngle?: number;
 }
 
 export interface PickupGlowHandle {

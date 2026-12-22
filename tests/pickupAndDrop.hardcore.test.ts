@@ -425,18 +425,19 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
         assert.equal(rig.step(2, 1 / 60).hasHeldItem, true);
       };
       pickFromBed();
-      const cab = rig.built.cabinets[0];
-      rig.teleport(cab.centerX, 0, cab.centerZ + 0.95, cab.intoYaw, -0.45);
+      const cabDoor = rig.built.doors.find((d) => d.isCabinetDoor);
+      assert.ok(cabDoor, 'Expected openable cabinet door');
+      rig.teleport(cabDoor.centerX, 0, cabDoor.centerZ + 0.65, 0, -0.45);
       rig.step(2, 1 / 60);
       settleDrop();
       assert.ok(
-        Math.abs(item.centerY - 0.985) < 0.02,
-        `Item on cabinet countertop should rest at ~0.985, got y=${item.centerY}`,
+        Math.abs(item.centerY - 0.975) < 0.025,
+        `Item on cabinet countertop should rest at ~0.975, got y=${item.centerY}`,
       );
 
       {
         const camX = item.centerX;
-        const camZ = cab.centerZ + 0.95;
+        const camZ = cabDoor.centerZ + 0.65;
         const dx = item.centerX - camX;
         const dz = item.centerZ - camZ;
         const dy = item.centerY - CONTROLLER_CONSTANTS.STAND_EYE_HEIGHT;

@@ -91,7 +91,15 @@ registerSceneProp<Extract<BuiltInScenePropDescriptor, { type: 'locker' }>>(
 );
 registerSceneProp<Extract<BuiltInScenePropDescriptor, { type: 'cabinet' }>>(
   'cabinet',
-  (env, d) => buildHidingCabinet({ ...env, cx: d.cx, cz: d.cz, rotY: d.rotY, variant: d.variant }),
+  (env, d) =>
+    buildHidingCabinet({
+      ...env,
+      doors: env.doors,
+      cx: d.cx,
+      cz: d.cz,
+      rotY: d.rotY,
+      variant: d.variant,
+    }),
 );
 registerSceneProp<Extract<BuiltInScenePropDescriptor, { type: 'bed' }>>(
   'bed',
@@ -128,12 +136,12 @@ registerSceneProp<Extract<BuiltInScenePropDescriptor, { type: 'tableWithItem' }>
 /** Declarative default layout matching the original movement test arena 1:1. */
 export const DEFAULT_SCENE_LAYOUT: readonly BuiltInScenePropDescriptor[] = Object.freeze([
   { type: 'locker', cx: -3.2, cz: 2.2, rotY: 0 },
+  { type: 'door', cx: 0, cz: -4.0, rotY: 0 },
   { type: 'cabinet', cx: -6.2, cz: 2.2, rotY: 0, variant: 'single' },
   { type: 'cabinet', cx: -8.2, cz: 2.2, rotY: 0, variant: 'double' },
   { type: 'bed', cx: 3.4, cz: 2.3, rotY: 0 },
   { type: 'chest', cx: 2.6, cz: 5.2, rotY: 0 },
   { type: 'ladder', edgeX: 10.3, edgeZ: -1.6, topY: 3.36, rotY: -Math.PI * 0.5 },
-  { type: 'door', cx: 0, cz: -4.0, rotY: 0 },
   { type: 'metricWall', cx: 0, cz: 11.4, rotY: 0 },
   { type: 'tableWithItem', cx: -2.6, cz: 5.2, rotY: 0 },
 ]);

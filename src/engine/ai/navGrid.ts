@@ -247,6 +247,7 @@ export class EnemyNavGrid {
     // Pass 4: Guarantee crisp walkable portal corridors straight through every SceneDoor (layer 0)
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
+      if (d.isCabinetDoor) continue;
       const fx = d.fwdX;
       const fz = d.fwdZ;
       const sx = -fz;

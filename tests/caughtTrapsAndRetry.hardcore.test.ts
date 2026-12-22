@@ -122,7 +122,7 @@ describe('Hardcore Death/Retry, CaughtSequence & BearTrap Glitch Suite', () => {
       const rig = createFullSceneRig();
       try {
         const enemyMesh = buildEnemyMesh(rig.scene);
-        for (const spot of [rig.built.lockers[0], rig.built.cabinets[0], rig.built.chests[0]]) {
+        for (const spot of [rig.built.lockers[0], rig.built.chests[0]]) {
           assert.ok(spot, 'Expected hiding spot in scene');
         }
         const locker = rig.built.lockers[0];

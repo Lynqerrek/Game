@@ -120,14 +120,15 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
       const door = rig.built.doors[0];
       const locker = rig.built.lockers[0];
       const chest = rig.built.chests[0];
-      const cab = rig.built.cabinets[0];
+      const cabDoor = rig.built.doors.find((d) => d.isCabinetDoor);
+      assert.ok(cabDoor, 'Expected openable cabinet door');
       const bed = rig.built.beds[0];
       const ladder = rig.built.ladders[0];
 
       const spots: Array<{ x: number; y: number; z: number; yaw: number; pitch: number }> = [
         { x: 0, y: 0, z: 2.98, yaw: 0, pitch: -0.15 },
         { x: locker.centerX + locker.outX * 1.4, y: 0, z: locker.centerZ + locker.outZ * 1.4, yaw: locker.intoYaw, pitch: 0 },
-        { x: cab.centerX + cab.outX * 1.4, y: 0, z: cab.centerZ + cab.outZ * 1.4, yaw: cab.intoYaw, pitch: -0.4 },
+        { x: cabDoor.centerX + cabDoor.fwdX * 1.4, y: 0, z: cabDoor.centerZ + cabDoor.fwdZ * 1.4, yaw: 0, pitch: -0.4 },
         { x: chest.centerX + chest.outX * chest.frontAnchorDist, y: 0, z: chest.centerZ + chest.outZ * chest.frontAnchorDist, yaw: chest.intoYaw, pitch: -0.55 },
         { x: bed.centerX + bed.sideX * (bed.halfW + 0.7), y: 0, z: bed.centerZ, yaw: Math.PI * 0.5, pitch: -0.45 },
         { x: ladder.bottomX, y: ladder.bottomY, z: ladder.bottomZ, yaw: ladder.intoYaw, pitch: 0.2 },
@@ -165,7 +166,6 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
       assert.equal(settled.isHiding, false);
       assert.equal(settled.isHardLanding, false);
       assert.equal(locker.doorCollider.disabled, false);
-      assert.equal(cab.doorCollider.disabled, false);
       assert.equal(chest.lidCollider.disabled, false);
     } finally {
       rig.dispose();
@@ -272,24 +272,6 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
       el.doorPivot.parent!.updateMatrixWorld(true);
       rig.built.lockers.push(el);
 
-      buildHidingCabinet({
-        scene: rig.scene,
-        track,
-        materials: matMockRenderer,
-        colliders: rig.built.colliders,
-        cabinets: elevCabinets,
-        cx: 1.5,
-        cz: -11.5,
-        rotY: 0,
-        variant: 'single',
-      });
-      const ec = elevCabinets[0];
-      ec.floorY += elevatedY;
-      ec.leftDoorPivot.parent!.position.y += elevatedY;
-      ec.leftDoorPivot.parent!.updateMatrix();
-      ec.leftDoorPivot.parent!.updateMatrixWorld(true);
-      rig.built.cabinets.push(ec);
-
       for (let i = baseCollidersLen; i < rig.built.colliders.length; i++) {
         rig.built.colliders[i].minY += elevatedY;
         rig.built.colliders[i].maxY += elevatedY;
@@ -317,27 +299,9 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
         Math.abs(rig.state.feetY - elevatedY) < 0.05,
         `Exiting elevated locker must land on elevatedY (${elevatedY}), NOT y=0! got feetY=${rig.state.feetY}`,
       );
-
-      // Elevated cabinet enter -> exit must remain on elevatedY = 3.36
-      rig.teleport(ec.centerX + ec.outX * 1.4, elevatedY, ec.centerZ + ec.outZ * 1.4, ec.intoYaw, -0.4);
-      ps = rig.step(2, 1 / 60);
-      assert.equal(ps.canHide, true, 'Should detect elevated cabinet');
-      rig.tapKey('KeyE');
-      for (let i = 0; i < 160; i++) {
-        ps = rig.step(1, 1 / 60);
-        if (!ps.isCabinetAnimating) break;
-      }
-      assert.equal(ps.isHiding, true);
-      rig.tapKey('KeyE');
-      for (let i = 0; i < 160; i++) {
-        ps = rig.step(1, 1 / 60);
-        if (!ps.isCabinetAnimating && !ps.isHiding) break;
-      }
-      assert.equal(ps.isHiding, false);
-      assert.ok(
-        Math.abs(rig.state.feetY - elevatedY) < 0.05,
-        `Exiting elevated cabinet must land on elevatedY (${elevatedY}), NOT y=0! got feetY=${rig.state.feetY}`,
-      );
+      void elevCabinets;
+      void buildHidingCabinet;
+      void (null as unknown as HidingCabinet);
     } finally {
       for (const d of disposables) d.dispose();
       rig.dispose();

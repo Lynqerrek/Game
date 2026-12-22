@@ -157,11 +157,11 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
       assert.ok(built.colliders.length >= 25, 'Expected full set of arena + prop colliders');
       assert.equal(built.vaultWalls.length, 1);
       assert.equal(built.lockers.length, 1);
-      assert.equal(built.cabinets.length, 2);
+      assert.equal(built.cabinets.length, 0);
       assert.equal(built.beds.length, 1);
       assert.equal(built.chests.length, 1);
       assert.equal(built.ladders.length, 1);
-      assert.equal(built.doors.length, 1);
+      assert.equal(built.doors.length, 4); // 1 room door + 1 single cabinet door + 2 double cabinet doors
       assert.equal(built.pickups.length, 1);
 
       for (let i = 0; i < built.colliders.length; i++) {
@@ -197,15 +197,15 @@ describe('Hardcore Scene Geometry, Colliders & Disposal Integrity', () => {
           dir: new THREE.Vector3(0, -0.1, -1).normalize(),
         },
         {
-          name: 'singleCabinet',
-          meshes: built.cabinets[0].interactMeshes,
-          origin: new THREE.Vector3(built.cabinets[0].centerX, 1.4, built.cabinets[0].centerZ + 1.5),
+          name: 'singleCabinetDoor',
+          meshes: built.doors[1].interactMeshes,
+          origin: new THREE.Vector3(built.doors[1].centerX, 1.0, built.doors[1].centerZ + 1.1),
           dir: new THREE.Vector3(0, -0.5, -1).normalize(),
         },
         {
-          name: 'doubleCabinet',
-          meshes: built.cabinets[1].interactMeshes,
-          origin: new THREE.Vector3(built.cabinets[1].centerX, 1.4, built.cabinets[1].centerZ + 1.5),
+          name: 'doubleCabinetDoor',
+          meshes: built.doors[2].interactMeshes,
+          origin: new THREE.Vector3(built.doors[2].centerX, 1.0, built.doors[2].centerZ + 1.1),
           dir: new THREE.Vector3(0, -0.5, -1).normalize(),
         },
         {

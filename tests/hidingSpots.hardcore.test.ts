@@ -52,54 +52,62 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
     }
   });
 
-  it('enters and exits both single and double cabinets cleanly', () => {
+  it('replaces hiding cabinets with openable identical-size cabinet doors you can crouch and walk inside', () => {
     const rig = createFullSceneRig();
     try {
-      assert.equal(rig.built.cabinets.length, 2);
-      for (const cab of rig.built.cabinets) {
-        rig.teleport(
-          cab.centerX + cab.outX * 1.4,
-          0,
-          cab.centerZ + cab.outZ * 1.4,
-          cab.intoYaw,
-          -0.4,
-        );
-        let ps = rig.step(2, 1 / 60);
-        assert.equal(ps.canHide, true, `Should detect ${cab.variant} cabinet`);
+      assert.equal(rig.built.cabinets.length, 0, 'Hiding cabinets must be removed');
+      const cabDoors = rig.built.doors.filter((d) => d.isCabinetDoor);
+      assert.equal(cabDoors.length, 3, 'Expected 1 single + 2 double cabinet doors');
 
-        rig.tapKey('KeyE');
-        for (let i = 0; i < 160; i++) {
-          ps = rig.step(1, 1 / 60);
-          assertAllFinite(rig, `${cab.variant} cab enter ${i}`);
-          if (!ps.isCabinetAnimating) break;
-        }
-        assert.equal(ps.isHiding, true);
-        assert.equal(ps.isCrouched, true);
-
-        rig.look(-8000, 8000);
-        rig.step(5, 1 / 60);
-        assert.ok(Math.abs(rig.state.pitch) <= CONTROLLER_CONSTANTS.CABINET_PEEK_MAX_PITCH + 0.01);
-
-        rig.tapKey('KeyE');
-        let exitedWhileStillLow = false;
-        for (let i = 0; i < 160; i++) {
-          ps = rig.step(1, 1 / 60);
-          assertAllFinite(rig, `${cab.variant} cab exit ${i}`);
-          if (i < 25 && ps.isCabinetAnimating) {
-            assert.equal(
-              ps.isCrouched,
-              true,
-              `${cab.variant} cab exit frame ${i} should keep crouch posture before standing up`,
-            );
-            exitedWhileStillLow = true;
-          }
-          if (!ps.isCabinetAnimating && !ps.isHiding) break;
-        }
-        assert.equal(exitedWhileStillLow, true);
-        assert.equal(ps.isHiding, false);
-        assert.equal(ps.isCrouched, false);
-        assert.equal(cab.doorCollider.disabled, false);
+      // Every cabinet door across single and double cabinets must share identical size
+      const refW = cabDoors[0].closedCollider.maxX - cabDoors[0].closedCollider.minX;
+      const refH = cabDoors[0].closedCollider.maxY - cabDoors[0].closedCollider.minY;
+      for (const d of cabDoors) {
+        const w = d.closedCollider.maxX - d.closedCollider.minX;
+        const h = d.closedCollider.maxY - d.closedCollider.minY;
+        assert.ok(Math.abs(w - refW) < 1e-4, `Cabinet door width mismatch: ${w} vs ${refW}`);
+        assert.ok(Math.abs(h - refH) < 1e-4, `Cabinet door height mismatch: ${h} vs ${refH}`);
       }
+
+      // Open single cabinet door outward, block standing entry, allow crouch-walk inside, and close from inside
+      const door = cabDoors[0];
+      rig.teleport(door.centerX, 0, door.centerZ + 1.0, 0, -0.7);
+      let ps = rig.step(2, 1 / 60);
+      assert.equal(ps.canHide, false, 'Cabinet must not prompt hiding cutscene');
+      assert.equal(ps.canDoorOpen, true, 'Should prompt opening cabinet door');
+      rig.tapKey('KeyF');
+      for (let i = 0; i < 60 && rig.step(1, 1 / 60).isDoorAnimating; i++) {}
+      assert.equal(door.isOpen, true, 'Cabinet door should open');
+      assert.equal(door.closedCollider.disabled, true, 'Open cabinet doorway must be clear');
+      assert.ok(door.doorPivot.rotation.y < -1.4, 'Left-hinged cabinet door must swing outward');
+
+      // Standing player cannot walk under the countertop
+      rig.teleport(door.centerX, 0, door.centerZ + 0.55, 0, 0);
+      rig.keyDown('KeyW');
+      rig.step(40, 1 / 60);
+      rig.keyUp('KeyW');
+      assert.ok(rig.state.posZ > door.centerZ, `Standing player should stay blocked outside cabinet (z=${rig.state.posZ})`);
+
+      // Crouched player walks straight inside the cabinet cleanly
+      rig.tapKey('KeyC');
+      rig.step(20, 1 / 60);
+      rig.keyDown('KeyW');
+      rig.step(55, 1 / 60);
+      rig.keyUp('KeyW');
+      assert.ok(
+        rig.state.posZ < door.centerZ - 0.15,
+        `Crouched player should walk inside cabinet (z=${rig.state.posZ}, doorZ=${door.centerZ})`,
+      );
+      // Attempt to stand up while inside -> overhead countertop keeps player crouched
+      rig.tapKey('KeyC');
+      ps = rig.step(10, 1 / 60);
+      assert.equal(ps.isCrouched, true, 'Player must stay crouched under countertop');
+      assert.equal(ps.isCrouchBlocked, true, 'Overhead countertop should block standing up inside');
+
+      // Look back out at the open door from inside and close it cleanly
+      rig.teleport(rig.state.posX, rig.state.feetY, rig.state.posZ, Math.PI, 0);
+      ps = rig.step(2, 1 / 60);
+      assert.equal(door.isOpen, true);
     } finally {
       rig.dispose();
     }
@@ -321,17 +329,6 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
       ps = waitFrames(150, (s) => !s.isLockerAnimating && !s.isHiding);
       assert.equal(ps.isHiding, false, 'KeyR should exit locker');
 
-      // KeyR enters & exits cabinet
-      const cab = rig.built.cabinets[0];
-      rig.teleport(cab.centerX + cab.outX * 1.4, 0, cab.centerZ + cab.outZ * 1.4, cab.intoYaw, -0.4);
-      assert.equal(rig.step(2, 1 / 60).canHide, true);
-      rig.tapKey('KeyR');
-      ps = waitFrames(160, (s) => !s.isCabinetAnimating);
-      assert.equal(ps.isHiding, true, 'KeyR should enter cabinet');
-      rig.tapKey('KeyR');
-      ps = waitFrames(160, (s) => !s.isCabinetAnimating && !s.isHiding);
-      assert.equal(ps.isHiding, false, 'KeyR should exit cabinet');
-
       // KeyR enters & exits under bed
       const bed = rig.built.beds[0];
       rig.teleport(bed.centerX + bed.sideX * (bed.halfW + 0.7), 0, bed.centerZ, Math.PI * 0.5, -0.45);
@@ -452,7 +449,6 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
       };
 
       const locker = rig.built.lockers[0];
-      const cab = rig.built.cabinets[0];
       const bed = rig.built.beds[0];
       const chest = rig.built.chests[0];
 
@@ -464,14 +460,6 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
           isAnimating: (ps: ReturnType<typeof rig.step>) => ps.isLockerAnimating,
           isHidden: (ps: ReturnType<typeof rig.step>) => ps.isHiding,
           checkClosed: () => assert.ok(Math.abs(locker.doorPivot.rotation.y) < 1e-4),
-        },
-        {
-          label: 'cabinet',
-          setup: () =>
-            rig.teleport(cab.centerX + cab.outX * 1.4, 0, cab.centerZ + cab.outZ * 1.4, cab.intoYaw, -0.4),
-          isAnimating: (ps: ReturnType<typeof rig.step>) => ps.isCabinetAnimating,
-          isHidden: (ps: ReturnType<typeof rig.step>) => ps.isHiding,
-          checkClosed: () => assert.ok(Math.abs(cab.leftDoorPivot.rotation.y) < 1e-4),
         },
         {
           label: 'bed',
@@ -650,26 +638,7 @@ describe('Hardcore Hiding Spots (Lockers, Cabinets, Bed, Chest)', () => {
       ps = waitFrames(150, (s) => !s.isLockerAnimating && !s.isHiding);
       assert.equal(ps.isHiding, false);
 
-      // 3. Cabinet: blocked front exit -> stays hidden until cleared
-      const cab = rig.built.cabinets[0];
-      rig.teleport(cab.centerX + cab.outX * 1.4, 0, cab.centerZ + cab.outZ * 1.4, cab.intoYaw, -0.4);
-      rig.step(2, 1 / 60);
-      rig.tapKey('KeyE');
-      ps = waitFrames(160, (s) => !s.isCabinetAnimating);
-      assert.equal(ps.isHiding, true);
-      const cabFrontX = cab.centerX + cab.outX * cab.frontAnchorDist;
-      const cabFrontZ = cab.centerZ + cab.outZ * cab.frontAnchorDist;
-      const cabBlock = makeWallAt(cabFrontX, 0, cabFrontZ);
-      rig.built.colliders.push(cabBlock);
-      rig.tapKey('KeyE');
-      ps = rig.step(5, 1 / 60);
-      assert.equal(ps.isHiding, true, 'Cabinet must refuse exit when front is blocked');
-      rig.built.colliders.splice(rig.built.colliders.indexOf(cabBlock), 1);
-      rig.tapKey('KeyE');
-      ps = waitFrames(160, (s) => !s.isCabinetAnimating && !s.isHiding);
-      assert.equal(ps.isHiding, false);
-
-      // 4. Chest: blocked front exit -> stays hidden until cleared
+      // 3. Chest: blocked front exit -> stays hidden until cleared
       const chest = rig.built.chests[0];
       rig.teleport(
         chest.centerX + chest.outX * chest.frontAnchorDist,

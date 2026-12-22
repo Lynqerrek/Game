@@ -21,7 +21,7 @@ export function tryOpenDoorAhead(
   let openedAny = false;
   for (let i = 0; i < doors.length; i++) {
     const d = doors[i];
-    if (d.isOpen || d.isAnimating) continue;
+    if (d.isCabinetDoor || d.isOpen || d.isAnimating) continue;
 
     const dx = d.centerX - x;
     const dz = d.centerZ - z;
@@ -84,7 +84,7 @@ export function findClosedDoorAhead(
   let bestDistSq = maxDistSq;
   for (let i = 0; i < doors.length; i++) {
     const d = doors[i];
-    if (d.isOpen || d.isAnimating) continue;
+    if (d.isCabinetDoor || d.isOpen || d.isAnimating) continue;
 
     const dx = d.centerX - x;
     const dz = d.centerZ - z;

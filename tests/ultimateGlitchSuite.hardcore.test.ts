@@ -95,7 +95,6 @@ describe('Ultimate Glitch & Invariant Suite', () => {
     try {
       const locker = rig.built.lockers[0];
       const bed = rig.built.beds[0];
-      const cab = rig.built.cabinets[0];
       const chest = rig.built.chests[0];
       const item = rig.built.pickups[0];
 
@@ -189,26 +188,13 @@ describe('Ultimate Glitch & Invariant Suite', () => {
       rig.step(30, 1 / 60);
       assert.ok(Math.abs(rig.camera.zoom - 1) < 0.05, 'Squint zoom must restore after exiting bed');
 
-      // 5 consecutive panicked hide cycles on cabinet & chest verifying zero anchor drift & closed doors/lids
-      const baseCabCheck = () => {
-        assert.equal(cab.doorCollider.disabled, false);
-        assert.ok(Math.abs(cab.leftDoorPivot.rotation.y) < 1e-4);
-      };
+      // 5 consecutive panicked hide cycles on chest verifying zero anchor drift & closed lid
       const baseChestCheck = () => {
         assert.equal(chest.lidCollider.disabled, false);
         assert.ok(Math.abs(chest.lidPivot.rotation.x) < 1e-4);
       };
       for (let c = 0; c < 5; c++) {
         rig.controller.setChased(c % 2 === 0);
-        rig.teleport(cab.centerX + cab.outX * 1.4, 0, cab.centerZ + cab.outZ * 1.4, cab.intoYaw, -0.4);
-        rig.step(2, 1 / 60);
-        rig.tapKey('KeyE');
-        for (let i = 0; i < 160 && rig.step(1, 1 / 60).isCabinetAnimating; i++) {}
-        assert.equal(rig.lastPublicState.isHiding, true);
-        rig.tapKey('KeyE');
-        for (let i = 0; i < 160 && rig.step(1, 1 / 60).isCabinetAnimating; i++) {}
-        assert.equal(rig.lastPublicState.isHiding, false);
-        baseCabCheck();
 
         rig.teleport(chest.centerX + chest.outX * chest.frontAnchorDist, 0, chest.centerZ + chest.outZ * chest.frontAnchorDist, chest.intoYaw, -0.55);
         rig.step(2, 1 / 60);

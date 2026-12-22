@@ -768,6 +768,7 @@ export class StealthController {
       return;
     }
     const sys = this.systems;
+    if (this.state.isTrapped) return;
     if (isAnyScriptedActionAnimating(sys) || isInsideAnyHidingSpot(sys)) return;
     if (sys.vault.isVaulting || sys.ladder.isClimbing) return;
 

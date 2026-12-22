@@ -124,7 +124,7 @@ export const DEFAULT_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
   hide: 'E / F / R / Space · Hide',
   exitHide: 'E / F / R / W / Space · Exit',
   drop: 'Q to drop',
-  freeTrap: 'Click / E / F / Space · Spam to Remove',
+  freeTrap: 'Hold Click / E / F / Space',
 });
 
 export const DEFAULT_GAMEPAD_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
@@ -136,7 +136,7 @@ export const DEFAULT_GAMEPAD_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.fre
   hide: 'A / X / Y / RT · Hide',
   exitHide: 'A / X / Y / RT · Exit',
   drop: 'LB / RB to drop',
-  freeTrap: 'A / X / RT · Tap Rapidly to Remove',
+  freeTrap: 'Hold A / X / RT',
 });
 
 export interface DefaultAiConfig {

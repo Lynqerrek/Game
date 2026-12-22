@@ -59,11 +59,10 @@ const MIN_TRAP_SPACING = 2.4;
 const TRAP_TRIGGER_RADIUS = 0.42;
 const TRAP_ITEM_TRIGGER_RADIUS = 0.44;
 const TRAP_VERTICAL_TOLERANCE = 0.45;
-const TRAP_AUTO_RELEASE_SEC = 10.0;
 const JAW_CLOSED_ANGLE = 1.22;
-const ESCAPE_PER_TAP = 0.16; // ~7 rapid clicks/taps to pry free
-const ESCAPE_DECAY_DELAY = 0.25;
-const ESCAPE_DECAY_RATE = 0.14;
+const ESCAPE_HOLD_DURATION_SEC = 1.8; // hold steadily to pry jaws open like Granny
+const ESCAPE_DECAY_DELAY = 0.08;
+const ESCAPE_DECAY_RATE = 1.35;
 const TRAP_DESPAWN_UNTRIGGERED = 75; // despawn idle armed traps with smoke after 75s
 const TRAP_DESPAWN_AFTER_SPRING = 5.0; // despawn item-triggered traps shortly after snapping shut
 const TRAP_HIDE_START = 0.10; // let dense smoke blanket the model first
@@ -147,10 +146,11 @@ function buildStaticRustGeometry(): THREE.BufferGeometry {
 
 /**
  * Manages 3D iron bear traps placed by the AI.
- * Stepping on one silently roots the player. Spam click (or rapidly tap the
- * remove/interact key) from any angle to pry the jaws open—only struggling
- * alerts the AI. On release, thick billowing black smoke engulfs the model
- * and makes it disappear completely.
+ * Stepping on one snaps shut and alerts the AI while rooting the player.
+ * Look down at the trap so the prompt appears and hold the remove/interact
+ * control to steadily pry the jaws open without making additional sound.
+ * On release, thick billowing black smoke engulfs the model and makes it
+ * disappear completely.
  *
  * Uses batched geometries (7 draw calls per trap instead of 21) and pools
  * smoke layers + fade materials so trap despawns allocate zero GPU resources.
@@ -181,7 +181,6 @@ export class BearTrapManager {
   private activeTrap: BearTrapInstance | null = null;
   private escapeProgress = 0;
   private timeSinceLastTap = 10;
-  private trappedElapsed = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -260,13 +259,11 @@ export class BearTrapManager {
   }
 
   public getAutoReleaseRemainingSec(): number {
-    if (!this.activeTrap) return 0;
-    return Math.max(0, TRAP_AUTO_RELEASE_SEC - this.trappedElapsed);
+    return 0;
   }
 
   public getAutoReleaseProgress(): number {
-    if (!this.activeTrap) return 0;
-    return Math.min(1, Math.max(0, this.trappedElapsed / TRAP_AUTO_RELEASE_SEC));
+    return 0;
   }
 
   public isAnyAnimating(): boolean {
@@ -639,7 +636,7 @@ export class BearTrapManager {
 
   /**
    * Advances trap jaw animations, black smoke disappearance, player step-in
-   * collision, and spam-click removal progress (works from any look direction).
+   * collision, and hold-to-remove progress (caller gates input on prompt visibility).
    */
   public update(
     dt: number,
@@ -648,7 +645,7 @@ export class BearTrapManager {
     playerZ: number,
     isHidden: boolean,
     isVaultingOrClimbing: boolean,
-    removeTapCount: number,
+    removeInput: boolean | number,
   ): { snapped: TrapSnapEvent | null; struggled: TrapStruggleEvent | null; freed: boolean } {
     const safeDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.1) : 0;
     this.clock += safeDt;
@@ -733,28 +730,23 @@ export class BearTrapManager {
           this.activeTrap = t;
           this.escapeProgress = 0;
           this.timeSinceLastTap = 10;
-          this.trappedElapsed = 0;
           snapped = { snapped: true, x: t.x, y: t.y, z: t.z };
         }
       }
     }
 
+    const isHoldingRemove = typeof removeInput === 'boolean' ? removeInput : removeInput > 0;
     if (this.activeTrap) {
-      this.trappedElapsed += safeDt;
-      if (this.trappedElapsed >= TRAP_AUTO_RELEASE_SEC) {
-        // Hard 10-second safety release: always let the player go no matter what.
-        this.beginFadeAndRelease();
-        freed = true;
-      } else if (removeTapCount > 0) {
+      if (isHoldingRemove) {
         this.timeSinceLastTap = 0;
         struggled = {
           x: this.activeTrap.x,
           y: this.activeTrap.y,
           z: this.activeTrap.z,
         };
-        this.escapeProgress = Math.min(1, this.escapeProgress + removeTapCount * ESCAPE_PER_TAP);
-        // Visually jerk the jaws apart with each tap.
-        this.activeTrap.targetJawAngle = JAW_CLOSED_ANGLE * (1 - this.escapeProgress * 0.9);
+        this.escapeProgress = Math.min(1, this.escapeProgress + safeDt / ESCAPE_HOLD_DURATION_SEC);
+        // Smoothly pry the jaws apart while holding Remove.
+        this.activeTrap.targetJawAngle = JAW_CLOSED_ANGLE * (1 - this.escapeProgress * 0.92);
         if (this.escapeProgress >= 1) {
           this.beginFadeAndRelease();
           freed = true;
@@ -763,7 +755,7 @@ export class BearTrapManager {
         this.timeSinceLastTap += safeDt;
         if (this.timeSinceLastTap > ESCAPE_DECAY_DELAY && this.escapeProgress > 0) {
           this.escapeProgress = Math.max(0, this.escapeProgress - ESCAPE_DECAY_RATE * safeDt);
-          this.activeTrap.targetJawAngle = JAW_CLOSED_ANGLE * (1 - this.escapeProgress * 0.9);
+          this.activeTrap.targetJawAngle = JAW_CLOSED_ANGLE * (1 - this.escapeProgress * 0.92);
         }
       }
     }
@@ -776,7 +768,6 @@ export class BearTrapManager {
     this.activeTrap = null;
     this.escapeProgress = 0;
     this.timeSinceLastTap = 10;
-    this.trappedElapsed = 0;
     if (active) {
       this.beginTrapFade(active);
     }
@@ -820,7 +811,6 @@ export class BearTrapManager {
     this.activeTrap = null;
     this.escapeProgress = 0;
     this.timeSinceLastTap = 10;
-    this.trappedElapsed = 0;
     for (let i = 0; i < this.sharedGeos.length; i++) {
       this.sharedGeos[i].dispose();
     }

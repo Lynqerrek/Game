@@ -280,9 +280,8 @@ export function createWorldEngine(
   let lastAiGazeYaw = enemyAI.getPosition().yaw;
   let prevPlayerX = controller.getPlayerPose().posX;
   let prevPlayerZ = controller.getPlayerPose().posZ;
-  let pendingTrapTaps = 0;
-  let prevTrapPadPressed = false;
-  let trapNoiseCooldown = 0;
+  const heldTrapKeys = new Set<string>();
+  let isTrapMouseHeld = false;
   let aiShakeClock = 0;
   let aiShakeIntensity = 0;
   let chaseDarkIntensity = 0;
@@ -310,26 +309,39 @@ export function createWorldEngine(
   }> = [];
 
   const onTrapEscapeKeyDown = (e: KeyboardEvent) => {
-    if (e.repeat) return;
     if (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space') {
-      if (trapManager.isPlayerTrapped()) {
-        pendingTrapTaps++;
-      }
+      heldTrapKeys.add(e.code);
     }
+  };
+  const onTrapEscapeKeyUp = (e: KeyboardEvent) => {
+    heldTrapKeys.delete(e.code);
   };
   const onTrapEscapeMouseDown = (e: MouseEvent) => {
     if (e.button !== 0) return;
     if (e.target instanceof Element && e.target.closest('button')) return;
-    if (trapManager.isPlayerTrapped()) {
-      pendingTrapTaps++;
+    isTrapMouseHeld = true;
+  };
+  const onTrapEscapeMouseUp = (e: MouseEvent) => {
+    if (e.button === 0) {
+      isTrapMouseHeld = false;
     }
   };
   const onTrapEscapeBlur = () => {
-    pendingTrapTaps = 0;
+    heldTrapKeys.clear();
+    isTrapMouseHeld = false;
+  };
+  const onTrapEscapeVisibility = () => {
+    if (document.visibilityState === 'hidden') {
+      onTrapEscapeBlur();
+    }
   };
   window.addEventListener('keydown', onTrapEscapeKeyDown);
+  window.addEventListener('keyup', onTrapEscapeKeyUp);
   window.addEventListener('mousedown', onTrapEscapeMouseDown);
+  window.addEventListener('mouseup', onTrapEscapeMouseUp);
+  window.addEventListener('pointercancel', onTrapEscapeBlur);
   window.addEventListener('blur', onTrapEscapeBlur);
+  document.addEventListener('visibilitychange', onTrapEscapeVisibility);
 
   const emitAiChange = (
     enabled: boolean,
@@ -475,7 +487,8 @@ export function createWorldEngine(
         prevState.trapEscapeProgress = 0;
         prevState.trapAutoReleaseRemainingSec = 0;
         prevState.trapAutoReleaseProgress = 0;
-        pendingTrapTaps = 0;
+        heldTrapKeys.clear();
+        isTrapMouseHeld = false;
         controller.setTrapped(false);
         onStateChange({ ...prevState });
       }
@@ -597,10 +610,11 @@ export function createWorldEngine(
       }
     }
 
-    // Spam-click (or rapidly tap E / F / Space / gamepad button) from any angle to pry open.
-    trapNoiseCooldown = Math.max(0, trapNoiseCooldown - Math.min(Math.max(dt, 0), 0.1));
-    let removeTapCount = 0;
-    if (trapManager.isPlayerTrapped()) {
+    // Hold Click / E / F / Space / gamepad button ONLY while looking at the trap (prompt visible).
+    const canRemoveTrapNow =
+      trapManager.isPlayerTrapped() && trapManager.isLookingAtActiveTrap(camera);
+    let isHoldingRemove = false;
+    if (canRemoveTrapNow) {
       let padPressedNow = false;
       if (typeof navigator.getGamepads === 'function') {
         const pads = navigator.getGamepads();
@@ -613,17 +627,10 @@ export function createWorldEngine(
           }
         }
       }
-      removeTapCount = pendingTrapTaps;
-      if (padPressedNow && !prevTrapPadPressed) {
-        removeTapCount++;
-      }
-      prevTrapPadPressed = padPressedNow;
-    } else {
-      prevTrapPadPressed = false;
+      isHoldingRemove = heldTrapKeys.size > 0 || isTrapMouseHeld || padPressedNow;
     }
-    pendingTrapTaps = 0;
 
-    // Update placed bear traps & emit sound ONLY when the player tries to remove it
+    // Update placed bear traps & emit sound when trapped (freeing yourself is silent).
     const trapRes = trapManager.update(
       dt,
       playerPose.posX,
@@ -631,29 +638,24 @@ export function createWorldEngine(
       playerPose.posZ,
       playerPose.isHidden,
       state.isVaulting || state.isClimbing,
-      removeTapCount,
+      isHoldingRemove,
     );
-    if (trapRes.struggled && trapNoiseCooldown <= 0) {
-      trapNoiseCooldown = 1.0;
-      emitNoise(trapRes.struggled.x, trapRes.struggled.z, {
-        y: trapRes.struggled.y,
+    if (trapRes.snapped) {
+      controller.setTrapped(true);
+      controller.triggerTrapSnap();
+      enemyAI.recordTrapSnap();
+      emitNoise(trapRes.snapped.x, trapRes.snapped.z, {
+        y: trapRes.snapped.y,
         radius: 34.0,
         loudness: 1.0,
         kind: 'custom',
         skipEscalation: true,
       });
-    }
-    if (trapRes.snapped) {
-      controller.setTrapped(true);
-      controller.triggerTrapSnap();
-      enemyAI.recordTrapSnap();
       state.isTrapped = true;
       state.canRemoveTrap = trapManager.isLookingAtActiveTrap(camera);
       state.trapEscapeProgress = 0;
-      state.trapAutoReleaseRemainingSec = Math.ceil(trapManager.getAutoReleaseRemainingSec());
+      state.trapAutoReleaseRemainingSec = 0;
       state.trapAutoReleaseProgress = 0;
-      trapNoiseCooldown = 0;
-      // Silent on snap: AI only hears the trap when the player tries to remove it.
     } else if (trapRes.freed) {
       controller.setTrapped(false);
       state.isTrapped = false;
@@ -665,8 +667,8 @@ export function createWorldEngine(
       state.isTrapped = true;
       state.canRemoveTrap = trapManager.isLookingAtActiveTrap(camera);
       state.trapEscapeProgress = trapManager.getEscapeProgress();
-      state.trapAutoReleaseRemainingSec = Math.ceil(trapManager.getAutoReleaseRemainingSec());
-      state.trapAutoReleaseProgress = Math.round(trapManager.getAutoReleaseProgress() * 40) / 40;
+      state.trapAutoReleaseRemainingSec = 0;
+      state.trapAutoReleaseProgress = 0;
     } else {
       state.canRemoveTrap = false;
       state.trapEscapeProgress = 0;
@@ -1014,7 +1016,8 @@ export function createWorldEngine(
       state.trapEscapeProgress = 0;
       state.trapAutoReleaseRemainingSec = 0;
       state.trapAutoReleaseProgress = 0;
-      pendingTrapTaps = 0;
+      heldTrapKeys.clear();
+      isTrapMouseHeld = false;
       controller.setTrapped(false);
     }
 
@@ -1244,9 +1247,14 @@ export function createWorldEngine(
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('keydown', onTrapEscapeKeyDown);
+      window.removeEventListener('keyup', onTrapEscapeKeyUp);
       window.removeEventListener('mousedown', onTrapEscapeMouseDown);
+      window.removeEventListener('mouseup', onTrapEscapeMouseUp);
+      window.removeEventListener('pointercancel', onTrapEscapeBlur);
       window.removeEventListener('blur', onTrapEscapeBlur);
-      pendingTrapTaps = 0;
+      document.removeEventListener('visibilitychange', onTrapEscapeVisibility);
+      heldTrapKeys.clear();
+      isTrapMouseHeld = false;
       trapManager.dispose();
       controller.dispose();
       enemyMesh.dispose();

@@ -192,7 +192,11 @@ export function stepFreeLocomotion(
     s.feetY - probeGroundYAt(s.posX, s.feetY, s.posZ, nearbyColliders) <=
       CONTROLLER_CONSTANTS.STEP_OFFSET;
 
-  if (nearbyColliders.length > 0 || edgeBrakeActive) {
+  if (s.isTrapped) {
+    // Fully lock player horizontal position so neither input, doors, nor collisions can shift them.
+    s.velX = 0;
+    s.velZ = 0;
+  } else if (nearbyColliders.length > 0 || edgeBrakeActive) {
     const moveDistSq = moveDx * moveDx + moveDz * moveDz;
     const steps = moveDistSq > 0.0064 ? Math.min(4, Math.ceil(Math.sqrt(moveDistSq) / 0.08)) : 1;
     const stepDx = moveDx / steps;
@@ -220,7 +224,9 @@ export function stepFreeLocomotion(
     s.posZ += moveDz;
   }
 
-  door.resolveSoftPush(dt, doors, s, nearbyColliders);
+  if (!s.isTrapped) {
+    door.resolveSoftPush(dt, doors, s, nearbyColliders);
+  }
 
   const actualDx = s.posX - prevPosX;
   const actualDz = s.posZ - prevPosZ;
@@ -235,8 +241,8 @@ export function stepFreeLocomotion(
     s,
     camera,
     effectiveCrouch,
-    inX,
-    backWeight,
+    s.isTrapped ? 0 : inX,
+    s.isTrapped ? 0 : backWeight,
     horizSpeed,
     maxSpeed,
     d15,

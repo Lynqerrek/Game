@@ -112,11 +112,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({
   const trapProgress = state.isTrapped
     ? Math.min(1, Math.max(0, state.trapEscapeProgress ?? 0))
     : 0;
-  const trapAutoProgress = state.isTrapped
-    ? Math.min(1, Math.max(0, state.trapAutoReleaseProgress ?? 0))
-    : 0;
-  const showTrapBar = state.isTrapped && trapProgress > 0;
-  const showTrapAutoFree = Boolean(state.isTrapped && (state.trapAutoReleaseRemainingSec ?? 0) > 0);
+  const isTrapPrompt = action?.kind === 'trap';
   const isAnimatingHide =
     state.isLockerAnimating ||
     state.isCabinetAnimating ||
@@ -182,46 +178,77 @@ export const ReticleOverlay = memo(function ReticleOverlay({
       {/* Simple center dot cursor with outline */}
       <div className="pointer-events-none fixed inset-0 z-20" aria-hidden="false">
         <div
-          className="fixed left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/90 transition-colors duration-200"
+          className={`fixed left-1/2 top-1/2 z-30 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/90 transition-opacity duration-150 ${
+            isTrapPrompt ? 'opacity-80' : 'opacity-100'
+          }`}
           style={{ backgroundColor: reticleColor }}
           aria-hidden="true"
         />
 
-        <div className="fixed left-1/2 top-[calc(50%+min(2.9vh,2.3vw))] flex -translate-x-1/2 flex-col items-center">
-          {/* Contextual action prompt + minimalist glyph */}
-          {action && (
+        {isTrapPrompt && action ? (
+          <div className="hud-prompt-in fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2">
+            {/* Granny-style black oval with glowing crimson double border */}
             <div
-              key={action.label}
-              className="font-fell-sc readable-center-text hud-prompt-in mt-[min(0.35vh,0.28vw)] flex items-center gap-[min(0.85vh,0.68vw)] whitespace-nowrap text-[min(2.6vh,2.08vw)] leading-none tracking-wide"
+              className="relative flex h-[min(14.8vh,11.8vw)] w-[min(22.5vh,18vw)] flex-col items-center justify-center rounded-[50%] border-[3.5px] border-[#ff1010] bg-black px-[min(2vh,1.6vw)] text-center transition-shadow duration-150"
+              style={{
+                boxShadow:
+                  trapProgress > 0
+                    ? '0 0 0 2px #8f0000, 0 0 18px rgba(255, 20, 20, 0.55), inset 0 0 10px rgba(255, 16, 16, 0.22)'
+                    : '0 0 0 2px #8f0000, 0 0 12px rgba(255, 0, 0, 0.3), inset 0 0 8px rgba(180, 0, 0, 0.18)',
+              }}
             >
-              <ActionGlyph kind={action.kind} color={reticleColor} />
-              <span>{action.label}</span>
-            </div>
-          )}
+              <span className="font-fell-sc select-none text-[min(3.5vh,2.8vw)] leading-[1.12] tracking-[0.04em] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                Hold to
+              </span>
+              <span className="font-fell-sc select-none text-[min(3.5vh,2.8vw)] leading-[1.12] tracking-[0.04em] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                Remove
+              </span>
 
-          {/* Trap struggle progress hairline bar */}
-          {showTrapBar && (
-            <div className="hud-prompt-in mt-[min(0.9vh,0.72vw)] h-[min(0.55vh,0.44vw)] w-[min(20vh,16vw)] overflow-hidden rounded-[1px] bg-black/75 ring-1 ring-white/15">
-              <div
-                className="h-full bg-[#f4baba] transition-[width] duration-100 ease-out"
-                style={{
-                  width: `${Math.round(trapProgress * 100)}%`,
-                  boxShadow: '0 0 6px rgba(244, 186, 186, 0.5)',
-                }}
-              />
-            </div>
-          )}
+              {/* Hold-to-remove completion bar & hint anchored below oval rim */}
+              <div className="absolute left-1/2 top-full mt-[min(1.25vh,1vw)] flex -translate-x-1/2 flex-col items-center">
+                <div
+                  className="h-[min(1.15vh,0.92vw)] w-[min(19.5vh,15.6vw)] overflow-hidden rounded-full border-[1.5px] border-[#ff1414] bg-black/95"
+                  style={{
+                    boxShadow: '0 0 0 1px rgba(120,0,0,0.8), 0 0 10px rgba(0,0,0,0.85)',
+                  }}
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(trapProgress * 100)}
+                  aria-label="Remove bear trap progress"
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#b80000] via-[#ff1a1a] to-[#ff4d4d]"
+                    style={{
+                      width: `${(trapProgress * 100).toFixed(1)}%`,
+                      boxShadow: trapProgress > 0 ? '0 0 8px rgba(255, 42, 42, 0.7)' : 'none',
+                    }}
+                  />
+                </div>
 
-          {/* Trap auto-release thin hairline countdown */}
-          {showTrapAutoFree && (
-            <div className="hud-prompt-in mt-[min(0.6vh,0.48vw)] h-[min(0.28vh,0.22vw)] w-[min(15vh,12vw)] overflow-hidden rounded-[1px] bg-black/75 ring-1 ring-white/12">
-              <div
-                className="h-full bg-white/75 transition-[width] duration-250 ease-linear"
-                style={{ width: `${Math.round((1 - trapAutoProgress) * 100)}%` }}
-              />
+                {/* Key/button hint below completion bar */}
+                <div
+                  className={`font-fell-sc mt-[min(0.75vh,0.6vw)] whitespace-nowrap text-[min(1.75vh,1.4vw)] leading-none tracking-wider text-white/85 ${SHADOW_TEXT}`}
+                >
+                  {action.label}
+                </div>
+              </div>
             </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="fixed left-1/2 top-[calc(50%+min(2.9vh,2.3vw))] flex -translate-x-1/2 flex-col items-center">
+            {/* Contextual action prompt + minimalist glyph */}
+            {action && (
+              <div
+                key={action.label}
+                className="font-fell-sc readable-center-text hud-prompt-in mt-[min(0.35vh,0.28vw)] flex items-center gap-[min(0.85vh,0.68vw)] whitespace-nowrap text-[min(2.6vh,2.08vw)] leading-none tracking-wide"
+              >
+                <ActionGlyph kind={action.kind} color={reticleColor} />
+                <span>{action.label}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {showExitPrompt && (

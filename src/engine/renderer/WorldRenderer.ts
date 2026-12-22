@@ -91,6 +91,7 @@ export interface AiHudState {
   stunRemainingSec?: number;
   blindRemainingSec?: number;
   isCursedRaged?: boolean;
+  aimingAtEnemy?: boolean;
 }
 
 export interface WorldEngineOptions {
@@ -262,6 +263,7 @@ export function createWorldEngine(
   let prevStunCeil = 0;
   let prevBlindCeil = 0;
   let prevIsCursedRaged = false;
+  let prevAimingAtEnemy = false;
   let sprayCooldownTimer = 0;
   let sprayStreamTimer = 0;
   let sprayNoiseTimer = 0;
@@ -309,6 +311,10 @@ export function createWorldEngine(
   let isTrapMouseHeld = false;
   let aiShakeClock = 0;
   let aiShakeIntensity = 0;
+  let bloodFloatClock = 0;
+  let bloodFloatIntensity = 0;
+  let bloodFloatHoldTimer = 0;
+  let bloodFloatFadeRate = 0.36;
   let chaseDarkIntensity = 0;
   let lastAppliedDarkOpacity = -1;
   const chaseDarkOverlay = document.createElement('div');
@@ -444,8 +450,127 @@ export function createWorldEngine(
   };
   const SHOTGUN_RANGE = 11.0;
   const SHOTGUN_HIT_RADIUS = 0.28;
-  const SHOTGUN_STUN_SEC = 45.0;
+  const SHOTGUN_STUN_SEC = 30.0;
+  const SHOTGUN_EYE_BLIND_SEC = 5.0;
+  const SHOTGUN_EYE_BLIND_RADIUS = 0.16;
   const SHOTGUN_COOLDOWN_SEC = 0.65;
+
+  const testShotgunEnemyHit = (
+    camX: number,
+    camY: number,
+    camZ: number,
+    dx: number,
+    dy: number,
+    dz: number,
+  ): { dist: number; x: number; y: number; z: number } | null => {
+    if (!enemyAI.isEnabled() || enemyAI.isGhostMode()) return null;
+    const enemyPos = enemyAI.getPosition();
+    const ox = camX - enemyPos.x;
+    const oy = camY;
+    const oz = camZ - enemyPos.z;
+    const minY = enemyPos.y + 0.05;
+    const maxY = enemyPos.y + enemyAI.getHeight();
+    const rSq = SHOTGUN_HIT_RADIUS * SHOTGUN_HIT_RADIUS;
+
+    const a = dx * dx + dz * dz;
+    let tEnter = 0;
+    let tExit = SHOTGUN_RANGE;
+    let hitsCylinder = false;
+
+    if (a < 1e-6) {
+      hitsCylinder = ox * ox + oz * oz <= rSq;
+    } else {
+      const b = 2 * (ox * dx + oz * dz);
+      const c = ox * ox + oz * oz - rSq;
+      const disc = b * b - 4 * a * c;
+      if (disc >= 0) {
+        const sqrtDisc = Math.sqrt(disc);
+        const t0 = (-b - sqrtDisc) / (2 * a);
+        const t1 = (-b + sqrtDisc) / (2 * a);
+        // Only hit targets in front of the reticle (if overlapping radius, require aiming toward center)
+        if (t0 >= 0 || b < 0) {
+          tEnter = Math.max(0, t0);
+          tExit = Math.min(SHOTGUN_RANGE, t1);
+          hitsCylinder = tEnter <= tExit;
+        }
+      }
+    }
+
+    if (hitsCylinder) {
+      if (Math.abs(dy) < 1e-6) {
+        if (oy < minY || oy > maxY) hitsCylinder = false;
+      } else {
+        const ty0 = (minY - oy) / dy;
+        const ty1 = (maxY - oy) / dy;
+        tEnter = Math.max(tEnter, Math.min(ty0, ty1));
+        tExit = Math.min(tExit, Math.max(ty0, ty1));
+        hitsCylinder = tEnter <= tExit;
+      }
+    }
+
+    if (!hitsCylinder) return null;
+    const hitX = camX + dx * tEnter;
+    const hitY = camY + dy * tEnter;
+    const hitZ = camZ + dz * tEnter;
+    const clearLos = hasLineOfSight3D(
+      camX,
+      camY,
+      camZ,
+      hitX,
+      hitY,
+      hitZ,
+      built.colliders,
+      sprayLosScratch,
+    );
+    return clearLos ? { dist: tEnter, x: hitX, y: hitY, z: hitZ } : null;
+  };
+
+  const canPepperSprayHitAim = (feetY: number): boolean => {
+    if (!enemyAI.isEnabled() || enemyAI.isGhostMode()) return false;
+    camera.getWorldDirection(sprayForwardVec).normalize();
+    const enemyPos = enemyAI.getPosition();
+    const targetX = enemyPos.x;
+    const targetZ = enemyPos.z;
+    const chestY = enemyPos.y + Math.min(1.05, enemyAI.getHeight() * 0.65);
+    const headY = enemyPos.y + Math.min(1.44, enemyAI.getHeight() * 0.87);
+    const vertGap = Math.abs(enemyPos.y - feetY);
+    const dx = targetX - camera.position.x;
+    const dz = targetZ - camera.position.z;
+    const horizDist = Math.hypot(dx, dz);
+    if (horizDist > PEPPER_SPRAY_RANGE || vertGap > 1.5) return false;
+
+    const dyChest = chestY - camera.position.y;
+    const distChest = Math.hypot(horizDist, dyChest);
+    const dotChest =
+      distChest > 1e-4
+        ? (dx * sprayForwardVec.x + dyChest * sprayForwardVec.y + dz * sprayForwardVec.z) / distChest
+        : 1;
+    const dyHead = headY - camera.position.y;
+    const distHead = Math.hypot(horizDist, dyHead);
+    const dotHead =
+      distHead > 1e-4
+        ? (dx * sprayForwardVec.x + dyHead * sprayForwardVec.y + dz * sprayForwardVec.z) / distHead
+        : 1;
+
+    const chestValid = distChest <= PEPPER_SPRAY_RANGE && dotChest >= PEPPER_SPRAY_COS_HALF_ANGLE;
+    const headValid = distHead <= PEPPER_SPRAY_RANGE && dotHead >= PEPPER_SPRAY_COS_HALF_ANGLE;
+    let bestTargetY: number | null = null;
+    if (chestValid && headValid) bestTargetY = dotHead >= dotChest ? headY : chestY;
+    else if (headValid) bestTargetY = headY;
+    else if (chestValid) bestTargetY = chestY;
+    if (bestTargetY === null) return false;
+
+    return hasLineOfSight3D(
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+      targetX,
+      bestTargetY,
+      targetZ,
+      built.colliders,
+      sprayLosScratch,
+    );
+  };
 
   const tryFireShotgun = (): boolean => {
     if (disposed || caughtSeq.active || shotgunCooldownTimer > 0) return false;
@@ -471,73 +596,40 @@ export function createWorldEngine(
     let hitEnemy = false;
     let maxItemDist = SHOTGUN_RANGE;
 
-    if (enemyAI.isEnabled() && !enemyAI.isGhostMode()) {
+    const enemyHit = testShotgunEnemyHit(camX, camY, camZ, dx, dy, dz);
+    if (enemyHit) {
+      shotgunFx.triggerImpact(enemyHit.x, enemyHit.y, enemyHit.z);
       const enemyPos = enemyAI.getPosition();
-      const ox = camX - enemyPos.x;
-      const oy = camY;
-      const oz = camZ - enemyPos.z;
-      const minY = enemyPos.y + 0.05;
-      const maxY = enemyPos.y + enemyAI.getHeight();
-      const rSq = SHOTGUN_HIT_RADIUS * SHOTGUN_HIT_RADIUS;
+      const enemyYaw = enemyMesh.root.rotation.y;
+      const eFwdX = Math.sin(enemyYaw);
+      const eFwdZ = Math.cos(enemyYaw);
+      const eRightX = Math.cos(enemyYaw);
+      const eRightZ = -Math.sin(enemyYaw);
+      // Matches eyesGroup (0, 1.44, 0.242) + eyeMount (±0.098, 0, -0.008) in enemyMesh.ts
+      const eyeY = enemyPos.y + 1.44;
+      const eyeFwd = 0.234;
+      const eyeSide = 0.098;
+      const leftEyeX = enemyPos.x + eFwdX * eyeFwd - eRightX * eyeSide;
+      const leftEyeZ = enemyPos.z + eFwdZ * eyeFwd - eRightZ * eyeSide;
+      const rightEyeX = enemyPos.x + eFwdX * eyeFwd + eRightX * eyeSide;
+      const rightEyeZ = enemyPos.z + eFwdZ * eyeFwd + eRightZ * eyeSide;
+      const eyeRSq = SHOTGUN_EYE_BLIND_RADIUS * SHOTGUN_EYE_BLIND_RADIUS;
+      const hitNearLeftEye =
+        (enemyHit.x - leftEyeX) * (enemyHit.x - leftEyeX) +
+          (enemyHit.y - eyeY) * (enemyHit.y - eyeY) +
+          (enemyHit.z - leftEyeZ) * (enemyHit.z - leftEyeZ) <=
+        eyeRSq;
+      const hitNearRightEye =
+        (enemyHit.x - rightEyeX) * (enemyHit.x - rightEyeX) +
+          (enemyHit.y - eyeY) * (enemyHit.y - eyeY) +
+          (enemyHit.z - rightEyeZ) * (enemyHit.z - rightEyeZ) <=
+        eyeRSq;
+      const blindSec = hitNearLeftEye || hitNearRightEye ? SHOTGUN_EYE_BLIND_SEC : 0;
 
-      const a = dx * dx + dz * dz;
-      let tEnter = 0;
-      let tExit = SHOTGUN_RANGE;
-      let hitsCylinder = false;
-
-      if (a < 1e-6) {
-        hitsCylinder = ox * ox + oz * oz <= rSq;
-      } else {
-        const b = 2 * (ox * dx + oz * dz);
-        const c = ox * ox + oz * oz - rSq;
-        const disc = b * b - 4 * a * c;
-        if (disc >= 0) {
-          const sqrtDisc = Math.sqrt(disc);
-          const t0 = (-b - sqrtDisc) / (2 * a);
-          const t1 = (-b + sqrtDisc) / (2 * a);
-          // Only hit targets in front of the reticle (if overlapping radius, require aiming toward center)
-          if (t0 >= 0 || b < 0) {
-            tEnter = Math.max(0, t0);
-            tExit = Math.min(SHOTGUN_RANGE, t1);
-            hitsCylinder = tEnter <= tExit;
-          }
-        }
-      }
-
-      if (hitsCylinder) {
-        if (Math.abs(dy) < 1e-6) {
-          if (oy < minY || oy > maxY) hitsCylinder = false;
-        } else {
-          const ty0 = (minY - oy) / dy;
-          const ty1 = (maxY - oy) / dy;
-          tEnter = Math.max(tEnter, Math.min(ty0, ty1));
-          tExit = Math.min(tExit, Math.max(ty0, ty1));
-          hitsCylinder = tEnter <= tExit;
-        }
-      }
-
-      if (hitsCylinder) {
-        const hitX = camX + dx * tEnter;
-        const hitY = camY + dy * tEnter;
-        const hitZ = camZ + dz * tEnter;
-        const clearLos = hasLineOfSight3D(
-          camX,
-          camY,
-          camZ,
-          hitX,
-          hitY,
-          hitZ,
-          built.colliders,
-          sprayLosScratch,
-        );
-        if (clearLos) {
-          shotgunFx.triggerImpact(hitX, hitY, hitZ);
-          enemyAI.applyPepperSpray?.(SHOTGUN_STUN_SEC, 0);
-          hideCheck.clearActiveCheck();
-          hitEnemy = true;
-          maxItemDist = tEnter;
-        }
-      }
+      enemyAI.applyPepperSpray?.(SHOTGUN_STUN_SEC, blindSec);
+      hideCheck.clearActiveCheck();
+      hitEnemy = true;
+      maxItemDist = enemyHit.dist;
     }
 
     // Check world pickup items along the shot ray and flick the closest unobstructed one
@@ -653,6 +745,7 @@ export function createWorldEngine(
   controller.setOnUseItem(tryUseHeldItem);
   const savedCamPos = new THREE.Vector3();
   const savedCamQuat = new THREE.Quaternion();
+  let savedCamFov = CONTROLLER_CONSTANTS.FOV;
   const shakeOffsetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const shakeOffsetQuat = new THREE.Quaternion();
   const shakeRightVec = new THREE.Vector3();
@@ -719,6 +812,7 @@ export function createWorldEngine(
     stunRemainingSec = 0,
     blindRemainingSec = 0,
     isCursedRaged = prevIsCursedRaged,
+    aimingAtEnemy = prevAimingAtEnemy,
   ) => {
     const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.008;
     const stunCeil = isStunned ? Math.ceil(stunRemainingSec) : 0;
@@ -738,7 +832,8 @@ export function createWorldEngine(
       isBlinded === prevIsBlinded &&
       stunCeil === prevStunCeil &&
       blindCeil === prevBlindCeil &&
-      isCursedRaged === prevIsCursedRaged
+      isCursedRaged === prevIsCursedRaged &&
+      aimingAtEnemy === prevAimingAtEnemy
     ) {
       return;
     }
@@ -759,6 +854,7 @@ export function createWorldEngine(
     prevStunCeil = stunCeil;
     prevBlindCeil = blindCeil;
     prevIsCursedRaged = isCursedRaged;
+    prevAimingAtEnemy = aimingAtEnemy;
     options.onAiChange?.({
       enabled,
       state,
@@ -778,6 +874,7 @@ export function createWorldEngine(
       stunRemainingSec,
       blindRemainingSec,
       isCursedRaged,
+      aimingAtEnemy,
     });
   };
   options.onAiChange?.({
@@ -799,6 +896,7 @@ export function createWorldEngine(
     stunRemainingSec: 0,
     blindRemainingSec: 0,
     isCursedRaged: prevIsCursedRaged,
+    aimingAtEnemy: prevAimingAtEnemy,
   });
 
   if (!isSoftwareGl) {
@@ -1448,6 +1546,28 @@ export function createWorldEngine(
     }
 
     controller.setChased(anyChasing && !caughtSeq.active);
+
+    let liveAimingAtEnemy = false;
+    if (aiSnapshot.enabled && !aiSnapshot.ghostMode && !caughtSeq.active && !playerPose.isHidden) {
+      const heldForAim = controller.getHeldItem();
+      if (heldForAim && (heldForAim.usesRemaining ?? 0) > 0) {
+        if (heldForAim.kind === 'shotgun') {
+          camera.getWorldDirection(sprayForwardVec).normalize();
+          liveAimingAtEnemy =
+            testShotgunEnemyHit(
+              camera.position.x,
+              camera.position.y,
+              camera.position.z,
+              sprayForwardVec.x,
+              sprayForwardVec.y,
+              sprayForwardVec.z,
+            ) !== null;
+        } else if (heldForAim.kind === 'pepper_spray') {
+          liveAimingAtEnemy = canPepperSprayHitAim(playerPose.feetY);
+        }
+      }
+    }
+
     emitAiChange(
       aiSnapshot.enabled,
       highestState,
@@ -1466,6 +1586,7 @@ export function createWorldEngine(
       aiSnapshot.stunRemainingSec ?? 0,
       aiSnapshot.blindRemainingSec ?? 0,
       Boolean(aiSnapshot.isCursedRaged),
+      liveAimingAtEnemy,
     );
 
     const recoveryCount = controller.getItemRecoveryCount();
@@ -1548,30 +1669,81 @@ export function createWorldEngine(
       cursedOverlay.style.opacity = cursedOverlayAlpha.toFixed(3);
     }
 
+    // Locker-style floaty camera drift + heartbeat FOV pulse while hiding or while the blood overlay is visible/fading
+    if (!caughtSeq.active) {
+      if (state.isTrapped) {
+        bloodFloatHoldTimer = Math.max(bloodFloatHoldTimer, 3.5);
+        bloodFloatFadeRate = 0.36;
+      } else if (state.isHardLanding) {
+        bloodFloatHoldTimer = Math.max(bloodFloatHoldTimer, 2.0);
+        bloodFloatFadeRate = Math.min(bloodFloatHoldTimer > 2.05 ? bloodFloatFadeRate : 0.55, 0.55);
+      } else if (bloodFloatHoldTimer > 0) {
+        bloodFloatHoldTimer = Math.max(0, bloodFloatHoldTimer - shakeDt);
+      }
+    } else {
+      bloodFloatHoldTimer = 0;
+    }
+    const targetBloodFloat = caughtSeq.active
+      ? 0
+      : state.isTrapped
+        ? 1.0
+        : state.isHardLanding
+          ? 0.92
+          : bloodFloatHoldTimer > 0
+            ? 0.8
+            : playerPose.isHidden
+              ? Math.max(anyChasing ? 0.72 : 0.58, hideCheck.activeStandAnxiety)
+              : 0;
+    const bloodFloatRate =
+      targetBloodFloat > bloodFloatIntensity ? 3.8 : playerPose.isHidden ? 2.0 : bloodFloatFadeRate;
+    bloodFloatIntensity +=
+      (targetBloodFloat - bloodFloatIntensity) * (1 - Math.exp(-shakeDt * bloodFloatRate));
+    if (bloodFloatIntensity < 0.003 && targetBloodFloat === 0) bloodFloatIntensity = 0;
+
     const kickAmt = shotgunCameraKick * shotgunCameraKick;
-    const applyShake = aiShakeIntensity > 0.002 || kickAmt > 0.002;
+    const applyShake = aiShakeIntensity > 0.002 || kickAmt > 0.002 || bloodFloatIntensity > 0.003;
     let activeGlowFrustum = frameFrustum;
     let activeGlowProjScreenMat = frameProjScreenMat;
+    let appliedFloatFov = false;
     if (applyShake) {
       aiShakeClock += shakeDt;
+      if (bloodFloatIntensity > 0.003) bloodFloatClock += shakeDt;
       savedCamPos.copy(camera.position);
       savedCamQuat.copy(camera.quaternion);
+      savedCamFov = camera.fov;
       const s = aiShakeIntensity;
       const t = aiShakeClock;
+      const bf = bloodFloatIntensity;
+      const bt = bloodFloatClock;
       const posAmp = 0.011 * s + 0.024 * kickAmt;
       const rotAmp = 0.004 * s;
-      const jx = (Math.sin(t * 23.7) * 0.6 + Math.sin(t * 41.3 + 1.1) * 0.4) * posAmp;
-      const jy = (Math.sin(t * 29.1 + 2.3) * 0.65 + Math.cos(t * 53.9) * 0.35) * posAmp;
+      const floatX = (Math.sin(bt * 1.15) * 0.018 + Math.sin(bt * 2.15 + 1.2) * 0.007) * bf;
+      const floatY = (Math.sin(bt * 0.95 + 0.6) * 0.022 + Math.cos(bt * 1.85) * 0.008) * bf;
+      const floatPitch = (Math.cos(bt * 0.88 - 0.35) * 0.016 + Math.sin(bt * 1.92) * 0.0055) * bf;
+      const floatYaw = (Math.sin(bt * 0.72 + 0.9) * 0.015 + Math.cos(bt * 1.64) * 0.0045) * bf;
+      const floatRoll = (Math.sin(bt * 0.82) * 0.03 + Math.sin(bt * 1.76 + 0.5) * 0.009) * bf;
+      const jx = (Math.sin(t * 23.7) * 0.6 + Math.sin(t * 41.3 + 1.1) * 0.4) * posAmp + floatX;
+      const jy = (Math.sin(t * 29.1 + 2.3) * 0.65 + Math.cos(t * 53.9) * 0.35) * posAmp + floatY;
       shakeRightVec.set(1, 0, 0).applyQuaternion(camera.quaternion);
       shakeUpVec.set(0, 1, 0).applyQuaternion(camera.quaternion);
       camera.position.addScaledVector(shakeRightVec, jx).addScaledVector(shakeUpVec, jy);
       shakeOffsetEuler.set(
-        Math.sin(t * 26.3 + 0.7) * rotAmp * 0.85 + 0.21 * kickAmt,
-        Math.sin(t * 19.9 + 1.8) * rotAmp * 0.65 + (Math.sin(t * 47.0) * 0.014 * kickAmt),
-        Math.sin(t * 33.1 + 0.4) * rotAmp + (Math.cos(t * 37.0) * 0.018 * kickAmt),
+        Math.sin(t * 26.3 + 0.7) * rotAmp * 0.85 + 0.21 * kickAmt + floatPitch,
+        Math.sin(t * 19.9 + 1.8) * rotAmp * 0.65 + (Math.sin(t * 47.0) * 0.014 * kickAmt) + floatYaw,
+        Math.sin(t * 33.1 + 0.4) * rotAmp + (Math.cos(t * 37.0) * 0.018 * kickAmt) + floatRoll,
       );
       shakeOffsetQuat.setFromEuler(shakeOffsetEuler);
       camera.quaternion.multiply(shakeOffsetQuat);
+      if (bf > 0.003 && !hideDreadFovActive) {
+        const lubDub = Math.pow(Math.max(0, Math.sin(bt * 5.6)), 8) * 1.6;
+        const slowBreath = (0.5 + 0.5 * Math.sin(bt * 1.15 - 0.5)) * 2.2;
+        const fovShift = (slowBreath + lubDub) * bf;
+        if (fovShift > 0.01) {
+          camera.fov = Math.max(26, savedCamFov - fovShift);
+          camera.updateProjectionMatrix();
+          appliedFloatFov = true;
+        }
+      }
       camera.updateMatrixWorld();
       shakeProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       shakeFrustum.setFromProjectionMatrix(shakeProjScreenMat);
@@ -1609,6 +1781,10 @@ export function createWorldEngine(
     if (applyShake) {
       camera.position.copy(savedCamPos);
       camera.quaternion.copy(savedCamQuat);
+      if (appliedFloatFov) {
+        camera.fov = savedCamFov;
+        camera.updateProjectionMatrix();
+      }
       camera.updateMatrixWorld();
     }
 

@@ -14,6 +14,7 @@ interface ReticleOverlayProps {
   aiState?: AiHudState['state'];
   aiCanAttack?: boolean;
   aiGhostMode?: boolean;
+  aiAimingAtEnemy?: boolean;
 }
 
 type ActionKind = 'trap' | 'pickup' | 'vault' | 'doorOpen' | 'doorClose' | 'climb' | 'hide';
@@ -112,8 +113,8 @@ export const ReticleOverlay = memo(function ReticleOverlay({
   ai,
   aiEnabled,
   aiState,
-  aiCanAttack,
   aiGhostMode,
+  aiAimingAtEnemy,
 }: ReticleOverlayProps) {
   const resolvedPrompts = state.isUsingGamepad ? DEFAULT_GAMEPAD_HUD_PROMPTS : DEFAULT_HUD_PROMPTS;
   const action = getAction(state, resolvedPrompts);
@@ -140,13 +141,16 @@ export const ReticleOverlay = memo(function ReticleOverlay({
   const resolvedEnabled = aiEnabled ?? ai?.enabled ?? false;
   const resolvedGhost = aiGhostMode ?? ai?.ghostMode ?? false;
   const resolvedState = aiState ?? ai?.state;
-  const resolvedCanAttack = aiCanAttack ?? ai?.canAttack ?? false;
+  const resolvedAiming = aiAimingAtEnemy ?? ai?.aimingAtEnemy ?? false;
   const aiActive = resolvedEnabled && !resolvedGhost;
-  const isChaseOrRange = aiActive && (resolvedState === 'chase' || resolvedCanAttack);
   const isSearching = aiActive && resolvedState === 'search';
+  const showAimTargetRed = aiActive && resolvedAiming && !isTrapPrompt;
 
-  // Ghostly bone-white palette with restrained danger tints
-  const reticleColor = state.isTrapped || isChaseOrRange
+  // Bone-white palette; cursor dot turns red strictly when aiming a loaded shotgun or in-range spray at the AI
+  const dotColor = showAimTargetRed
+    ? '#e03535'
+    : 'rgba(248, 250, 252, 0.94)';
+  const reticleColor = state.isTrapped
     ? '#f4baba'
     : isSearching
       ? '#f3ecd8'
@@ -186,10 +190,15 @@ export const ReticleOverlay = memo(function ReticleOverlay({
       {/* Simple center dot cursor with outline */}
       <div className="pointer-events-none fixed inset-0 z-20" aria-hidden="false">
         <div
-          className={`fixed left-1/2 top-1/2 z-30 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/90 transition-opacity duration-150 ${
+          className={`fixed left-1/2 top-1/2 z-30 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/90 transition-[opacity,background-color,box-shadow] duration-150 ease-out ${
             isTrapPrompt ? 'opacity-0' : 'opacity-100'
           }`}
-          style={{ backgroundColor: reticleColor }}
+          style={{
+            backgroundColor: dotColor,
+            boxShadow: showAimTargetRed
+              ? '0 0 8px rgba(224, 53, 53, 0.6)'
+              : 'none',
+          }}
           aria-hidden="true"
         />
 
@@ -322,14 +331,76 @@ export const ReticleOverlay = memo(function ReticleOverlay({
       {showDropPrompt && (
         <div className="pointer-events-none fixed bottom-[min(3vh,2.5vw)] left-1/2 z-20 -translate-x-1/2">
           {state.heldItemKind === 'pepper_spray' ? (
-            <div
-              className={`font-fell-sc readable-center-text hud-prompt-in whitespace-nowrap text-[min(2.45vh,1.95vw)] leading-none tracking-wide ${
-                (state.heldItemUses ?? 0) > 0 ? 'text-[#f6e3c1]' : 'text-white/65'
-              }`}
-            >
-              {(state.heldItemUses ?? 0) > 0
-                ? `${resolvedPrompts.spray} (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`
-                : `Empty (0/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`}
+            <div className="hud-prompt-in flex flex-col items-center gap-[min(0.9vh,0.72vw)]">
+              {/* Minimal Granny-style bone-white pepper spray charge pips */}
+              <div
+                className="flex items-center gap-[min(0.95vh,0.76vw)]"
+                role="status"
+                aria-label={`Pepper spray charges: ${state.heldItemUses ?? 0} of ${state.heldItemMaxUses ?? 5} remaining`}
+              >
+                {Array.from({ length: Math.max(1, state.heldItemMaxUses ?? 5) }).map((_, idx) => {
+                  const loaded = idx < (state.heldItemUses ?? 0);
+                  return (
+                    <div
+                      key={idx}
+                      className="relative flex h-[min(4.2vh,3.36vw)] w-[min(1.5vh,1.2vw)] items-center justify-center"
+                    >
+                      {loaded ? (
+                        <svg
+                          viewBox="0 0 14 38"
+                          className="h-full w-full drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]"
+                          aria-hidden="true"
+                        >
+                          {/* Subtle spray cap & nozzle */}
+                          <rect x="4" y="2" width="6" height="5" rx="1" fill="rgba(248, 250, 252, 0.92)" stroke="rgba(0, 0, 0, 0.65)" strokeWidth="0.9" />
+                          {/* Bone-white charge bar */}
+                          <rect x="2.2" y="8" width="9.6" height="27.5" rx="2" fill="rgba(248, 250, 252, 0.94)" stroke="rgba(0, 0, 0, 0.65)" strokeWidth="1" />
+                          {/* Subtle reflection */}
+                          <rect x="4" y="11" width="1.8" height="21" rx="0.8" fill="rgba(255, 255, 255, 0.45)" />
+                        </svg>
+                      ) : (
+                        <svg
+                          viewBox="0 0 14 38"
+                          className="h-full w-full drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                          aria-hidden="true"
+                        >
+                          {/* Empty dashed hairline charge outline */}
+                          <rect
+                            x="4.2"
+                            y="2.2"
+                            width="5.6"
+                            height="4.6"
+                            rx="1"
+                            fill="none"
+                            stroke="rgba(248, 250, 252, 0.28)"
+                            strokeWidth="1"
+                          />
+                          <rect
+                            x="2.4"
+                            y="8.2"
+                            width="9.2"
+                            height="27.1"
+                            rx="2"
+                            fill="none"
+                            stroke="rgba(248, 250, 252, 0.32)"
+                            strokeWidth="1.2"
+                            strokeDasharray="3 2.2"
+                          />
+                        </svg>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div
+                className={`font-fell-sc readable-center-text whitespace-nowrap text-[min(2.35vh,1.88vw)] leading-none tracking-wide ${
+                  (state.heldItemUses ?? 0) > 0 ? '' : 'opacity-60'
+                }`}
+              >
+                {(state.heldItemUses ?? 0) > 0
+                  ? `${resolvedPrompts.spray}  ·  ${resolvedPrompts.drop}`
+                  : `Empty  ·  ${resolvedPrompts.drop}`}
+              </div>
             </div>
           ) : state.heldItemKind === 'shotgun' ? (
             <div className="hud-prompt-in flex flex-col items-center gap-[min(0.9vh,0.72vw)]">
@@ -402,12 +473,12 @@ export const ReticleOverlay = memo(function ReticleOverlay({
                 }`}
               >
                 {(state.heldItemUses ?? 0) > 0
-                  ? `${resolvedPrompts.fire} (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 2})${
+                  ? `${resolvedPrompts.fire}${
                       (state.heldItemUses ?? 0) < (state.heldItemMaxUses ?? 2)
                         ? `  ·  ${resolvedPrompts.loadShell}`
                         : ''
                     }  ·  ${resolvedPrompts.drop}`
-                  : `Empty (0/${state.heldItemMaxUses ?? 2})  ·  ${resolvedPrompts.loadShell}  ·  ${resolvedPrompts.drop}`}
+                  : `Empty  ·  ${resolvedPrompts.loadShell}  ·  ${resolvedPrompts.drop}`}
               </div>
             </div>
           ) : state.heldItemKind === 'shotgun_ammo' ? (

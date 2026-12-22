@@ -310,6 +310,7 @@ export const EscalationMeter = memo(function EscalationMeter({
 
   const initialRising = enabled && delta > 0 && clamped < 0.995;
   const initialFalling = enabled && !initialRising && (cooling || delta < 0) && clamped > 0.005;
+  const isCalmIdle = !enabled || (tier === 'calm' && state === 'patrol' && delta <= 0);
 
   return (
     <div
@@ -360,7 +361,9 @@ export const EscalationMeter = memo(function EscalationMeter({
       {/* Minimal vertical hairline gauge + bare floating tier labels */}
       <div
         ref={viewportRef}
-        className="mt-[4.5cqw] flex h-[126cqw] w-full items-stretch justify-center gap-[6cqw]"
+        className={`mt-[4.5cqw] flex h-[126cqw] w-full items-stretch justify-center gap-[6cqw] transition-opacity duration-1000 ease-out ${
+          isCalmIdle ? 'opacity-35' : 'opacity-100'
+        }`}
       >
         {/* Left delicate hairline axis */}
         <div ref={axisRef} className="relative w-[16cqw] shrink-0">

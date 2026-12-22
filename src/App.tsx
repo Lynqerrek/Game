@@ -131,6 +131,7 @@ export default function App() {
       stunRemainingSec: 0,
       blindRemainingSec: 0,
       isCursedRaged: false,
+      aimingAtEnemy: false,
     }));
     prevIsStunnedRef.current = false;
     prevStunPeakRef.current = 0;
@@ -289,6 +290,7 @@ export default function App() {
             aiState={aiState.state}
             aiCanAttack={aiState.canAttack}
             aiGhostMode={aiState.ghostMode}
+            aiAimingAtEnemy={aiState.aimingAtEnemy}
           />
           <PostureHud
             isCrouched={state.isCrouched}
@@ -417,6 +419,7 @@ export default function App() {
       )}
 
       <BloodOverlay
+        key={engineEpoch}
         caught={aiState.caught}
         caughtPhase={aiState.caughtPhase}
         caughtVariant={aiState.caughtVariant}

@@ -267,12 +267,6 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [stunToast]);
 
-  const showAiRagePrompt =
-    aiState.enabled &&
-    !aiState.ghostMode &&
-    !aiState.caught &&
-    Boolean(aiState.isCursedRaged);
-
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
       <div ref={mountRef} className="h-full w-full" />
@@ -319,17 +313,6 @@ export default function App() {
                 className="font-fell-sc readable-center-text stun-toast-fade whitespace-nowrap text-[min(3.4vh,2.7vw)] leading-none tracking-[0.06em]"
               >
                 {stunToast.text}
-              </div>
-            </div>
-          )}
-          {showAiRagePrompt && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="pointer-events-none fixed top-[min(4.8vh,3.8vw)] left-1/2 z-30 -translate-x-1/2"
-            >
-              <div className="font-fell-sc hud-prompt-in readable-center-text whitespace-nowrap rounded-[2px] border border-[#b45050]/75 bg-[#1a090b]/88 px-[min(2vh,1.6vw)] py-[min(0.7vh,0.56vw)] text-[min(2.3vh,1.84vw)] leading-none tracking-wider text-[#f5c0c0]">
-                AI Enraged · Hunting You
               </div>
             </div>
           )}

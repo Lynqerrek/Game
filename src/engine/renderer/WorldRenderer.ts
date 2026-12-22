@@ -457,7 +457,6 @@ export function createWorldEngine(
     held.usesRemaining = usesLeft - 1;
     shotgunCooldownTimer = SHOTGUN_COOLDOWN_SEC;
     shotgunCameraKick = 1.0;
-    controller.applyRecoilPitch(0.24);
     controller.triggerShotgunKick();
 
     const pose = controller.getPlayerPoseInto(playerPoseScratch);

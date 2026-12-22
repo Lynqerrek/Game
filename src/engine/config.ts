@@ -113,30 +113,42 @@ export interface HudPromptConfig {
   exitHide: string;
   drop: string;
   freeTrap: string;
+  loadShell: string;
+  loadShotgun: string;
+  fire: string;
+  spray: string;
 }
 
 export const DEFAULT_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
-  pickup: 'E / F / Space / A / X · Pickup',
-  vault: 'E / F / Space / A / X · Vault',
-  doorOpen: 'E / F / Space / A / X · Open',
-  doorClose: 'E / F / Space / A / X · Close',
-  climb: 'E / F / Space / A / X · Climb',
-  hide: 'E / F / R / Space / A / X / Y · Hide',
-  exitHide: 'E / F / R / W / Space / A / X / Y · Exit',
-  drop: 'Q / LB / RB to drop',
-  freeTrap: 'Hold Click / E / F / Space / A / X',
+  pickup: 'E / F / Space · Pickup',
+  vault: 'E / F / Space · Vault',
+  doorOpen: 'E / F / Space · Open',
+  doorClose: 'E / F / Space · Close',
+  climb: 'E / F / Space · Climb',
+  hide: 'E / F / R / Space · Hide',
+  exitHide: 'E / F / R / W / Space · Exit',
+  drop: 'Q · Drop',
+  freeTrap: 'Hold Click / E / F / Space',
+  loadShell: 'E / F / Space · Load Shell',
+  loadShotgun: 'E / F / Space · Load Shotgun',
+  fire: 'Click · Fire',
+  spray: 'Hold Click · Spray',
 });
 
 export const DEFAULT_GAMEPAD_HUD_PROMPTS: Readonly<HudPromptConfig> = Object.freeze({
-  pickup: 'E / F / Space / A / X · Pickup',
-  vault: 'E / F / Space / A / X · Vault',
-  doorOpen: 'E / F / Space / A / X · Open',
-  doorClose: 'E / F / Space / A / X · Close',
-  climb: 'E / F / Space / A / X · Climb',
-  hide: 'E / F / R / Space / A / X / Y · Hide',
-  exitHide: 'E / F / R / W / Space / A / X / Y · Exit',
-  drop: 'Q / LB / RB to drop',
-  freeTrap: 'Hold Click / E / F / Space / A / X',
+  pickup: 'A / X · Pickup',
+  vault: 'A / X · Vault',
+  doorOpen: 'A / X · Open',
+  doorClose: 'A / X · Close',
+  climb: 'A / X · Climb',
+  hide: 'A / X / Y · Hide',
+  exitHide: 'A / X / Y · Exit',
+  drop: 'LB / RB · Drop',
+  freeTrap: 'Hold A / X',
+  loadShell: 'A / X · Load Shell',
+  loadShotgun: 'A / X · Load Shotgun',
+  fire: 'RT · Fire',
+  spray: 'Hold RT · Spray',
 });
 
 export interface DefaultAiConfig {

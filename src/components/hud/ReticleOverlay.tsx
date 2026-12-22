@@ -35,10 +35,10 @@ function getAction(s: ControllerState, p: HudPromptConfig): { kind: ActionKind; 
   }
   if (s.canPickup) {
     if (s.heldItemKind === 'shotgun') {
-      return { kind: 'pickup', label: 'E / F / Space / A / X · Load Shell' };
+      return { kind: 'pickup', label: p.loadShell };
     }
     if (s.heldItemKind === 'shotgun_ammo') {
-      return { kind: 'pickup', label: 'E / F / Space / A / X · Load Shotgun' };
+      return { kind: 'pickup', label: p.loadShotgun };
     }
     return { kind: 'pickup', label: p.pickup };
   }
@@ -328,7 +328,7 @@ export const ReticleOverlay = memo(function ReticleOverlay({
               }`}
             >
               {(state.heldItemUses ?? 0) > 0
-                ? `Hold Click / RT · Spray (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`
+                ? `${resolvedPrompts.spray} (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`
                 : `Empty (0/${state.heldItemMaxUses ?? 5})  ·  ${resolvedPrompts.drop}`}
             </div>
           ) : state.heldItemKind === 'shotgun' ? (
@@ -402,12 +402,12 @@ export const ReticleOverlay = memo(function ReticleOverlay({
                 }`}
               >
                 {(state.heldItemUses ?? 0) > 0
-                  ? `Click / RT · Fire (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 2})${
+                  ? `${resolvedPrompts.fire} (${state.heldItemUses ?? 0}/${state.heldItemMaxUses ?? 2})${
                       (state.heldItemUses ?? 0) < (state.heldItemMaxUses ?? 2)
-                        ? '  ·  E / F / Space / A / X · Load Shell'
+                        ? `  ·  ${resolvedPrompts.loadShell}`
                         : ''
                     }  ·  ${resolvedPrompts.drop}`
-                  : `Empty (0/${state.heldItemMaxUses ?? 2})  ·  E / F / Space / A / X · Load Shell  ·  ${resolvedPrompts.drop}`}
+                  : `Empty (0/${state.heldItemMaxUses ?? 2})  ·  ${resolvedPrompts.loadShell}  ·  ${resolvedPrompts.drop}`}
               </div>
             </div>
           ) : state.heldItemKind === 'shotgun_ammo' ? (

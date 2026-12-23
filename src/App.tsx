@@ -37,6 +37,7 @@ export default function App() {
     stunRemainingSec: 0,
     blindRemainingSec: 0,
     isCursedRaged: false,
+    owlShotTrack: false,
   });
   const [state, setState] = useState<ControllerState>({
     isCrouched: false,
@@ -131,6 +132,7 @@ export default function App() {
       stunRemainingSec: 0,
       blindRemainingSec: 0,
       isCursedRaged: false,
+      owlShotTrack: false,
       aimingAtEnemy: false,
     }));
     prevIsStunnedRef.current = false;
@@ -259,6 +261,15 @@ export default function App() {
     }
     prevIsStunnedRef.current = isStunned;
   }, [aiState.enabled, aiState.ghostMode, aiState.caught, aiState.isStunned, aiState.stunRemainingSec]);
+
+  useEffect(() => {
+    if (!aiState.owlShotTrack || aiState.caught) return;
+    stunToastIdRef.current += 1;
+    setStunToast({
+      id: stunToastIdRef.current,
+      text: 'You shot the owl — it knows where you are',
+    });
+  }, [aiState.owlShotTrack, aiState.caught]);
 
   useEffect(() => {
     if (!stunToast) return;

@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import * as THREE from 'three';
+import { DEFAULT_OWL_PERCHES, OwlController } from '../src/engine/ai/OwlController';
+import { SimpleEnemyAI } from '../src/engine/ai/SimpleEnemyAI';
+import type { EnemyAIPlayerTarget } from '../src/engine/ai/types';
+import { DEFAULT_LIGHTING_CONFIG } from '../src/engine/config';
+import { buildOwlMesh } from '../src/engine/scene/owlMesh';
+import { createRisingBlackFog } from '../src/engine/scene/risingBlackFog';
+import { createFullSceneRig } from './helpers/testHarness';
+
+function makePlayer(overrides: Partial<EnemyAIPlayerTarget> = {}): EnemyAIPlayerTarget {
+  return {
+    posX: 0,
+    feetY: 0,
+    posZ: 8,
+    isCrouched: false,
+    isHidden: false,
+    ...overrides,
+  };
+}
+
+describe('Watcher Owl (flight, landing, head-tracking, black fog vanish, non-raged omni-track)', () => {
+  it('spawns perched on a valid elevated surface with zero NaN mesh transforms', () => {
+    const rig = createFullSceneRig();
+    const owlMesh = buildOwlMesh(rig.scene);
+    const owl = new OwlController(DEFAULT_OWL_PERCHES);
+    try {
+      assert.equal(owl.getPhase(), 'perched');
+      assert.equal(owl.isVanished(), false);
+      const pos = owl.getPosition();
+      const firstPerch = DEFAULT_OWL_PERCHES[0];
+      assert.equal(pos.x, firstPerch.x);
+      assert.equal(pos.y, firstPerch.y);
+      assert.equal(pos.z, firstPerch.z);
+
+      // Every perch must sit cleanly atop a real solid collider in the arena
+      for (const perch of DEFAULT_OWL_PERCHES) {
+        const supported = rig.built.colliders.some(
+          (b) =>
+            !b.disabled &&
+            perch.x >= b.minX - 0.05 &&
+            perch.x <= b.maxX + 0.05 &&
+            perch.z >= b.minZ - 0.05 &&
+            perch.z <= b.maxZ + 0.05 &&
+            Math.abs(b.maxY - perch.y) <= 0.04,
+        );
+        assert.ok(
+          supported,
+          `Owl perch "${perch.id}" at (${perch.x}, ${perch.y}, ${perch.z}) is not flush on any collider top`,
+        );
+      }
+
+      owlMesh.update(owl.getState(), 1 / 60);
+      assert.ok(Number.isFinite(owlMesh.root.position.y));
+      assert.ok(owlMesh.root.children.length > 0);
+    } finally {
+      owlMesh.dispose();
+      rig.dispose();
+    }
+  });
+
+  it('smoothly turns head to watch the moving player while perched', () => {
+    const owl = new OwlController(DEFAULT_OWL_PERCHES);
+    const startPerch = owl.getCurrentPerch();
+
+    // Player stands to the right of the owl
+    let state = owl.getState();
+    for (let i = 0; i < 60; i++) {
+      state = owl.update(1 / 60, {
+        x: startPerch.x + 5,
+        y: 1.4,
+        z: startPerch.z + 4,
+      });
+    }
+    const rightHeadYaw = state.headYawOffset;
+
+    // Player moves to the left of the owl
+    for (let i = 0; i < 60; i++) {
+      state = owl.update(1 / 60, {
+        x: startPerch.x - 5,
+        y: 1.4,
+        z: startPerch.z + 4,
+      });
+    }
+    const leftHeadYaw = state.headYawOffset;
+
+    assert.notEqual(
+      Math.sign(rightHeadYaw),
+      Math.sign(leftHeadYaw),
+      `Expected owl head yaw to swing from right (${rightHeadYaw.toFixed(3)}) to left (${leftHeadYaw.toFixed(3)})`,
+    );
+    assert.ok(state.headPitch > 0, 'Expected owl to tilt head downward toward lower player');
+    assert.ok(state.eyeGlow > 0.3, 'Expected owl eyes to glow while watching player');
+  });
+
+  it('takes off, flies along an elevated arc, and lands cleanly on another perch', () => {
+    const owl = new OwlController(DEFAULT_OWL_PERCHES);
+    const initialPerch = owl.getCurrentPerch();
+    const seenPhases = new Set<string>([owl.getPhase()]);
+    let maxY = owl.getPosition().y;
+
+    // Trigger takeoff toward another perch
+    owl.triggerFlightTo(3);
+    for (let i = 0; i < 420; i++) {
+      const s = owl.update(1 / 60, { x: 0, y: 1.4, z: 6 });
+      seenPhases.add(s.phase);
+      if (s.y > maxY) maxY = s.y;
+      assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z));
+      if (s.phase === 'perched' && i > 60) break;
+    }
+
+    assert.ok(seenPhases.has('taking_off'), 'Expected taking_off phase');
+    assert.ok(seenPhases.has('flying'), 'Expected flying phase');
+    assert.ok(seenPhases.has('landing'), 'Expected landing phase');
+    assert.equal(owl.getPhase(), 'perched', 'Expected owl to land back into perched phase');
+    assert.notEqual(owl.getCurrentPerch().id, initialPerch.id, 'Expected owl to move to a new perch');
+    assert.ok(maxY > initialPerch.y + 0.5, `Expected flight arc above perch height, got maxY=${maxY}`);
+  });
+
+  it('vanishes into black fog when shot instead of dying/falling to the floor', () => {
+    const rig = createFullSceneRig();
+    const owlMesh = buildOwlMesh(rig.scene);
+    const owl = new OwlController(DEFAULT_OWL_PERCHES);
+    try {
+      const startY = owl.getPosition().y;
+      const target = owl.getHitCenter();
+      const origin = new THREE.Vector3(target.x, 1.4, target.z + 5.0);
+      const dir = new THREE.Vector3(target.x - origin.x, target.y - origin.y, target.z - origin.z).normalize();
+      const hit = owl.testRayHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, 11.0);
+      assert.ok(hit, 'Expected unobstructed shotgun ray to hit owl');
+
+      const miss = owl.testRayHit(origin.x, origin.y, origin.z, 0, 1, 0, 11.0);
+      assert.equal(miss, null, 'Expected off-target ray to miss owl');
+
+      const vanished = owl.vanishIntoBlackFog();
+      assert.equal(vanished, true);
+      assert.equal(owl.isVanished(), true);
+      assert.equal(owl.getPhase(), 'vanished');
+      assert.equal(owl.vanishIntoBlackFog(), false, 'Second vanish call should be a no-op');
+      assert.equal(owl.testRayHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, 11.0), null);
+
+      owlMesh.triggerBlackFogBurst(hit.x, hit.y, hit.z);
+      for (let i = 0; i < 40; i++) {
+        owlMesh.update(owl.update(1 / 60, { x: 0, y: 1.4, z: 8 }), 1 / 60);
+      }
+
+      assert.equal(owl.getState().visible, false, 'Vanished owl should disappear completely');
+      assert.ok(owl.getPosition().y >= startY, 'Vanished owl must not drop to the floor like a corpse');
+      assert.equal(owlMesh.root.visible, false, 'Owl mesh root should hide after dissolving into black fog');
+    } finally {
+      owlMesh.dispose();
+      rig.dispose();
+    }
+  });
+
+  it('tracks the player omnisciently without rage and remains stunnable and blindable', () => {
+    const rig = createFullSceneRig();
+    const ai = new SimpleEnemyAI(rig.built.colliders, { doors: rig.built.doors });
+    try {
+      ai.setSpawnPosition(-10, -10, 0);
+      ai.setOmniTrack(true);
+      assert.equal(ai.isOmniTracking(), true);
+
+      // Even far behind walls and hiding, AI knows where the player is without being enraged
+      const hiddenPlayer = makePlayer({ posX: 12, posZ: 12, isHidden: true });
+      let snap = ai.update(1 / 60, hiddenPlayer);
+      assert.equal(snap.isOmniTracking, true);
+      assert.equal(snap.isCursedRaged, false, 'Omni-tracking after owl vanish must NOT enrage the AI');
+      assert.equal(snap.state, 'chase', 'AI must track and chase the player even behind walls/hidden');
+
+      for (let i = 0; i < 60; i++) {
+        snap = ai.update(1 / 60, hiddenPlayer);
+      }
+      assert.equal(snap.state, 'chase', 'AI must never lose track of the player while omni-tracking');
+      assert.equal(snap.isCursedRaged, false);
+
+      // Stun and blind must still work normally
+      ai.applyPepperSpray(1.0, 2.0);
+      const posAtStun = { x: snap.x, z: snap.z };
+
+      snap = ai.update(1 / 60, hiddenPlayer);
+      assert.equal(snap.isStunned, true, 'AI must be stunnable while omni-tracking');
+      assert.equal(snap.isCursedRaged, false);
+
+      // Advance while stunned — AI should stay frozen in place
+      for (let i = 0; i < 20; i++) {
+        snap = ai.update(1 / 60, hiddenPlayer);
+      }
+      assert.equal(snap.isStunned, true);
+      assert.ok(
+        Math.hypot(snap.x - posAtStun.x, snap.z - posAtStun.z) < 0.05,
+        'Stunned omni-tracking AI must remain frozen',
+      );
+
+      // Advance past stun duration into blind duration
+      for (let i = 0; i < 60; i++) {
+        snap = ai.update(1 / 60, hiddenPlayer);
+      }
+      assert.equal(snap.isStunned, false);
+      assert.equal(snap.isBlinded, true, 'AI must be blindable after stun expires');
+
+      // Advance past blind duration — AI resumes omniscient tracking
+      for (let i = 0; i < 160; i++) {
+        snap = ai.update(1 / 60, hiddenPlayer);
+      }
+      assert.equal(snap.isBlinded, false);
+      assert.equal(snap.isOmniTracking, true);
+      assert.equal(snap.state, 'chase', 'AI should resume chasing player after stun and blind wear off');
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('uses only real scene FogExp2 (no rising block meshes), visible by default and thicker after start()', () => {
+    const rig = createFullSceneRig();
+    rig.scene.fog = new THREE.FogExp2(DEFAULT_LIGHTING_CONFIG.fogColor, DEFAULT_LIGHTING_CONFIG.fogDensity);
+    rig.scene.background = new THREE.Color(DEFAULT_LIGHTING_CONFIG.backgroundColor);
+    const fog = createRisingBlackFog(rig.scene, DEFAULT_LIGHTING_CONFIG);
+    try {
+      assert.equal(fog.isActive(), false);
+      assert.equal(fog.group.children.length, 0, 'Must not add flat/block rising fog meshes');
+      assert.equal(fog.getProgress(), 0);
+
+      const initialDensity = (rig.scene.fog as THREE.FogExp2).density;
+      assert.ok(initialDensity > 0.04, `Expected visible baseline real fog, got ${initialDensity}`);
+      assert.ok(initialDensity < 0.1, `Expected baseline fog to be weaker than post-owl fog, got ${initialDensity}`);
+      const initialColorLum =
+        (rig.scene.fog as THREE.FogExp2).color.r +
+        (rig.scene.fog as THREE.FogExp2).color.g +
+        (rig.scene.fog as THREE.FogExp2).color.b;
+
+      fog.start();
+      assert.equal(fog.isActive(), true);
+
+      // Step ~4 seconds (dt clamped to 0.05s)
+      for (let i = 0; i < 80; i++) {
+        fog.update(0.05);
+      }
+      const midProgress = fog.getProgress();
+      const midDensity = (rig.scene.fog as THREE.FogExp2).density;
+
+      assert.ok(midProgress > 0.05 && midProgress < 0.9, `Expected mid thickening progress, got ${midProgress}`);
+      assert.ok(midDensity > initialDensity, 'Expected real scene fog density to increase over 4s');
+
+      // Step another ~7 seconds to reach full envelopment
+      for (let i = 0; i < 140; i++) {
+        fog.update(0.05);
+      }
+      const finalDensity = (rig.scene.fog as THREE.FogExp2).density;
+      const finalColorLum =
+        (rig.scene.fog as THREE.FogExp2).color.r +
+        (rig.scene.fog as THREE.FogExp2).color.g +
+        (rig.scene.fog as THREE.FogExp2).color.b;
+      assert.ok(fog.getProgress() > 0.99, `Expected fog progress to reach ~1, got ${fog.getProgress()}`);
+      assert.ok(finalDensity > midDensity, 'Expected real scene fog density to keep thickening');
+      assert.ok(finalColorLum < initialColorLum, 'Expected fog color to darken after shooting owl');
+
+      fog.reset();
+      assert.equal(fog.isActive(), false);
+      assert.equal(fog.getProgress(), 0);
+      assert.equal((rig.scene.fog as THREE.FogExp2).density, initialDensity);
+    } finally {
+      fog.dispose();
+      rig.dispose();
+    }
+  });
+});

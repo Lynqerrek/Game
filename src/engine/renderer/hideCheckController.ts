@@ -227,7 +227,8 @@ export class HideCheckController {
       return null;
     }
 
-    const forcedByCurse = Boolean(snap.isCursedRaged) && !snap.isBlinded && !snap.isStunned;
+    const forcedByCurse =
+      Boolean(snap.isCursedRaged || snap.isOmniTracking) && !snap.isBlinded && !snap.isStunned;
 
     // Smooth blend-back when leaving after a non-witnessed fake check
     const leaving = this.hideLeavePose.get(ai);

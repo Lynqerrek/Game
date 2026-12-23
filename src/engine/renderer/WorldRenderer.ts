@@ -9,6 +9,7 @@ import {
   DEFAULT_RENDERER_CONFIG,
 } from '../config';
 import { EnemyAIState, SimpleEnemyAI } from '../ai/SimpleEnemyAI';
+import { OwlController } from '../ai/OwlController';
 import { computeItemImpactNoise } from '../ai/sound';
 import { hasLineOfSight3D } from '../ai/vision';
 import type {
@@ -20,6 +21,8 @@ import type {
 import { BearTrapManager } from '../scene/bearTrapMesh';
 import { updateCreakSpots } from '../scene/creakSpots';
 import { buildEnemyMesh, EnemyMeshHandle } from '../scene/enemyMesh';
+import { buildOwlMesh, OwlMeshHandle } from '../scene/owlMesh';
+import { createRisingBlackFog, RisingBlackFogHandle } from '../scene/risingBlackFog';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
 import { ColliderBox, ControllerState } from '../types';
 import {
@@ -91,6 +94,7 @@ export interface AiHudState {
   stunRemainingSec?: number;
   blindRemainingSec?: number;
   isCursedRaged?: boolean;
+  owlShotTrack?: boolean;
   aimingAtEnemy?: boolean;
 }
 
@@ -104,6 +108,9 @@ export interface WorldEngineHandle {
   controller: StealthController;
   enemyAI: EnemyAIController;
   enemyMesh: EnemyMeshHandle;
+  owl: OwlController;
+  owlMesh: OwlMeshHandle;
+  risingFog: RisingBlackFogHandle;
   emitNoise: (x: number, z: number, options?: EnemyNoiseOptions) => boolean;
   setAiEnabled: (enabled: boolean) => void;
   isAiEnabled: () => boolean;
@@ -199,6 +206,9 @@ export function createWorldEngine(
     sightRange: aiCfg.sightRangeStand,
   });
   enemyMesh.setFovVisible(aiCfg.showFovCone);
+  const owlMesh = buildOwlMesh(scene);
+  const owl = new OwlController();
+  const risingFog = createRisingBlackFog(scene, lightingCfg);
 
   const aiOptions: SimpleEnemyAIOptions = {
     enabled: options.aiEnabled ?? aiCfg.enabled,
@@ -263,6 +273,8 @@ export function createWorldEngine(
   let prevStunCeil = 0;
   let prevBlindCeil = 0;
   let prevIsCursedRaged = false;
+  let owlShotTrack = false;
+  let prevOwlShotTrack = false;
   let prevAimingAtEnemy = false;
   let sprayCooldownTimer = 0;
   let sprayStreamTimer = 0;
@@ -525,6 +537,29 @@ export function createWorldEngine(
     return clearLos ? { dist: tEnter, x: hitX, y: hitY, z: hitZ } : null;
   };
 
+  const testShotgunOwlHit = (
+    camX: number,
+    camY: number,
+    camZ: number,
+    dx: number,
+    dy: number,
+    dz: number,
+  ): { dist: number; x: number; y: number; z: number } | null => {
+    const hit = owl.testRayHit(camX, camY, camZ, dx, dy, dz, SHOTGUN_RANGE);
+    if (!hit) return null;
+    const clearLos = hasLineOfSight3D(
+      camX,
+      camY,
+      camZ,
+      hit.x,
+      hit.y,
+      hit.z,
+      built.colliders,
+      sprayLosScratch,
+    );
+    return clearLos ? hit : null;
+  };
+
   const canPepperSprayHitAim = (feetY: number): boolean => {
     if (!enemyAI.isEnabled() || enemyAI.isGhostMode()) return false;
     camera.getWorldDirection(sprayForwardVec).normalize();
@@ -594,10 +629,24 @@ export function createWorldEngine(
     const camZ = camera.position.z;
 
     let hitEnemy = false;
+    let hitOwl = false;
     let maxItemDist = SHOTGUN_RANGE;
 
     const enemyHit = testShotgunEnemyHit(camX, camY, camZ, dx, dy, dz);
-    if (enemyHit) {
+    const owlHit = testShotgunOwlHit(camX, camY, camZ, dx, dy, dz);
+
+    if (owlHit && (!enemyHit || owlHit.dist <= enemyHit.dist)) {
+      if (owl.vanishIntoBlackFog()) {
+        owlMesh.triggerBlackFogBurst(owlHit.x, owlHit.y, owlHit.z);
+        shotgunFx.triggerImpact(owlHit.x, owlHit.y, owlHit.z);
+        owlShotTrack = true;
+        enemyAI.setOmniTrack?.(true);
+        risingFog.start();
+        hideCheck.clearActiveCheck();
+        hitOwl = true;
+        maxItemDist = owlHit.dist;
+      }
+    } else if (enemyHit) {
       shotgunFx.triggerImpact(enemyHit.x, enemyHit.y, enemyHit.z);
       const enemyPos = enemyAI.getPosition();
       const enemyYaw = enemyMesh.root.rotation.y;
@@ -717,7 +766,7 @@ export function createWorldEngine(
         const falloff = 1 - Math.min(1, hitItemDist / SHOTGUN_RANGE);
         const flickSpeed = 4.8 + falloff * 4.7;
         controller.applyItemImpulse(hitItem, dx, dy, dz, flickSpeed);
-        if (!hitEnemy) {
+        if (!hitEnemy && !hitOwl) {
           shotgunFx.triggerImpact(hitItemX, hitItemY, hitItemZ);
         }
       }
@@ -732,7 +781,7 @@ export function createWorldEngine(
       loudness: 1.0,
       kind: 'custom',
     });
-    return hitEnemy;
+    return hitEnemy || hitOwl;
   };
 
   const tryUseHeldItem = (): boolean => {
@@ -813,6 +862,7 @@ export function createWorldEngine(
     blindRemainingSec = 0,
     isCursedRaged = prevIsCursedRaged,
     aimingAtEnemy = prevAimingAtEnemy,
+    nextOwlShotTrack = owlShotTrack,
   ) => {
     const levelChanged = Math.abs(escalationLevel - prevEscalationLevel) >= 0.008;
     const stunCeil = isStunned ? Math.ceil(stunRemainingSec) : 0;
@@ -833,6 +883,7 @@ export function createWorldEngine(
       stunCeil === prevStunCeil &&
       blindCeil === prevBlindCeil &&
       isCursedRaged === prevIsCursedRaged &&
+      nextOwlShotTrack === prevOwlShotTrack &&
       aimingAtEnemy === prevAimingAtEnemy
     ) {
       return;
@@ -854,6 +905,7 @@ export function createWorldEngine(
     prevStunCeil = stunCeil;
     prevBlindCeil = blindCeil;
     prevIsCursedRaged = isCursedRaged;
+    prevOwlShotTrack = nextOwlShotTrack;
     prevAimingAtEnemy = aimingAtEnemy;
     options.onAiChange?.({
       enabled,
@@ -874,6 +926,7 @@ export function createWorldEngine(
       stunRemainingSec,
       blindRemainingSec,
       isCursedRaged,
+      owlShotTrack: nextOwlShotTrack,
       aimingAtEnemy,
     });
   };
@@ -896,6 +949,7 @@ export function createWorldEngine(
     stunRemainingSec: 0,
     blindRemainingSec: 0,
     isCursedRaged: prevIsCursedRaged,
+    owlShotTrack: prevOwlShotTrack,
     aimingAtEnemy: prevAimingAtEnemy,
   });
 
@@ -1011,8 +1065,16 @@ export function createWorldEngine(
       state.heldItemUses = heldNow?.usesRemaining ?? 0;
     }
     const playerPose = controller.getPlayerPoseInto(playerPoseScratch);
+    const owlState = owl.update(clampedDt, {
+      x: camera.position.x,
+      y: camera.position.y,
+      z: camera.position.z,
+    });
+    owlMesh.update(owlState, clampedDt);
+    risingFog.update(clampedDt);
     const holdingCursedItem = state.heldItemKind === 'cursed';
     enemyAI.setCursedRage?.(holdingCursedItem);
+    enemyAI.setOmniTrack?.(owlShotTrack);
 
     // Standard doors are silent (they only block sight). Dropped items & hard landings draw the AI.
     let itemTrapPinnedThisFrame = false;
@@ -1312,7 +1374,9 @@ export function createWorldEngine(
     if (
       playerPose.isHidden &&
       (!attackerSnap ||
-        (aiSnapshot.isCursedRaged && !aiSnapshot.isBlinded && !aiSnapshot.isStunned))
+        ((aiSnapshot.isCursedRaged || aiSnapshot.isOmniTracking) &&
+          !aiSnapshot.isBlinded &&
+          !aiSnapshot.isStunned))
     ) {
       const pullResult = hideCheck.evaluatePullSnap(
         enemyAI,
@@ -1548,12 +1612,24 @@ export function createWorldEngine(
     controller.setChased(anyChasing && !caughtSeq.active);
 
     let liveAimingAtEnemy = false;
-    if (aiSnapshot.enabled && !aiSnapshot.ghostMode && !caughtSeq.active && !playerPose.isHidden) {
+    if (!caughtSeq.active && !playerPose.isHidden) {
       const heldForAim = controller.getHeldItem();
       if (heldForAim && (heldForAim.usesRemaining ?? 0) > 0) {
         if (heldForAim.kind === 'shotgun') {
           camera.getWorldDirection(sprayForwardVec).normalize();
-          liveAimingAtEnemy =
+          const aimOwl =
+            !owl.isVanished() &&
+            testShotgunOwlHit(
+              camera.position.x,
+              camera.position.y,
+              camera.position.z,
+              sprayForwardVec.x,
+              sprayForwardVec.y,
+              sprayForwardVec.z,
+            ) !== null;
+          const aimEnemy =
+            aiSnapshot.enabled &&
+            !aiSnapshot.ghostMode &&
             testShotgunEnemyHit(
               camera.position.x,
               camera.position.y,
@@ -1562,7 +1638,8 @@ export function createWorldEngine(
               sprayForwardVec.y,
               sprayForwardVec.z,
             ) !== null;
-        } else if (heldForAim.kind === 'pepper_spray') {
+          liveAimingAtEnemy = aimOwl || aimEnemy;
+        } else if (heldForAim.kind === 'pepper_spray' && aiSnapshot.enabled && !aiSnapshot.ghostMode) {
           liveAimingAtEnemy = canPepperSprayHitAim(playerPose.feetY);
         }
       }
@@ -1601,6 +1678,7 @@ export function createWorldEngine(
       state.isDoorAnimating ||
       prevState.isDoorAnimating ||
       controller.isItemDropping() ||
+      (owlState.phase !== 'perched' && owlState.phase !== 'vanished') ||
       recoveryCount !== prevRecoveryCount;
     if (!isSoftwareGl && rendererCfg.shadowsEnabled) {
       if (heldItemChanged || itemTrapPinnedThisFrame) {
@@ -1802,6 +1880,9 @@ export function createWorldEngine(
     controller,
     enemyAI,
     enemyMesh,
+    owl,
+    owlMesh,
+    risingFog,
     emitNoise,
     setAiEnabled: (enabled: boolean) => {
       enemyAI.setEnabled(enabled);
@@ -1878,6 +1959,8 @@ export function createWorldEngine(
       controller.setOnUseItem(null);
       controller.dispose();
       enemyMesh.dispose();
+      owlMesh.dispose();
+      risingFog.dispose();
       built.dispose();
       glowPass.dispose();
       lighting.dispose();

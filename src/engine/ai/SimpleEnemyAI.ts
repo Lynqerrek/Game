@@ -269,6 +269,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   private stunTimer = 0;
   private blindTimer = 0;
   private cursedRage = false;
+  private omniTrack = false;
   private stunVisualMood: EnemyVisualMood | null = null;
   private stunVisualEscalation: number | null = null;
 
@@ -693,6 +694,10 @@ export class SimpleEnemyAI implements EnemyAIController {
     return this.cursedRage;
   }
 
+  public isOmniTracking(): boolean {
+    return this.omniTrack;
+  }
+
   /**
    * Pepper spray effect (Granny-style):
    * Stuns the enemy completely in place for `stunSec` (default 4s), then blinds her
@@ -763,6 +768,22 @@ export class SimpleEnemyAI implements EnemyAIController {
       } else if (this.state === 'chase' && !this.lastLockedVisible) {
         this.enterSearchState(false);
       }
+    }
+    this.syncMesh();
+  }
+
+  /**
+   * Non-raged omniscient tracking (owl vanished into black fog):
+   * The enemy always knows the player's location even through walls or while hiding,
+   * but moves at normal speed, shows no rage visuals/escalation boost, and can still
+   * be stunned and blinded by pepper spray or the shotgun.
+   */
+  public setOmniTrack(active: boolean): void {
+    const next = Boolean(active);
+    if (this.omniTrack === next) return;
+    this.omniTrack = next;
+    if (!next && this.enabled && !this.cursedRage && this.state === 'chase' && !this.lastLockedVisible) {
+      this.enterSearchState(false);
     }
     this.syncMesh();
   }
@@ -1045,6 +1066,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.stunTimer = 0;
     this.blindTimer = 0;
     this.cursedRage = false;
+    this.omniTrack = false;
     this.stunVisualMood = null;
     this.stunVisualEscalation = null;
     this.clearPath();
@@ -1314,9 +1336,11 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.awareness = Math.max(0, this.awareness - decayRate * dt);
     }
 
-    // Cursed item rage mode: while the player holds the cursed item, Granny knows your location globally
+    // Cursed item rage mode OR non-raged owl omni-tracking:
+    // Both let the enemy know your exact location globally. Unlike cursedRage,
+    // omniTrack still honors stun and blindness and does NOT boost rage speed/escalation.
     if (
-      this.cursedRage &&
+      (this.cursedRage || this.omniTrack) &&
       !this.ghostMode &&
       !isTempBlinded &&
       Number.isFinite(player.posX) &&
@@ -1324,7 +1348,9 @@ export class SimpleEnemyAI implements EnemyAIController {
     ) {
       lockedVisible = true;
       this.awareness = 1;
-      this.escalation.onSight(dt * 2.5);
+      if (this.cursedRage) {
+        this.escalation.onSight(dt * 2.5);
+      }
     }
 
     if (lockedVisible) {
@@ -1385,7 +1411,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       if (this.ghostMode) {
         this.sawPlayerHide = false;
         this.enterSearchState(false);
-      } else if (player.isHidden && !this.cursedRage) {
+      } else if (player.isHidden && !this.cursedRage && !this.omniTrack) {
         // Classic hiding rule: remember whether she actually saw you duck into the spot
         this.sawPlayerHide = this.timeSinceSeen <= 0.45;
         if (this.sawPlayerHide) {
@@ -2711,6 +2737,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.snapshot.stunRemainingSec = isStunnedSnap ? this.stunTimer : 0;
     this.snapshot.blindRemainingSec = isBlindedSnap ? this.blindTimer : 0;
     this.snapshot.isCursedRaged = this.cursedRage;
+    this.snapshot.isOmniTracking = this.omniTrack;
     if (this.hasActiveTraits) {
       this.snapshot.id = this.id;
       this.snapshot.frozen = this.isFrozenByGaze;

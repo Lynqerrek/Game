@@ -70,6 +70,7 @@ export interface EnemyAISnapshot {
   stunRemainingSec?: number;
   blindRemainingSec?: number;
   isCursedRaged?: boolean;
+  isOmniTracking?: boolean;
 }
 
 export interface Vec2 {
@@ -208,9 +209,11 @@ export interface EnemyAIController {
   drainPendingTrapPlacement?(): { x: number; y: number; z: number } | null;
   applyPepperSpray?(stunSec?: number, blindSec?: number): void;
   setCursedRage?(active: boolean): void;
+  setOmniTrack?(active: boolean): void;
   isStunned?(): boolean;
   isBlinded?(): boolean;
   getStunRemaining?(): number;
   getBlindRemaining?(): number;
   isCursedRaged?(): boolean;
+  isOmniTracking?(): boolean;
 }

@@ -62,7 +62,7 @@ export const DEFAULT_LIGHTING_CONFIG: Readonly<LightingConfig> = Object.freeze({
   backgroundColor: 0x181d26,
   fogMode: 'exp2',
   fogColor: 0x181d26,
-  fogDensity: 0.025,
+  fogDensity: 0.095,
   fogNear: 4,
   fogFar: 28,
   toneMappingExposure: 1.05,

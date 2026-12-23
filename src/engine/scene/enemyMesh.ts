@@ -297,6 +297,9 @@ export function buildEnemyMesh(
   let exhaleCooldown = 1.6 + Math.random() * 1.4;
   let exhaleBurstRemaining = 0;
   let exhaleBurstTimer = 0;
+  let smokeRaise = 0;
+  let smokeInhale = 0;
+  let smokeBigExhaleActive = false;
   const aiTipScratch = new THREE.Vector3();
   const aiBigTipScratch = new THREE.Vector3();
   const aiVelScratch = new THREE.Vector3();
@@ -667,19 +670,23 @@ export function buildEnemyMesh(
         } else if (agitatedT > 0.005 || derangedT > 0.005) {
           bodyPoseActive = true;
           const t = tremorPhase;
-          // Heavy forward stalker lean when agitated/deranged
+          // Heavy forward stalker lean when agitated/deranged (much calmer shaking in High mode)
+          const highCalm = highEyesActive ? 0.2 : 1.0;
           const hunchPitch = agitatedT * 0.09 + derangedT * 0.14;
           // Unhinged snapped head/body cocking wave (distinct asymmetric jolts)
           const rawCock = Math.sin(t * 0.29) + Math.sin(t * 0.71 + 1.4) * 0.55;
           const snappedCock = Math.sign(rawCock) * Math.pow(Math.abs(rawCock) / 1.55, 0.55);
-          const tiltZ = agitatedT * Math.sin(t * 0.38) * 0.045 + derangedT * snappedCock * 0.16;
+          const tiltZ =
+            agitatedT * Math.sin(t * 0.38) * 0.045 * highCalm +
+            derangedT * snappedCock * 0.16 * highCalm;
           // Fast visceral shudder / tremor at high escalation
-          const jitterX = (Math.sin(t * 7.3) * 0.6 + Math.cos(t * 11.9) * 0.4) * derangedT * 0.014;
-          const jitterZ = Math.sin(t * 9.7 + 0.8) * derangedT * 0.012;
-          const jitterRoll = Math.sin(t * 8.1) * derangedT * 0.025;
+          const jitterX = (Math.sin(t * 7.3) * 0.6 + Math.cos(t * 11.9) * 0.4) * derangedT * 0.014 * highCalm;
+          const jitterZ = Math.sin(t * 9.7 + 0.8) * derangedT * 0.012 * highCalm;
+          const jitterRoll = Math.sin(t * 8.1) * derangedT * 0.025 * highCalm;
           const heaveY =
             Math.abs(Math.sin(t * (0.42 + agitatedT * 0.25 + derangedT * 0.45))) *
-            (agitatedT * 0.018 + derangedT * 0.032);
+            (agitatedT * 0.018 + derangedT * 0.032) *
+            highCalm;
           const forwardShift = Math.sin(hunchPitch) * 0.32;
 
           bean.position.set(jitterX, BEAN_CENTER_Y - heaveY * 0.4, forwardShift * 0.25 + jitterZ);
@@ -730,9 +737,10 @@ export function buildEnemyMesh(
             );
       const hidePupilUnderShutLid = blinkT >= 0.82;
 
-      // Nervous pupil micro-tremor grows jagged and unmistakable in Agitated/Deranged
+      // Nervous pupil micro-tremor grows jagged and unmistakable in Agitated/Deranged (calmer in High mode)
+      const highEyeCalm = highEyesActive ? 0.2 : 1.0;
       const tremorAmp =
-        derangedT > 0.05
+        (derangedT > 0.05
           ? 0.0012 + derangedT * 0.0028 + (eyeCanAttack ? 0.0008 : 0)
           : eyeCanAttack
             ? 0.0011
@@ -740,7 +748,7 @@ export function buildEnemyMesh(
               ? 0.0009 + agitatedT * 0.0011
               : mood === 'search' || (mood === 'patrol' && awarenessT > 0.2)
                 ? 0.00075
-                : 0;
+                : 0) * highEyeCalm;
       const tx =
         tremorAmp > 0
           ? (Math.sin(tremorPhase * 2.7) * 0.65 + Math.sin(tremorPhase * 7.1) * 0.35) * tremorAmp
@@ -756,8 +764,10 @@ export function buildEnemyMesh(
         // Subtle two-eye convergence inward toward the nose bridge when staring closely
         const vergence = -side * convT * 0.09;
         // Slight erratic eye dart jitter when deranged, or slow lazy wander when stoned
-        const dartYaw = derangedT > 0.1 ? Math.sin(tremorPhase * (1.7 + i * 0.4)) * derangedT * 0.06 : 0;
-        const dartPitch = derangedT > 0.1 ? Math.cos(tremorPhase * (2.1 - i * 0.35)) * derangedT * 0.04 : 0;
+        const dartYaw =
+          derangedT > 0.1 ? Math.sin(tremorPhase * (1.7 + i * 0.4)) * derangedT * 0.06 * highEyeCalm : 0;
+        const dartPitch =
+          derangedT > 0.1 ? Math.cos(tremorPhase * (2.1 - i * 0.35)) * derangedT * 0.04 * highEyeCalm : 0;
         const highDriftYaw = highEyesActive
           ? Math.sin(tremorPhase * (0.045 + i * 0.017) + i * 1.8) * 0.055 + side * 0.03
           : 0;
@@ -800,7 +810,7 @@ export function buildEnemyMesh(
         // High mode keeps heavy, droopy half-closed stoned eyelids.
         const lidTwitch =
           derangedT > 0.05
-            ? Math.sin(tremorPhase * (3.9 + i * 1.4)) * derangedT * 0.09
+            ? Math.sin(tremorPhase * (3.9 + i * 1.4)) * derangedT * 0.09 * highEyeCalm
             : 0;
         const asymTilt =
           (mood !== 'chase' && awarenessT > 0.08 ? side * awarenessT * 0.13 : 0) +
@@ -1176,7 +1186,7 @@ export function buildEnemyMesh(
     },
     setJointVisible: (visible: boolean) => {
       aiJointRequested = visible;
-      mouthJointPivot.visible = visible && !proneActive;
+      mouthJointPivot.visible = visible && !proneActive && smokeRaise < 0.25;
       if (visible) {
         if (mouthJointPivot.parent !== bean) bean.add(mouthJointPivot);
       } else {
@@ -1187,6 +1197,9 @@ export function buildEnemyMesh(
         detailDirty = true;
         exhaleBurstRemaining = 0;
         exhaleBurstTimer = 0;
+        smokeRaise = 0;
+        smokeInhale = 0;
+        smokeBigExhaleActive = false;
         tipCurlTimer = 0;
         aiJointClock = 0;
         exhaleCooldown = 1.6 + Math.random() * 1.4;
@@ -1233,11 +1246,24 @@ export function buildEnemyMesh(
       smokeSystem = smoke;
     },
     setSmokePose: (raiseBlend: number, inhaleAmount: number, triggerExhale = false) => {
-      weapon.setSmokePose(raiseBlend, inhaleAmount);
+      smokeRaise = THREE.MathUtils.clamp(raiseBlend, 0, 1);
+      smokeInhale = THREE.MathUtils.clamp(inhaleAmount, 0, 1);
+      mouthJointPivot.visible = aiJointRequested && !proneActive && smokeRaise < 0.25;
+      weapon.setSmokePose(smokeRaise, smokeInhale);
+      if (aiJointRequested && !proneActive && !stunnedActive) {
+        if (smokeRaise > 0.001) {
+          eyesGroup.rotation.x = -0.09 * smokeRaise - 0.08 * smokeInhale;
+          eyesGroup.updateMatrix();
+        } else if (!bodyPoseActive && Math.abs(eyesGroup.rotation.x) > 1e-4) {
+          eyesGroup.rotation.x = 0;
+          eyesGroup.updateMatrix();
+        }
+      }
       if (triggerExhale && aiJointRequested && !proneActive) {
-        exhaleBurstRemaining = Math.max(exhaleBurstRemaining, 22);
+        exhaleBurstRemaining = Math.max(exhaleBurstRemaining, 30);
         exhaleBurstTimer = 0;
-        exhaleCooldown = 3.6 + Math.random() * 2.4;
+        smokeBigExhaleActive = true;
+        exhaleCooldown = 4.2 + Math.random() * 2.4;
       }
     },
     getEyeWorldPosition: (out: THREE.Vector3) => {
@@ -1254,15 +1280,18 @@ export function buildEnemyMesh(
       aiJoint.cherryGlowMat.opacity = 0.44 + pulse * 0.28;
       aiJoint.cherryGlow.scale.setScalar(0.12 + pulse * 0.025);
       weapon.updateJointVisual(aiJointClock);
+      if (smokeRaise > 0.001 && !proneActive && !stunnedActive) {
+        weapon.updateIdlePosture('idle', aiJointClock * 2.2, false, 0);
+      }
 
       if (!smokeSystem || !root.visible || isCulled) return;
       root.updateMatrixWorld();
 
-      // Periodic long breathed-out 3D exhale smoke plume from the AI (same as player!)
+      // Periodic long breathed-out 3D exhale smoke plume from the AI (extra thick after giant blunt drag)
       if (exhaleBurstRemaining > 0) {
         exhaleBurstTimer -= dt;
         if (exhaleBurstTimer <= 0) {
-          exhaleBurstTimer = 0.072;
+          exhaleBurstTimer = smokeBigExhaleActive ? 0.062 : 0.072;
           exhaleBurstRemaining -= 1;
 
           aiForwardScratch.set(0, 0, 1).applyQuaternion(root.quaternion).normalize();
@@ -1272,20 +1301,21 @@ export function buildEnemyMesh(
           aiMouthWorldScratch.y += (Math.random() - 0.5) * 0.06;
           aiMouthWorldScratch.z += (Math.random() - 0.5) * 0.08;
 
-          const speed = 1.65 + Math.random() * 0.45;
+          const speed = (smokeBigExhaleActive ? 1.85 : 1.65) + Math.random() * 0.45;
           aiVelScratch.set(
-            aiForwardScratch.x * speed + (Math.random() - 0.5) * 0.2,
-            0.12 + Math.random() * 0.12,
-            aiForwardScratch.z * speed + (Math.random() - 0.5) * 0.2,
+            aiForwardScratch.x * speed + (Math.random() - 0.5) * (smokeBigExhaleActive ? 0.34 : 0.2),
+            (smokeBigExhaleActive ? 0.16 : 0.12) + Math.random() * 0.14,
+            aiForwardScratch.z * speed + (Math.random() - 0.5) * (smokeBigExhaleActive ? 0.34 : 0.2),
           );
           smokeSystem.spawn(aiMouthWorldScratch, aiVelScratch, {
-            life: 4.8 + Math.random() * 1.4,
-            startScale: 0.24,
-            maxScale: 1.55 + Math.random() * 0.5,
-            opacity: 0.38,
+            life: (smokeBigExhaleActive ? 5.8 : 4.9) + Math.random() * 1.4,
+            startScale: smokeBigExhaleActive ? 0.32 : 0.26,
+            maxScale: (smokeBigExhaleActive ? 2.15 : 1.72) + Math.random() * 0.5,
+            opacity: smokeBigExhaleActive ? 0.62 : 0.46,
             isExhale: true,
             source: 'ai',
           });
+          if (exhaleBurstRemaining === 0) smokeBigExhaleActive = false;
         }
       } else {
         exhaleCooldown -= dt;
@@ -1293,13 +1323,14 @@ export function buildEnemyMesh(
           exhaleCooldown = 3.2 + Math.random() * 2.6;
           exhaleBurstRemaining = 14;
           exhaleBurstTimer = 0;
+          smokeBigExhaleActive = false;
         }
       }
 
       // Connected rising 3D smoke curls trailing off BOTH the mouth joint and the big hand joint
       tipCurlTimer -= dt;
       if (tipCurlTimer <= 0) {
-        tipCurlTimer = 0.14;
+        tipCurlTimer = smokeRaise > 0.05 ? 0.075 : 0.14;
         if (mouthJointPivot.visible) {
           aiTipScratch.copy(aiJoint.tipOffset);
           aiJoint.group.localToWorld(aiTipScratch);
@@ -1309,10 +1340,10 @@ export function buildEnemyMesh(
             (Math.random() - 0.5) * 0.09,
           );
           smokeSystem.spawn(aiTipScratch, aiVelScratch, {
-            life: 2.1 + Math.random() * 0.6,
-            startScale: 0.1,
-            maxScale: 0.54 + Math.random() * 0.16,
-            opacity: 0.24,
+            life: 2.3 + Math.random() * 0.6,
+            startScale: 0.13,
+            maxScale: 0.68 + Math.random() * 0.18,
+            opacity: 0.34,
             isExhale: false,
             source: 'ai',
           });
@@ -1325,10 +1356,10 @@ export function buildEnemyMesh(
           (Math.random() - 0.5) * 0.12,
         );
         smokeSystem.spawn(aiBigTipScratch, aiVelScratch, {
-          life: 2.4 + Math.random() * 0.7,
-          startScale: 0.18,
-          maxScale: 0.88 + Math.random() * 0.24,
-          opacity: 0.28,
+          life: 2.6 + Math.random() * 0.7,
+          startScale: 0.21,
+          maxScale: 1.05 + Math.random() * 0.24,
+          opacity: 0.4,
           isExhale: false,
           source: 'ai',
         });

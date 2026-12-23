@@ -240,22 +240,23 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
     const ag = isActive ? agitated : 0;
     const dg = isActive ? deranged : 0;
 
-    const swaySpeed = 0.16 + ag * 0.14 + dg * 0.24;
-    const sway = Math.sin(tremorPhase * swaySpeed) * (0.045 + ag * 0.03 + dg * 0.04);
+    const highCalmScale = usingJoint ? 0.2 : 1.0;
+    const swaySpeed = 0.16 + (ag * 0.14 + dg * 0.24) * highCalmScale;
+    const sway = Math.sin(tremorPhase * swaySpeed) * (0.045 + (ag * 0.03 + dg * 0.04) * highCalmScale);
     const twitch =
       mood === 'chase' && eyeCanAttack
-        ? Math.sin(tremorPhase * 1.9) * 0.06
+        ? Math.sin(tremorPhase * 1.9) * 0.06 * highCalmScale
         : 0;
-    // Erratic impatient bat twitches / spasmodic tremor when agitated or deranged
+    // Erratic impatient bat twitches / spasmodic tremor when agitated or deranged (chilled out in High mode)
     const spasm =
       dg > 0.01
-        ? (Math.sin(tremorPhase * 2.85) * 0.55 + Math.sin(tremorPhase * 6.4 + 1.3) * 0.45) * 0.095 * dg
+        ? (Math.sin(tremorPhase * 2.85) * 0.55 + Math.sin(tremorPhase * 6.4 + 1.3) * 0.45) * 0.095 * dg * highCalmScale
         : 0;
     const agTwitch =
       ag > 0.01
-        ? Math.pow(Math.max(0, Math.sin(tremorPhase * 0.62)), 6) * 0.14 * ag
+        ? Math.pow(Math.max(0, Math.sin(tremorPhase * 0.62)), 6) * 0.14 * ag * highCalmScale
         : 0;
-    const handShake = dg > 0.01 ? Math.sin(tremorPhase * 8.3) * 0.012 * dg : 0;
+    const handShake = dg > 0.01 ? Math.sin(tremorPhase * 8.3) * 0.012 * dg * highCalmScale : 0;
 
     // Natural right-handed carry: +rx tips forward toward +Z, +rz leans outward (-X) clear of capsule
     let px = -0.37;
@@ -299,12 +300,13 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
     if (smokeRaiseBlend > 0.001 && usingJoint) {
       const e = smokeRaiseBlend * smokeRaiseBlend * (3 - 2 * smokeRaiseBlend);
       const bob = Math.sin(tremorPhase * 0.45) * 0.015 * e;
-      px = THREE.MathUtils.lerp(px, -0.05, e);
-      py = THREE.MathUtils.lerp(py, 1.32, e) + bob;
-      pz = THREE.MathUtils.lerp(pz, 0.36, e);
-      rx = THREE.MathUtils.lerp(rx, 1.44, e);
-      ry = THREE.MathUtils.lerp(ry, -0.18, e);
-      rz = THREE.MathUtils.lerp(rz, 0.06, e);
+      const dragTilt = smokeInhaleAmount * 0.09;
+      px = THREE.MathUtils.lerp(px, -0.04, e);
+      py = THREE.MathUtils.lerp(py, 1.33, e) + bob + dragTilt * 0.14;
+      pz = THREE.MathUtils.lerp(pz, 0.31, e);
+      rx = THREE.MathUtils.lerp(rx, 1.34 - dragTilt, e);
+      ry = THREE.MathUtils.lerp(ry, -0.14, e);
+      rz = THREE.MathUtils.lerp(rz, 0.04, e);
     }
     let dirty = false;
     if (
@@ -430,16 +432,20 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       bigJoint.group.localToWorld(out);
     },
     setSmokePose: (raiseBlend, inhaleAmount) => {
+      const prevRaise = smokeRaiseBlend;
       smokeRaiseBlend = THREE.MathUtils.clamp(raiseBlend, 0, 1);
       smokeInhaleAmount = THREE.MathUtils.clamp(inhaleAmount, 0, 1);
+      if (usingJoint && !isSwinging && (smokeRaiseBlend > 0.001 || prevRaise > 0.001)) {
+        updateIdlePosture('idle', 0, false, 0);
+      }
     },
     updateJointVisual: (clockSec) => {
       if (!usingJoint) return;
       const pulse = 0.85 + 0.15 * Math.sin(clockSec * 5.2);
       const flare = smokeInhaleAmount;
-      bigJoint.emberMat.emissiveIntensity = 1.7 + pulse * 1.25 + flare * 3.1;
-      bigJoint.cherryGlowMat.opacity = Math.min(0.95, 0.48 + pulse * 0.28 + flare * 0.34);
-      bigJoint.cherryGlow.scale.setScalar(0.28 + pulse * 0.06 + flare * 0.14);
+      bigJoint.emberMat.emissiveIntensity = 1.7 + pulse * 1.25 + flare * 4.2;
+      bigJoint.cherryGlowMat.opacity = Math.min(0.98, 0.48 + pulse * 0.28 + flare * 0.42);
+      bigJoint.cherryGlow.scale.setScalar(0.28 + pulse * 0.06 + flare * 0.24);
     },
     dispose: () => {
       batGeom.dispose();

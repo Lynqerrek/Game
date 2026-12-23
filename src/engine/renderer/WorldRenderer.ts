@@ -107,7 +107,7 @@ export interface WorldEngineOptions {
   gameMode?: GameMode;
   onAiChange?: (ai: AiHudState) => void;
   onGameModeChange?: (mode: GameMode) => void;
-  onHighToast?: (text: string) => void;
+  onHighToast?: (text: string, priority?: 'ambient' | 'event') => void;
 }
 
 export interface WorldEngineHandle {
@@ -275,7 +275,7 @@ export function createWorldEngine(
     canvas,
     worldSmoke,
     (cfg) => lighting.applyLighting(cfg),
-    (text) => options.onHighToast?.(text),
+    (text) => showHighPrompt(text, 'ambient'),
     options.gameMode ?? 'normal',
   );
 
@@ -1045,11 +1045,13 @@ export function createWorldEngine(
       aiSmokeBreakTimer = 0;
       aiSmokeExhaled = false;
       enemyMesh.setSmokePose?.(0, 0, false);
+    } else {
+      aiSmokeCooldown = Math.max(aiSmokeCooldown, 10 + Math.random() * 6);
     }
   };
 
-  // AI smoke-break state (occasionally stops patrolling in Too High mode to puff the giant blunt)
-  const AI_SMOKE_BREAK_DURATION = 4.2;
+  // AI smoke-break state (occasionally stops patrolling in Too High mode to puff the giant blunt & calm down)
+  const AI_SMOKE_BREAK_DURATION = 4.8;
   const createShufflePicker = (items: readonly string[]): (() => string) => {
     let bag: string[] = [];
     let last = '';
@@ -1086,11 +1088,64 @@ export function createWorldEngine(
   ]);
   const pickCursedSlang = createShufflePicker(['dawg', 'bro', 'homie']);
   const pickCursedHighPrompt = () => `${pickCursedBase()} ${pickCursedSlang()}`;
-  let aiSmokeCooldown = 5 + Math.random() * 4;
+  const pickHideBase = createShufflePicker([
+    'they definitely didnt see us',
+    'just act natural',
+    'nobody check the closet',
+  ]);
+  const pickHideSlang = createShufflePicker(['bro', 'homie', 'dawg']);
+  const pickHideHighPrompt = () => {
+    const base = pickHideBase();
+    return base === 'nobody check the closet' ? base : `${base} ${pickHideSlang()}`;
+  };
+  const pickGeekedPrompt = createShufflePicker([
+    'you be tripping bro',
+    'you be tripping homie',
+    'you be tripping dawg',
+  ]);
+  const pickHideSpottedPrompt = createShufflePicker([
+    'aint no way you saw me bro',
+    'aint no way you saw me homie',
+    'aint no way you saw me dawg',
+    'aint no way you saw me',
+  ]);
+  const pickHideWalkAwayPrompt = createShufflePicker([
+    'yeah walk away',
+    'as i thought',
+    'you couldnt pull me out even if you tried',
+  ]);
+  const HIGH_TOAST_VISIBLE_SEC = 3.4;
+  let activeToastTimer = 0;
+  let activeToastPriority: 0 | 1 | 2 = 0;
+  let timeSinceLastToast = 99;
+  const showHighPrompt = (text: string, priority: 'ambient' | 'event'): boolean => {
+    const prioNum = priority === 'event' ? 2 : 1;
+    if (prioNum === 1 && (activeToastTimer > 0 || timeSinceLastToast < 4.5)) {
+      return false;
+    }
+    if (prioNum === 2 && activeToastPriority === 2 && activeToastTimer > 2.1) {
+      return false;
+    }
+    activeToastTimer = HIGH_TOAST_VISIBLE_SEC;
+    activeToastPriority = prioNum;
+    timeSinceLastToast = 0;
+    options.onHighToast?.(text, priority);
+    return true;
+  };
+  let aiSmokeCooldown = 14 + Math.random() * 10;
   let aiSmokeBreakActive = false;
   let aiSmokeBreakTimer = 0;
   let aiSmokeExhaled = false;
   let prevHoldingCursed = false;
+  let prevWasHidden = false;
+  let prevAiAtHideSpot = false;
+  let hideWalkAwayPending = false;
+  let prevEscTierHigh = 'calm';
+  let hideToastCooldown = 0;
+  let hideSpotSawToastCooldown = 0;
+  let hideSpotWalkAwayCooldown = 0;
+  let hideSpotSettleTimer = 0;
+  let hideThoughtTimer = 14 + Math.random() * 8;
   applyHighModeVisuals(highMode.getMode() === 'too_high');
 
   const hasStateChanged = (a: ControllerState, b: ControllerState): boolean => {
@@ -1195,7 +1250,7 @@ export function createWorldEngine(
     risingFog.update(clampedDt);
     const holdingCursedItem = state.heldItemKind === 'cursed';
     if (holdingCursedItem && !prevHoldingCursed && highMode.getMode() === 'too_high' && !caughtSeq.active) {
-      options.onHighToast?.(pickCursedHighPrompt());
+      showHighPrompt(pickCursedHighPrompt(), 'event');
     }
     prevHoldingCursed = holdingCursedItem;
     enemyAI.setCursedRage?.(holdingCursedItem);
@@ -1447,10 +1502,75 @@ export function createWorldEngine(
     }
     enemyAI.setSmokeBlinded(eyesInPlayerSmoke);
     const isHighModeEarly = highMode.getMode() === 'too_high';
+    if (activeToastTimer > 0) {
+      activeToastTimer = Math.max(0, activeToastTimer - clampedDt);
+      if (activeToastTimer === 0) activeToastPriority = 0;
+    } else {
+      timeSinceLastToast = Math.min(99, timeSinceLastToast + clampedDt);
+    }
+    hideToastCooldown = Math.max(0, hideToastCooldown - clampedDt);
+    hideSpotSawToastCooldown = Math.max(0, hideSpotSawToastCooldown - clampedDt);
+    hideSpotWalkAwayCooldown = Math.max(0, hideSpotWalkAwayCooldown - clampedDt);
+    const aiArrivedAtHideSpot =
+      playerPose.isHidden &&
+      lastAiSnapshot !== null &&
+      lastAiSnapshot.enabled &&
+      !lastAiSnapshot.ghostMode &&
+      hideCheck.isArrivedAtSpot(enemyAI);
+    if (isHighModeEarly && !caughtSeq.active) {
+      if (aiArrivedAtHideSpot) {
+        hideSpotSettleTimer += clampedDt;
+        if (hideSpotSettleTimer >= 0.45 && !prevAiAtHideSpot) {
+          prevAiAtHideSpot = true;
+          hideWalkAwayPending = true;
+          hideThoughtTimer = 16 + Math.random() * 8;
+          if (hideSpotSawToastCooldown <= 0 && showHighPrompt(pickHideSpottedPrompt(), 'event')) {
+            hideSpotSawToastCooldown = 12;
+          }
+        }
+      } else {
+        if (
+          hideWalkAwayPending &&
+          playerPose.isHidden &&
+          lastAiSnapshot &&
+          lastAiSnapshot.enabled &&
+          !lastAiSnapshot.ghostMode &&
+          !hideCheck.isHoldingAi(enemyAI)
+        ) {
+          hideWalkAwayPending = false;
+          hideThoughtTimer = 16 + Math.random() * 8;
+          if (hideSpotWalkAwayCooldown <= 0 && showHighPrompt(pickHideWalkAwayPrompt(), 'event')) {
+            hideSpotWalkAwayCooldown = 12;
+          }
+        } else if (!playerPose.isHidden) {
+          hideWalkAwayPending = false;
+        }
+        hideSpotSettleTimer = 0;
+        prevAiAtHideSpot = false;
+      }
+      if (playerPose.isHidden && !prevWasHidden) {
+        hideThoughtTimer = 16 + Math.random() * 8;
+        if (!aiArrivedAtHideSpot && hideToastCooldown <= 0 && showHighPrompt(pickHideHighPrompt(), 'event')) {
+          hideToastCooldown = 10;
+        }
+      } else if (playerPose.isHidden && !aiArrivedAtHideSpot) {
+        hideThoughtTimer -= clampedDt;
+        if (hideThoughtTimer <= 0) {
+          if (showHighPrompt(pickHideHighPrompt(), 'ambient')) {
+            hideThoughtTimer = 22 + Math.random() * 10;
+          } else {
+            hideThoughtTimer = 5.0;
+          }
+        }
+      }
+    } else {
+      hideSpotSettleTimer = 0;
+      prevAiAtHideSpot = false;
+      hideWalkAwayPending = false;
+    }
+    prevWasHidden = playerPose.isHidden;
+
     if (aiSmokeBreakActive) {
-      const dxSmoke = lastAiX - playerPose.posX;
-      const dzSmoke = lastAiZ - playerPose.posZ;
-      const distSqSmoke = dxSmoke * dxSmoke + dzSmoke * dzSmoke;
       const prevSnap = lastAiSnapshot;
       const interrupted =
         !isHighModeEarly ||
@@ -1458,17 +1578,16 @@ export function createWorldEngine(
         !enemyAI.isEnabled() ||
         enemyAI.isGhostMode() ||
         !prevSnap ||
-        prevSnap.state !== 'patrol' ||
+        (prevSnap.state !== 'patrol' && prevSnap.state !== 'search' && prevSnap.state !== 'chase') ||
         prevSnap.isStunned ||
         prevSnap.isBlinded ||
         prevSnap.isCursedRaged ||
-        prevSnap.canAttack ||
-        (!playerPose.isHidden && distSqSmoke < 2.8 * 2.8);
+        prevSnap.canAttack;
       if (interrupted) {
         aiSmokeBreakActive = false;
         aiSmokeBreakTimer = 0;
         aiSmokeExhaled = false;
-        aiSmokeCooldown = 8 + Math.random() * 7;
+        aiSmokeCooldown = 14 + Math.random() * 8;
         enemyMesh.setSmokePose?.(0, 0, false);
       } else {
         aiSmokeBreakTimer += clampedDt;
@@ -1476,13 +1595,13 @@ export function createWorldEngine(
         let raiseBlend = 0;
         let inhaleAmt = 0;
         let triggerExhale = false;
-        if (t < 0.9) {
-          raiseBlend = t / 0.9;
-        } else if (t < 2.15) {
+        if (t < 1.0) {
+          raiseBlend = t / 1.0;
+        } else if (t < 2.45) {
           raiseBlend = 1;
-          inhaleAmt = Math.sin(((t - 0.9) / 1.25) * Math.PI);
-        } else if (t < 3.05) {
-          raiseBlend = 1 - (t - 2.15) / 0.9;
+          inhaleAmt = Math.sin(((t - 1.0) / 1.45) * Math.PI);
+        } else if (t < 3.45) {
+          raiseBlend = 1 - (t - 2.45) / 1.0;
           if (!aiSmokeExhaled) {
             aiSmokeExhaled = true;
             triggerExhale = true;
@@ -1491,9 +1610,16 @@ export function createWorldEngine(
           aiSmokeBreakActive = false;
           aiSmokeBreakTimer = 0;
           aiSmokeExhaled = false;
-          aiSmokeCooldown = 10 + Math.random() * 9;
+          const escAfter = prevSnap.escalationLevel ?? 0;
+          aiSmokeCooldown =
+            escAfter >= 0.5
+              ? 14 + Math.random() * 9
+              : escAfter >= 0.25
+                ? 18 + Math.random() * 10
+                : 24 + Math.random() * 14;
         }
         enemyMesh.setSmokePose?.(raiseBlend, inhaleAmt, triggerExhale);
+        lastAiSnapshot = enemyAI.coolEscalation(clampedDt, 0.06);
       }
     } else if (
       isHighModeEarly &&
@@ -1501,24 +1627,23 @@ export function createWorldEngine(
       lastAiSnapshot &&
       lastAiSnapshot.enabled &&
       !lastAiSnapshot.ghostMode &&
-      lastAiSnapshot.state === 'patrol' &&
+      (lastAiSnapshot.state === 'patrol' ||
+        lastAiSnapshot.state === 'search' ||
+        lastAiSnapshot.state === 'chase') &&
       !lastAiSnapshot.isStunned &&
       !lastAiSnapshot.isBlinded &&
       !lastAiSnapshot.isCursedRaged &&
       !lastAiSnapshot.canAttack
     ) {
-      aiSmokeCooldown -= clampedDt;
+      const escNow = lastAiSnapshot.escalationLevel ?? 0;
+      const isChasingNow = lastAiSnapshot.state === 'chase';
+      const cooldownRate = isChasingNow || escNow >= 0.5 ? 1.25 : escNow >= 0.25 ? 1.1 : 1.0;
+      aiSmokeCooldown -= clampedDt * cooldownRate;
       if (aiSmokeCooldown <= 0) {
-        const dxSmoke = lastAiX - playerPose.posX;
-        const dzSmoke = lastAiZ - playerPose.posZ;
-        if (playerPose.isHidden || dxSmoke * dxSmoke + dzSmoke * dzSmoke >= 3.4 * 3.4) {
-          aiSmokeBreakActive = true;
-          aiSmokeBreakTimer = 0;
-          aiSmokeExhaled = false;
-          options.onHighToast?.(pickAiSmokePrompt());
-        } else {
-          aiSmokeCooldown = 3.0;
-        }
+        aiSmokeBreakActive = true;
+        aiSmokeBreakTimer = 0;
+        aiSmokeExhaled = false;
+        showHighPrompt(pickAiSmokePrompt(), 'event');
       }
     }
 
@@ -1792,6 +1917,16 @@ export function createWorldEngine(
     const rawEscLevel = aiSnapshot.escalationLevel ?? 0;
     const liveEscLevel = Number.isFinite(rawEscLevel) ? Math.min(1, Math.max(0, rawEscLevel)) : 0;
     const liveEscTier = aiSnapshot.escalationTier ?? 'calm';
+    if (
+      isHighModeEarly &&
+      !caughtSeq.active &&
+      liveEscTier === 'paranoid' &&
+      prevEscTierHigh !== 'paranoid'
+    ) {
+      showHighPrompt(pickGeekedPrompt(), 'event');
+      aiSmokeCooldown = Math.min(aiSmokeCooldown, 8.0 + Math.random() * 4.0);
+    }
+    prevEscTierHigh = liveEscTier;
     const rawQuietProg = aiSnapshot.escalationQuietProgress ?? 1;
     const liveEscQuietProgress = Number.isFinite(rawQuietProg)
       ? Math.min(1, Math.max(0, rawQuietProg))
@@ -2249,12 +2384,18 @@ export function createWorldEngine(
       highMode.setMode(mode);
       const next = highMode.getMode();
       applyHighModeVisuals(next === 'too_high');
+      activeToastTimer = HIGH_TOAST_VISIBLE_SEC;
+      activeToastPriority = 2;
+      timeSinceLastToast = 0;
       options.onGameModeChange?.(next);
     },
     getGameMode: () => highMode.getMode(),
     toggleGameMode: () => {
       const next = highMode.toggleMode();
       applyHighModeVisuals(next === 'too_high');
+      activeToastTimer = HIGH_TOAST_VISIBLE_SEC;
+      activeToastPriority = 2;
+      timeSinceLastToast = 0;
       options.onGameModeChange?.(next);
       return next;
     },

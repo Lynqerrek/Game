@@ -73,6 +73,10 @@ export class HideCheckController {
     return this.hideStandPose.has(ai);
   }
 
+  public isArrivedAtSpot(ai: EnemyAIController): boolean {
+    return this.hideStandPose.get(ai)?.arrived === true;
+  }
+
   public clearActiveCheck(): void {
     this.sawHideMemory.clear();
     this.hideWaitTimer.clear();

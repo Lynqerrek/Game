@@ -798,6 +798,18 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.escalation.onTrapSnap();
   }
 
+  public coolEscalation(dt: number, rate = 0.06): EnemyAISnapshot {
+    if (this.enabled) {
+      this.escalation.coolDown(dt, rate);
+    }
+    this.snapshot.escalationLevel = this.escalation.getLevel();
+    this.snapshot.escalationTier = this.escalation.getTier();
+    this.snapshot.escalationQuietProgress = this.escalation.getQuietHoldProgress();
+    this.snapshot.escalationQuietRemainingSec = this.escalation.getQuietHoldRemainingSec();
+    this.snapshot.escalationCooling = this.escalation.isCoolingDown();
+    return this.snapshot;
+  }
+
   public alertToNoise(
     noiseX: number,
     noiseZ: number,

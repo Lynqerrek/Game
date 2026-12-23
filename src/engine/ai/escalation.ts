@@ -199,6 +199,25 @@ export class EnemyEscalationSystem {
     }
   }
 
+  public coolDown(dt: number, rate: number): void {
+    if (!Number.isFinite(dt) || dt <= 0 || !Number.isFinite(rate) || rate <= 0) return;
+    if (!Number.isFinite(this.level)) this.level = 0;
+    this.clock += dt;
+    this.timeSinceEvent = Math.max(this.timeSinceEvent, this.getQuietHoldSec());
+    if (this.noiseBurst > 0) {
+      this.noiseBurst = Math.max(0, this.noiseBurst - dt * 0.75);
+    }
+    if (this.creakBurst > 0) {
+      this.creakBurst = Math.max(0, this.creakBurst - dt * 0.7);
+    }
+    if (this.level > 0) {
+      this.level = Math.max(0, this.level - rate * dt);
+      this.isCooling = this.level > 0;
+    } else {
+      this.isCooling = false;
+    }
+  }
+
   public getModifiers(): EscalationModifiers {
     const l = this.level;
     const tier = this.getTier();

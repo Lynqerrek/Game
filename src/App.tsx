@@ -91,6 +91,10 @@ export default function App() {
   const prevIsStunnedRef = useRef(false);
   const prevStunPeakRef = useRef(0);
   const stunToastIdRef = useRef(0);
+  const toastGateRef = useRef<{ expiresAt: number; priority: 1 | 2 }>({
+    expiresAt: 0,
+    priority: 1,
+  });
   const cheatPulseIdRef = useRef(0);
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
@@ -152,7 +156,13 @@ export default function App() {
         setGameMode(nextMode);
         setStunToast(null);
       },
-      onHighToast: (text) => {
+      onHighToast: (text, priority = 'event') => {
+        const now = performance.now();
+        const gate = toastGateRef.current;
+        if (priority === 'ambient' && now < gate.expiresAt + 2500) return;
+        if (priority === 'event' && gate.priority === 2 && now < gate.expiresAt - 1200) return;
+        gate.expiresAt = now + 3350;
+        gate.priority = priority === 'event' ? 2 : 1;
         stunToastIdRef.current += 1;
         setStunToast({ id: stunToastIdRef.current, text, tone: 'high' });
       },
@@ -170,6 +180,8 @@ export default function App() {
 
     const triggerHighModeCheat = () => {
       const nextMode = engine.toggleGameMode();
+      toastGateRef.current.expiresAt = performance.now() + 3350;
+      toastGateRef.current.priority = 2;
       stunToastIdRef.current += 1;
       cheatPulseIdRef.current += 1;
       setCheatPulse({
@@ -449,6 +461,8 @@ export default function App() {
 
     if (isStunned && (!prevIsStunnedRef.current || stunCeil > prevStunPeakRef.current + 1)) {
       prevStunPeakRef.current = stunCeil;
+      toastGateRef.current.expiresAt = performance.now() + 3350;
+      toastGateRef.current.priority = 2;
       stunToastIdRef.current += 1;
       if (gameModeRef.current === 'too_high') {
         setStunToast({
@@ -470,6 +484,8 @@ export default function App() {
 
   useEffect(() => {
     if (!aiState.owlShotTrack || aiState.caught) return;
+    toastGateRef.current.expiresAt = performance.now() + 3350;
+    toastGateRef.current.priority = 2;
     stunToastIdRef.current += 1;
     if (gameModeRef.current === 'too_high') {
       setStunToast({

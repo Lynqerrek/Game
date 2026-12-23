@@ -41,6 +41,12 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
+      - name: Upload Pages artifact
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
   deploy:
     name: Deploy to GitHub Pages
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
@@ -65,35 +71,6 @@ jobs:
         if: steps.pages.outcome != 'success'
         run: |
           echo "::notice title=GitHub Pages not enabled::CI passed, but GitHub Pages deployment was skipped because Pages is not enabled for this repository. Enable it under Settings -> Pages -> Source: GitHub Actions."
-
-      - name: Checkout repository
-        if: steps.pages.outcome == 'success'
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        if: steps.pages.outcome == 'success'
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-
-      - name: Install dependencies
-        if: steps.pages.outcome == 'success'
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
-
-      - name: Build production bundle
-        if: steps.pages.outcome == 'success'
-        run: npm run build
-
-      - name: Upload Pages artifact
-        if: steps.pages.outcome == 'success'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./dist
 
       - name: Deploy to GitHub Pages
         if: steps.pages.outcome == 'success'

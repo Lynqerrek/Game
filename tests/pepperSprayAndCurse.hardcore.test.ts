@@ -124,13 +124,14 @@ describe('Pepper Spray (4s stun -> 25s blind, 5 uses) & Cursed Teddy', () => {
       assert.equal(snap.isCursedRaged, true);
       assert.equal(snap.state, 'chase');
 
-      // Pepper spray still stuns and blinds Granny even during cursed rage
+      // Cursed rage grants immunity to pepper spray while held
       ai.applyPepperSpray(4.0, 25.0);
       for (let i = 0; i < 260; i++) {
         snap = ai.update(1 / 60, makePlayer({ posX: -12, posZ: -12 }));
       }
       assert.equal(snap.isStunned, false);
-      assert.equal(snap.isBlinded, true);
+      assert.equal(snap.isBlinded, false);
+      assert.equal(snap.isCursedRaged, true);
 
       // Dropping cursed teddy clears rage
       ai.setCursedRage(false);

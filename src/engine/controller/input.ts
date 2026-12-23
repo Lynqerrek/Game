@@ -208,9 +208,18 @@ export class ControllerInputHandler {
 
   private onMouseDown(e: MouseEvent): void {
     const insideCanvas =
-      e.target instanceof Node ? this.domElement.contains(e.target) : e.target === this.domElement;
+      typeof Node !== 'undefined' && e.target instanceof Node
+        ? this.domElement.contains(e.target)
+        : e.target === this.domElement;
     if (!this.isPointerLocked && !insideCanvas) return;
-    if (!this.isPointerLocked && e.target instanceof Element && e.target.closest('button')) return;
+    if (
+      !this.isPointerLocked &&
+      typeof Element !== 'undefined' &&
+      e.target instanceof Element &&
+      e.target.closest('button')
+    ) {
+      return;
+    }
 
     this.isUsingGamepad = false;
     if (e.button === 2) {

@@ -17,7 +17,7 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
       // Hold multiple movement keys and RMB squint, then fire blur
       rig.keyDown('KeyW');
       rig.keyDown('KeyD');
-      rig.env.canvasElement.emit('pointerdown', { button: 2 });
+      rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
       rig.step(20, 1 / 60);
       assert.equal(rig.state.velZ !== 0 || rig.state.velX !== 0, true);
       assert.equal(rig.lastPublicState.isSquinting || rig.camera.zoom > 1.05, true);
@@ -32,7 +32,7 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
       rig.env.documentTarget.emit('pointerlockchange');
       rig.keyDown('KeyA');
       rig.env.canvasElement.emit('pointerdown', { button: 0, pointerId: 7, clientX: 100, clientY: 100 });
-      rig.env.canvasElement.emit('pointerdown', { button: 2 });
+      rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
       rig.step(10, 1 / 60);
 
       (rig.env.documentTarget as unknown as { visibilityState: string }).visibilityState = 'hidden';
@@ -71,11 +71,11 @@ describe('Hardcore Glitches, Stress Chaos & Cross-FPS Invariants', () => {
       rig.step(5, 1 / 60);
       assertAllFinite(rig, 'poison look idle');
 
-      rig.env.canvasElement.emit('pointerdown', { button: 2 });
+      rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
       poisonLook();
       rig.step(5, 1 / 60);
       assertAllFinite(rig, 'poison look squint');
-      rig.env.windowTarget.emit('pointerup', { button: 2 });
+      rig.env.windowTarget.emit('mouseup', { button: 2 });
 
       // Vault animation look
       rig.teleport(0, 0, 2.98, 0, -0.15);

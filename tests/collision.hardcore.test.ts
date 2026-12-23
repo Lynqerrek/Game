@@ -320,7 +320,7 @@ describe('Hardcore Collision, Step-Up, Crouch & Grounding', () => {
       const baseFov = rig.camera.fov;
 
       // Hold Right Mouse Button -> squint zooms camera.zoom in slowly without changing camera.fov
-      rig.env.canvasElement.emit('pointerdown', { button: 2 });
+      rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
       const psEarly = rig.step(12, 1 / 60);
       assert.equal(psEarly.isSquinting, true, 'isSquinting must be true while holding RMB');
       assert.ok(
@@ -350,7 +350,7 @@ describe('Hardcore Collision, Step-Up, Crouch & Grounding', () => {
       rig.releaseAllKeys();
 
       // Release RMB -> camera.zoom, isSquinting, & look sensitivity restore cleanly
-      rig.env.windowTarget.emit('pointerup', { button: 2 });
+      rig.env.windowTarget.emit('mouseup', { button: 2 });
       const psRelease = rig.step(45, 1 / 60);
       assert.equal(psRelease.isSquinting, false, 'isSquinting must clear on RMB release');
       assert.ok(

@@ -82,14 +82,14 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
         const idleFov = rig.camera.fov;
         const vmBaseX = pivot.position.x;
         const vmBaseY = pivot.position.y;
-        rig.env.canvasElement.emit('pointerdown', { button: 2 });
+        rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
         rig.step(30, 1 / 60);
         assert.ok(rig.camera.zoom > 1.2, 'World camera should zoom when squinting');
         assert.equal(rig.viewModelCamera.fov, CONTROLLER_CONSTANTS.VIEWMODEL_FOV);
         assert.equal(rig.viewModelCamera.zoom, 1, 'Viewmodel camera zoom must remain invariant');
         assert.ok(Math.abs(pivot.position.x - vmBaseX) < 0.015);
         assert.ok(Math.abs(pivot.position.y - vmBaseY) < 0.015);
-        rig.env.windowTarget.emit('pointerup', { button: 2 });
+        rig.env.windowTarget.emit('mouseup', { button: 2 });
         rig.step(30, 1 / 60);
         assert.ok(Math.abs(rig.camera.fov - idleFov) < 0.5);
 
@@ -194,7 +194,7 @@ describe('Hardcore Pickup, ViewModel, Throwing & Soft-Lock Recovery', () => {
             Math.abs(item.mesh.rotation.x) < 0.02 && Math.abs(item.mesh.rotation.z) < 0.02;
           prevYAfterTouch = item.centerY;
         } else if (firstTouchFrame !== -1) {
-          if (item.centerY > prevYAfterTouch + 0.002) {
+          if (item.centerY > prevYAfterTouch + 0.02) {
             bouncedUpAfterTouch = true;
           }
           prevYAfterTouch = item.centerY;

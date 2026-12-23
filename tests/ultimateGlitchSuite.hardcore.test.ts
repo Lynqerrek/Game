@@ -171,7 +171,7 @@ describe('Ultimate Glitch & Invariant Suite', () => {
       rig.tapKey('KeyE');
       for (let i = 0; i < 160 && rig.step(1, 1 / 60).isBedAnimating; i++) {}
       assert.equal(rig.lastPublicState.isBedHiding, true);
-      rig.env.canvasElement.emit('pointerdown', { button: 2 });
+      rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
       rig.keyDown('KeyD');
       rig.step(60, 1 / 60);
       rig.keyUp('KeyD');
@@ -181,7 +181,7 @@ describe('Ultimate Glitch & Invariant Suite', () => {
       rig.step(40, 1 / 60); // idle stressed breath while squinted
       assertAllFinite(rig, 'panic bed slide + squint');
       assert.ok(Math.abs(rig.state.posZ - bed.centerZ) <= bed.halfL - CONTROLLER_CONSTANTS.BED_SLIDE_EDGE_MARGIN + 0.02);
-      rig.env.windowTarget.emit('pointerup', { button: 2 });
+      rig.env.windowTarget.emit('mouseup', { button: 2 });
       rig.tapKey('KeyE');
       for (let i = 0; i < 160 && rig.step(1, 1 / 60).isBedAnimating; i++) {}
       assert.equal(rig.lastPublicState.isBedHiding, false);
@@ -264,10 +264,10 @@ describe('Ultimate Glitch & Invariant Suite', () => {
       rig.keyDown('KeyQ');
       rig.look(300, -150);
       rig.env.canvasElement.emit('pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
-      rig.env.canvasElement.emit('pointerdown', { button: 2 });
+      rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
       rig.env.windowTarget.emit('pointermove', { pointerId: 1, clientX: 200, clientY: 100 });
       rig.env.windowTarget.emit('pointerup', { button: 0, pointerId: 1 });
-      rig.env.windowTarget.emit('pointerup', { button: 2 });
+      rig.env.windowTarget.emit('mouseup', { button: 2 });
       rig.env.windowTarget.emit('blur');
       rig.env.documentTarget.emit('visibilitychange');
       rig.env.documentTarget.emit('pointerlockchange');
@@ -598,7 +598,7 @@ describe('Ultimate Glitch & Invariant Suite', () => {
         rig.teleport(9.6, 3.36, -3.5, 0.5, 0.2);
         rig.state.isGrounded = false;
         rig.state.fallPeakY = 3.36;
-        rig.env.canvasElement.emit('pointerdown', { button: 2 });
+        rig.env.documentTarget.emit('mousedown', { button: 2, target: rig.env.canvasElement });
         rig.keyDown('KeyW');
         let stunned = false;
         for (let i = 0; i < 240; i++) {
@@ -609,7 +609,7 @@ describe('Ultimate Glitch & Invariant Suite', () => {
         }
         assert.equal(stunned, true, `Drop ${drop} must stun`);
         assert.ok(rig.state.limpTimer <= CONTROLLER_CONSTANTS.LIMP_MAX_DURATION);
-        rig.env.windowTarget.emit('pointerup', { button: 2 });
+        rig.env.windowTarget.emit('mouseup', { button: 2 });
         rig.releaseAllKeys();
       }
       rig.step(30, 1 / 60);

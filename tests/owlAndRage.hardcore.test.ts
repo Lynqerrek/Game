@@ -52,8 +52,42 @@ describe('Watcher Owl (flight, landing, head-tracking, black fog vanish, non-rag
       }
 
       owlMesh.update(owl.getState(), 1 / 60);
+      owlMesh.root.updateMatrixWorld(true);
       assert.ok(Number.isFinite(owlMesh.root.position.y));
       assert.ok(owlMesh.root.children.length > 0);
+
+      // Guaranteed mathematical left/right wing symmetry (both folded & outstretched!)
+      for (const spread of [0, 1]) {
+        owlMesh.update(
+          {
+            ...owl.getState(),
+            x: 0,
+            y: 0,
+            z: 0,
+            yaw: 0,
+            pitch: 0,
+            roll: 0,
+            wingSpread: spread,
+            wingFlapAngle: 0,
+            wingWristFold: 0,
+            wingPuff: 0,
+          },
+          1 / 60,
+        );
+        owlMesh.root.updateMatrixWorld(true);
+        const leftBox = new THREE.Box3().setFromObject(owlMesh.wingLeftRoot);
+        const rightBox = new THREE.Box3().setFromObject(owlMesh.wingRightRoot);
+        const leftSpan = leftBox.max.x - leftBox.min.x;
+        const rightSpan = rightBox.max.x - rightBox.min.x;
+        assert.ok(
+          Math.abs(leftSpan - rightSpan) < 1e-4,
+          `Wing lengths mismatch (spread=${spread}): left=${leftSpan.toFixed(5)} right=${rightSpan.toFixed(5)}`,
+        );
+        assert.ok(
+          Math.abs(leftBox.max.x + rightBox.min.x) < 1e-4,
+          `Wing tips not mirrored across X=0 (spread=${spread}): leftMax=${leftBox.max.x.toFixed(5)} rightMin=${rightBox.min.x.toFixed(5)}`,
+        );
+      }
     } finally {
       owlMesh.dispose();
       rig.dispose();
@@ -91,31 +125,119 @@ describe('Watcher Owl (flight, landing, head-tracking, black fog vanish, non-rag
       `Expected owl head yaw to swing from right (${rightHeadYaw.toFixed(3)}) to left (${leftHeadYaw.toFixed(3)})`,
     );
     assert.ok(state.headPitch > 0, 'Expected owl to tilt head downward toward lower player');
-    assert.ok(state.eyeGlow > 0.3, 'Expected owl eyes to glow while watching player');
+    assert.ok(state.eyeFocus > 0.3, 'Expected owl eyes to focus while watching player');
   });
 
-  it('takes off, flies along an elevated arc, and lands cleanly on another perch', () => {
-    const owl = new OwlController(DEFAULT_OWL_PERCHES);
-    const initialPerch = owl.getCurrentPerch();
-    const seenPhases = new Set<string>([owl.getPhase()]);
-    let maxY = owl.getPosition().y;
+  it('mostly stays perched when player is near, occasionally relocates closer when far, and flees loud sounds', () => {
+    const rig = createFullSceneRig();
+    const owl = new OwlController(DEFAULT_OWL_PERCHES, rig.built.colliders);
+    try {
+      const startPerch = owl.getCurrentPerch();
+      // Nearby player (5m): stays perched calmly for 25 seconds
+      for (let i = 0; i < 25 * 60; i++) {
+        owl.update(1 / 60, { x: startPerch.x, y: 1.4, z: startPerch.z + 5 });
+      }
+      assert.equal(owl.getPhase(), 'perched', 'Owl should mostly stay where it is when player is nearby');
+      assert.equal(owl.getCurrentPerch().id, startPerch.id);
 
-    // Trigger takeoff toward another perch
-    owl.triggerFlightTo(3);
-    for (let i = 0; i < 420; i++) {
-      const s = owl.update(1 / 60, { x: 0, y: 1.4, z: 6 });
-      seenPhases.add(s.phase);
-      if (s.y > maxY) maxY = s.y;
-      assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z));
-      if (s.phase === 'perched' && i > 60) break;
+      // Soft sound only makes it alert without flying away
+      const scaredSoft = owl.notifyNoise(startPerch.x + 2, 1.0, startPerch.z + 2, 0.25, 10);
+      assert.equal(scaredSoft, false);
+      assert.equal(owl.getPhase(), 'alert');
+      for (let i = 0; i < 4 * 60; i++) {
+        owl.update(1 / 60, { x: startPerch.x, y: 1.4, z: startPerch.z + 5 });
+      }
+      assert.equal(owl.getPhase(), 'perched');
+
+      // Loud sound scares it into startled -> taking_off -> flees far away from sound
+      const noisePos = { x: startPerch.x, y: 1.0, z: startPerch.z + 1.5 };
+      const scaredLoud = owl.notifyNoise(noisePos.x, noisePos.y, noisePos.z, 0.95, 18);
+      assert.equal(scaredLoud, true);
+      assert.equal(owl.getPhase(), 'startled');
+
+      let tookOff = false;
+      for (let i = 0; i < 480; i++) {
+        const s = owl.update(1 / 60, { x: noisePos.x, y: 1.4, z: noisePos.z });
+        if (s.phase === 'taking_off' || s.phase === 'flying') tookOff = true;
+        if (s.phase === 'perched' && tookOff) break;
+      }
+      assert.equal(tookOff, true, 'Loud sound must make owl take off');
+      assert.notEqual(owl.getCurrentPerch().id, startPerch.id, 'Scared owl should move to a different perch');
+      const endPerch = owl.getCurrentPerch();
+      const startDist = Math.hypot(startPerch.x - noisePos.x, startPerch.z - noisePos.z);
+      const endDist = Math.hypot(endPerch.x - noisePos.x, endPerch.z - noisePos.z);
+      assert.ok(endDist > startDist, `Expected owl to flee farther from loud sound (${startDist.toFixed(1)} -> ${endDist.toFixed(1)})`);
+
+      // When player stays very far away (> 9.5m) for a long stretch, owl eventually repositions nearer
+      const farPlayer = { x: -endPerch.x, y: 1.4, z: -endPerch.z };
+      const distBefore = Math.hypot(endPerch.x - farPlayer.x, endPerch.z - farPlayer.z);
+      if (distBefore > 9.5) {
+        let relocated = false;
+        for (let i = 0; i < 32 * 60; i++) {
+          const s = owl.update(1 / 60, farPlayer);
+          if (s.phase === 'taking_off' || s.phase === 'flying') relocated = true;
+          if (s.phase === 'perched' && relocated) break;
+        }
+        assert.equal(relocated, true, 'Owl should eventually reposition when player stays far away');
+        const newPerch = owl.getCurrentPerch();
+        const distAfter = Math.hypot(newPerch.x - farPlayer.x, newPerch.z - farPlayer.z);
+        assert.ok(distAfter < distBefore, `Expected repositioned perch closer to player (${distBefore.toFixed(1)} -> ${distAfter.toFixed(1)})`);
+      }
+    } finally {
+      rig.dispose();
     }
+  });
 
-    assert.ok(seenPhases.has('taking_off'), 'Expected taking_off phase');
-    assert.ok(seenPhases.has('flying'), 'Expected flying phase');
-    assert.ok(seenPhases.has('landing'), 'Expected landing phase');
-    assert.equal(owl.getPhase(), 'perched', 'Expected owl to land back into perched phase');
-    assert.notEqual(owl.getCurrentPerch().id, initialPerch.id, 'Expected owl to move to a new perch');
-    assert.ok(maxY > initialPerch.y + 0.5, `Expected flight arc above perch height, got maxY=${maxY}`);
+  it('takes off, flies along a collision-free elevated arc, and lands cleanly on another perch', () => {
+    const rig = createFullSceneRig();
+    const owl = new OwlController(DEFAULT_OWL_PERCHES, rig.built.colliders);
+    try {
+      const initialPerch = owl.getCurrentPerch();
+      const seenPhases = new Set<string>([owl.getPhase()]);
+      let maxY = owl.getPosition().y;
+
+      // Test every perch-to-perch flight path against all solid colliders
+      for (let fromIdx = 0; fromIdx < DEFAULT_OWL_PERCHES.length; fromIdx++) {
+        const destIdx = (fromIdx + 3) % DEFAULT_OWL_PERCHES.length;
+        owl.triggerFlightTo(destIdx);
+        for (let i = 0; i < 420; i++) {
+          const s = owl.update(1 / 60, { x: 0, y: 1.4, z: 6 });
+          if (fromIdx === 0) {
+            seenPhases.add(s.phase);
+            if (s.y > maxY) maxY = s.y;
+          }
+          assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z));
+          if (s.phase === 'flying') {
+            // Verify owl center stays strictly outside every solid block collider
+            for (const b of rig.built.colliders) {
+              if (b.disabled || b.maxY <= 0.05) continue;
+              const inside =
+                s.x > b.minX - 0.05 &&
+                s.x < b.maxX + 0.05 &&
+                s.z > b.minZ - 0.05 &&
+                s.z < b.maxZ + 0.05 &&
+                s.y + 0.14 > b.minY + 0.02 &&
+                s.y + 0.14 < b.maxY - 0.02;
+              assert.equal(
+                inside,
+                false,
+                `Owl clipped into collider [${b.minX.toFixed(2)}..${b.maxX.toFixed(2)}, ${b.minY.toFixed(2)}..${b.maxY.toFixed(2)}, ${b.minZ.toFixed(2)}..${b.maxZ.toFixed(2)}] at (${s.x.toFixed(2)}, ${s.y.toFixed(2)}, ${s.z.toFixed(2)}) during flight to ${DEFAULT_OWL_PERCHES[destIdx].id}`,
+              );
+            }
+          }
+          if (s.phase === 'perched' && i > 60) break;
+        }
+      }
+
+      assert.ok(seenPhases.has('taking_off'), 'Expected taking_off phase');
+      assert.ok(seenPhases.has('flying'), 'Expected flying phase');
+      assert.ok(seenPhases.has('landing'), 'Expected landing phase');
+      assert.equal(owl.getPhase(), 'perched', 'Expected owl to land back into perched phase');
+      assert.notEqual(owl.getCurrentPerch().id, initialPerch.id, 'Expected owl to move to a new perch');
+      assert.ok(maxY > initialPerch.y + 0.5, `Expected flight arc above perch height, got maxY=${maxY}`);
+    } finally {
+      rig.dispose();
+    }
   });
 
   it('vanishes into black fog when shot instead of dying/falling to the floor', () => {

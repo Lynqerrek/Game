@@ -9,7 +9,7 @@ import {
   DEFAULT_RENDERER_CONFIG,
 } from '../config';
 import { EnemyAIState, SimpleEnemyAI } from '../ai/SimpleEnemyAI';
-import { OwlController } from '../ai/OwlController';
+import { DEFAULT_OWL_PERCHES, OwlController } from '../ai/OwlController';
 import { computeItemImpactNoise } from '../ai/sound';
 import { hasLineOfSight3D } from '../ai/vision';
 import type {
@@ -207,7 +207,7 @@ export function createWorldEngine(
   });
   enemyMesh.setFovVisible(aiCfg.showFovCone);
   const owlMesh = buildOwlMesh(scene);
-  const owl = new OwlController();
+  const owl = new OwlController(DEFAULT_OWL_PERCHES, built.colliders);
   const risingFog = createRisingBlackFog(scene, lightingCfg);
 
   const aiOptions: SimpleEnemyAIOptions = {
@@ -305,8 +305,16 @@ export function createWorldEngine(
   const lastFrustumProjMat = new Float32Array(16);
   let frustumValid = false;
 
-  const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean =>
-    enemyAI.alertToNoise(x, z, noiseOpts);
+  const emitNoise = (x: number, z: number, noiseOpts?: EnemyNoiseOptions): boolean => {
+    owl.notifyNoise(
+      x,
+      noiseOpts?.y ?? 0.5,
+      z,
+      noiseOpts?.loudness ?? 0.7,
+      noiseOpts?.radius,
+    );
+    return enemyAI.alertToNoise(x, z, noiseOpts);
+  };
 
   let prevAiX = NaN;
   let prevAiY = NaN;

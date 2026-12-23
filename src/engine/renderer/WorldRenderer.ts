@@ -1035,6 +1035,7 @@ export function createWorldEngine(
   const cursedPickup = built.pickups.find((p) => p.kind === 'cursed') ?? null;
   const applyHighModeVisuals = (enabled: boolean) => {
     enemyMesh.setJointVisible?.(enabled);
+    owlMesh.setJointMode?.(enabled);
     if (cursedPickup) {
       cursedPickup.label = enabled ? 'Cursed Crunchos' : 'Cursed Teddy';
       const setter = cursedPickup.mesh.userData?.setHighVariant as ((on: boolean) => void) | undefined;

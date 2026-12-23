@@ -527,7 +527,7 @@ export default function App() {
       {!aiState.caught && (
         <>
           <EscalationMeter
-            key={engineEpoch}
+            key={`esc-${engineEpoch}`}
             enabled={aiState.enabled}
             state={aiState.state}
             level={aiState.escalationLevel}
@@ -654,7 +654,7 @@ export default function App() {
 
       {cheatPulse && (
         <div
-          key={cheatPulse.id}
+          key={`cheat-pulse-${cheatPulse.id}`}
           aria-hidden="true"
           className={`pointer-events-none fixed inset-0 z-40 will-change-[opacity] ${
             cheatPulse.tone === 'activate' ? 'cheat-pulse-green' : 'cheat-pulse-red'
@@ -750,12 +750,13 @@ export default function App() {
       )}
 
       <BloodOverlay
-        key={engineEpoch}
+        key={`blood-${engineEpoch}`}
         caught={aiState.caught}
         caughtPhase={aiState.caughtPhase}
         caughtVariant={aiState.caughtVariant}
         isTrapped={Boolean(state.isTrapped)}
         isHardLanding={state.isHardLanding}
+        highMode={isHighMode}
       />
 
       {aiState.caughtPhase === 'down' && (

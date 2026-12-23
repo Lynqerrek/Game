@@ -7,6 +7,7 @@ interface BloodOverlayProps {
   caughtVariant: CaughtVariant;
   isTrapped: boolean;
   isHardLanding: boolean;
+  highMode?: boolean;
 }
 
 type SplatterProfile =
@@ -207,12 +208,154 @@ function drawSplatterCluster(
   }
 }
 
-/** Paints a full-screen procedural edge-hugging splatter texture matching the reference style */
+/** Paints a CrunchOs-style golden seasoned tortilla chip matching the in-game parody bag */
+function drawCrunchOsChip(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  angle: number,
+  alpha: number,
+  rng: () => number,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = Math.min(1, alpha);
+
+  // Subtle toasted drop shadow for depth
+  ctx.save();
+  ctx.translate(2, 4);
+  ctx.beginPath();
+  ctx.moveTo(0, -size * 0.62);
+  ctx.quadraticCurveTo(size * 0.14, -size * 0.56, size * 0.62, size * 0.44);
+  ctx.quadraticCurveTo(size * 0.64, size * 0.54, size * 0.5, size * 0.54);
+  ctx.lineTo(-size * 0.5, size * 0.54);
+  ctx.quadraticCurveTo(-size * 0.64, size * 0.54, -size * 0.62, size * 0.44);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(56, 12, 4, 0.48)';
+  ctx.fill();
+  ctx.restore();
+
+  // Golden seasoned chip body (exact CrunchOs palette from chipsBagMesh.ts)
+  ctx.beginPath();
+  ctx.moveTo(0, -size * 0.62);
+  ctx.quadraticCurveTo(size * 0.14, -size * 0.56, size * 0.62, size * 0.44);
+  ctx.quadraticCurveTo(size * 0.64, size * 0.54, size * 0.5, size * 0.54);
+  ctx.lineTo(-size * 0.5, size * 0.54);
+  ctx.quadraticCurveTo(-size * 0.64, size * 0.54, -size * 0.62, size * 0.44);
+  ctx.closePath();
+
+  const grad = ctx.createLinearGradient(-size * 0.5, -size * 0.5, size * 0.5, size * 0.55);
+  grad.addColorStop(0, '#ffd452');
+  grad.addColorStop(0.5, '#f59e1d');
+  grad.addColorStop(1, '#d96912');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.lineWidth = Math.max(1.2, size * 0.05);
+  ctx.strokeStyle = '#c2510a';
+  ctx.stroke();
+
+  // Extra cheesy paprika seasoning speckles
+  ctx.save();
+  ctx.clip();
+  const specks = 7 + Math.floor(rng() * 8);
+  for (let i = 0; i < specks; i++) {
+    const px = (rng() - 0.5) * size * 1.05;
+    const py = (rng() - 0.42) * size * 0.96;
+    const r = Math.max(0.9, size * (0.04 + rng() * 0.07));
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(204, 62, 12, 0.58)' : 'rgba(255, 224, 118, 0.52)';
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.restore();
+}
+
+/** Paints a jagged crunchy chip shard / cheese crumb */
+function drawNachoCrumb(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  angle: number,
+  alpha: number,
+  rng: () => number,
+): void {
+  const tone = rng();
+  const color =
+    tone < 0.34
+      ? `rgba(255,212,82,${alpha.toFixed(3)})`
+      : tone < 0.72
+        ? `rgba(245,158,29,${alpha.toFixed(3)})`
+        : `rgba(204,68,14,${alpha.toFixed(3)})`;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, -size * 0.9);
+  ctx.lineTo(size * (0.75 + rng() * 0.45), size * (0.45 + rng() * 0.35));
+  ctx.lineTo(-size * (0.7 + rng() * 0.4), size * (0.55 + rng() * 0.3));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Paints a warm nacho-cheese dust cloud + golden CrunchOs chip cluster */
+function drawNachoCluster(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  baseRadius: number,
+  dirAngle: number,
+  rng: () => number,
+  intensity = 1,
+): void {
+  // Translucent cheese-dust puff behind the chip
+  const dustR = baseRadius * (1.9 + rng() * 1.15);
+  const dust = ctx.createRadialGradient(cx, cy, baseRadius * 0.1, cx, cy, dustR);
+  dust.addColorStop(0, `rgba(245,146,20,${(0.24 * intensity).toFixed(3)})`);
+  dust.addColorStop(0.55, `rgba(208,82,12,${(0.1 * intensity).toFixed(3)})`);
+  dust.addColorStop(1, 'rgba(156,46,6,0)');
+  ctx.fillStyle = dust;
+  ctx.beginPath();
+  ctx.arc(cx, cy, dustR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Main CrunchOs tortilla chip
+  const chipSize = baseRadius * (1.85 + rng() * 1.15);
+  drawCrunchOsChip(
+    ctx,
+    cx,
+    cy,
+    chipSize,
+    rng() * Math.PI * 2,
+    (0.86 + rng() * 0.14) * intensity,
+    rng,
+  );
+
+  // Surrounding flying chip crumbs & cheese-dust flecks
+  const crumbCount = Math.floor((4 + rng() * 8) * intensity);
+  for (let i = 0; i < crumbCount; i++) {
+    const a = dirAngle + (rng() - 0.5) * Math.PI * 1.7;
+    const dist = baseRadius * (0.9 + Math.pow(rng(), 0.78) * 3.8);
+    const dx = cx + Math.cos(a) * dist;
+    const dy = cy + Math.sin(a) * dist;
+    const sz = Math.max(1.8, baseRadius * (0.14 + Math.pow(rng(), 1.9) * 0.42));
+    drawNachoCrumb(ctx, dx, dy, sz, rng() * Math.PI * 2, (0.7 + rng() * 0.3) * intensity, rng);
+  }
+}
+
+/** Paints a full-screen procedural edge-hugging splatter texture (blood normally, CrunchOs nachos in High Mode) */
 function paintBloodCanvas(
   canvas: HTMLCanvasElement,
   profile: SplatterProfile,
   seed: number,
   side: 1 | -1,
+  highMode = false,
 ): void {
   const rect = canvas.getBoundingClientRect();
   const w = Math.max(320, Math.round(rect.width || window.innerWidth || 1280));
@@ -385,45 +528,64 @@ function paintBloodCanvas(
     { x: w, y: h, weight: (weights.bottom + weights.right) * 0.5 },
   ];
   for (const corner of corners) {
-    const cCount = Math.round(4 * corner.weight * intensity);
+    const cCount = Math.round((highMode ? 3.2 : 4) * corner.weight * intensity);
     for (let i = 0; i < cCount; i++) {
       const px = corner.x + (corner.x === 0 ? 1 : -1) * Math.pow(rng(), 1.6) * minDim * (edgeDepth * 1.15);
       const py = corner.y + (corner.y === 0 ? 1 : -1) * Math.pow(rng(), 1.6) * minDim * (edgeDepth * 1.15);
       const dir = Math.atan2(cy - py, cx - px);
       const r = minDim * (0.012 + Math.pow(rng(), 1.7) * 0.036);
-      drawSplatterCluster(ctx, px, py, r, dir, freshness, rng, intensity);
+      if (highMode) {
+        drawNachoCluster(ctx, px, py, r, dir, rng, intensity);
+      } else {
+        drawSplatterCluster(ctx, px, py, r, dir, freshness, rng, intensity);
+      }
     }
   }
 
   // Primary edge splatter clusters
-  for (let i = 0; i < clusterCount; i++) {
+  const effClusters = highMode ? Math.round(clusterCount * 0.72) : clusterCount;
+  for (let i = 0; i < effClusters; i++) {
     const p = sampleEdgePoint(1.0);
     const dir = Math.atan2(cy - p.y, cx - p.x);
     const r = minDim * (0.008 + Math.pow(rng(), 1.8) * 0.032);
-    drawSplatterCluster(ctx, p.x, p.y, r, dir, freshness, rng, intensity);
+    if (highMode) {
+      drawNachoCluster(ctx, p.x, p.y, r, dir, rng, intensity);
+    } else {
+      drawSplatterCluster(ctx, p.x, p.y, r, dir, freshness, rng, intensity);
+    }
   }
 
   // Optional directional impact spray burst shooting inward from strike side
   if (weights.centerBurst) {
     const cb = weights.centerBurst;
-    for (let i = 0; i < cb.count; i++) {
+    const effBurst = highMode ? Math.round(cb.count * 0.78) : cb.count;
+    for (let i = 0; i < effBurst; i++) {
       const a = cb.angle + (rng() - 0.5) * cb.spread;
       const dist = minDim * (0.03 + Math.pow(rng(), 0.9) * 0.34);
       const px = cb.x + Math.cos(a) * dist;
       const py = cb.y + Math.sin(a) * dist;
       const r = minDim * (0.005 + Math.pow(rng(), 2.1) * 0.024);
-      drawSplatterCluster(ctx, px, py, r, a, freshness + 0.12, rng, intensity * 0.92);
+      if (highMode) {
+        drawNachoCluster(ctx, px, py, r, a, rng, intensity * 0.92);
+      } else {
+        drawSplatterCluster(ctx, px, py, r, a, freshness + 0.12, rng, intensity * 0.92);
+      }
     }
   }
 
-  // Dense fine aerosol mist & crisp pinprick spray droplets across the outer 34%
+  // Dense fine aerosol mist & crisp pinprick spray droplets (or crunchy cheese dust crumbs) across the outer 34%
   for (let i = 0; i < speckCount; i++) {
     const p = sampleEdgePoint(1.85);
     const dir = Math.atan2(cy - p.y, cx - p.x) + (rng() - 0.5) * 0.65;
-    const size = minDim * (0.0014 + Math.pow(rng(), 3.0) * 0.012);
-    const stretch = rng() < 0.36 ? 1.3 + rng() * 2.2 : 1 + rng() * 0.45;
-    const col = pickBloodColor(rng, freshness + 0.1);
-    drawSprayDrop(ctx, p.x, p.y, size, dir, stretch, col.rgb, col.alpha * intensity);
+    if (highMode) {
+      const size = minDim * (0.002 + Math.pow(rng(), 2.4) * 0.014);
+      drawNachoCrumb(ctx, p.x, p.y, size, rng() * Math.PI * 2, (0.68 + rng() * 0.3) * intensity, rng);
+    } else {
+      const size = minDim * (0.0014 + Math.pow(rng(), 3.0) * 0.012);
+      const stretch = rng() < 0.36 ? 1.3 + rng() * 2.2 : 1 + rng() * 0.45;
+      const col = pickBloodColor(rng, freshness + 0.1);
+      drawSprayDrop(ctx, p.x, p.y, size, dir, stretch, col.rgb, col.alpha * intensity);
+    }
   }
 
   // Keep center 42% crystal-clean by softly feathering away any stray giant blotches near dead center
@@ -451,6 +613,7 @@ export const BloodOverlay = memo(function BloodOverlay({
   caughtVariant,
   isTrapped,
   isHardLanding,
+  highMode = false,
 }: BloodOverlayProps) {
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const secondaryCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -477,35 +640,35 @@ export const BloodOverlay = memo(function BloodOverlay({
       const main = mainCanvasRef.current;
       if (main) {
         const profile: SplatterProfile = isRush ? 'rush-first' : caughtVariant;
-        paintBloodCanvas(main, profile, seed, side);
+        paintBloodCanvas(main, profile, seed, side, highMode);
       }
       if (isRush && secondaryCanvasRef.current) {
-        paintBloodCanvas(secondaryCanvasRef.current, 'rush-second', seed + 1337, side);
+        paintBloodCanvas(secondaryCanvasRef.current, 'rush-second', seed + 1337, side, highMode);
       } else if (secondaryCanvasRef.current) {
         const ctx = secondaryCanvasRef.current.getContext('2d');
         ctx?.clearRect(0, 0, secondaryCanvasRef.current.width, secondaryCanvasRef.current.height);
       }
     }
     prevCaughtImpactRef.current = showCaughtImpact;
-  }, [showCaughtImpact, caughtVariant, isRush]);
+  }, [showCaughtImpact, caughtVariant, isRush, highMode]);
 
-  // Generate fresh procedural bear-trap lower blood splatter every time trapped
+  // Generate fresh procedural bear-trap lower blood/nacho splatter every time trapped
   useEffect(() => {
     if (isTrapped && !prevTrappedRef.current && trapCanvasRef.current) {
       const seed = (Date.now() ^ (Math.random() * 0xffffffff) ^ 0x51a7) >>> 0;
-      paintBloodCanvas(trapCanvasRef.current, 'trap', seed, Math.random() < 0.5 ? -1 : 1);
+      paintBloodCanvas(trapCanvasRef.current, 'trap', seed, Math.random() < 0.5 ? -1 : 1, highMode);
     }
     prevTrappedRef.current = isTrapped;
-  }, [isTrapped]);
+  }, [isTrapped, highMode]);
 
   // Generate fresh procedural hard-landing peripheral splatter on every heavy fall
   useEffect(() => {
     if (isHardLanding && !prevHardLandingRef.current && landingCanvasRef.current) {
       const seed = (Date.now() ^ (Math.random() * 0xffffffff) ^ 0x77b1) >>> 0;
-      paintBloodCanvas(landingCanvasRef.current, 'hard-landing', seed, Math.random() < 0.5 ? -1 : 1);
+      paintBloodCanvas(landingCanvasRef.current, 'hard-landing', seed, Math.random() < 0.5 ? -1 : 1, highMode);
     }
     prevHardLandingRef.current = isHardLanding;
-  }, [isHardLanding]);
+  }, [isHardLanding, highMode]);
 
   // Soft perimeter crimson haze (only this subtle ambient glow breathes when trapped — never the droplets)
   const hazeOpacityClass = caught
@@ -542,8 +705,9 @@ export const BloodOverlay = memo(function BloodOverlay({
           isTrapped && !caught ? 'blood-haze-breathe' : ''
         }`}
         style={{
-          background:
-            'radial-gradient(ellipse at center, rgba(0,0,0,0) 34%, rgba(88,4,8,0.44) 72%, rgba(38,1,4,0.86) 100%)',
+          background: highMode
+            ? 'radial-gradient(ellipse at center, rgba(0,0,0,0) 34%, rgba(168,68,8,0.38) 72%, rgba(74,24,4,0.82) 100%)'
+            : 'radial-gradient(ellipse at center, rgba(0,0,0,0) 34%, rgba(88,4,8,0.44) 72%, rgba(38,1,4,0.86) 100%)',
         }}
       />
 

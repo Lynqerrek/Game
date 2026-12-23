@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createEnemyFovCone } from './enemyFovCone';
 import { createEnemyWeapon } from './enemyWeapon';
 import { createMlgJointModel } from './mlgJointModel';
+import { createPixelShadesModel } from './pixelShadesModel';
 import type { WorldSmokeSystem } from './worldSmoke';
 
 export type EnemyVisualMood = 'idle' | 'patrol' | 'search' | 'chase';
@@ -289,6 +290,17 @@ export function buildEnemyMesh(
   const aiJoint = createMlgJointModel({ length: 0.44, withLight: false });
   aiJoint.group.position.z = -0.2;
   mouthJointPivot.add(aiJoint.group);
+
+  // Original parody pixel sunglasses resting pushed up on the AI's forehead (High Mode only)
+  const foreheadShades = createPixelShadesModel();
+  // Upper capsule hemisphere center is y=0.53 (local to bean), radius=0.30.
+  // Eyes sit around world y=1.44 (top ~1.49). Rest the shades cleanly above the brow line,
+  // pitched back to hug the curved forehead dome without covering the bloodshot eyes.
+  foreheadShades.group.position.set(0, 0.53 + 0.215, 0.218);
+  foreheadShades.group.rotation.set(-0.76, 0, 0);
+  foreheadShades.group.visible = false;
+  foreheadShades.group.matrixAutoUpdate = false;
+  foreheadShades.group.updateMatrix();
 
   let aiJointRequested = false;
   let aiJointClock = 0;
@@ -768,14 +780,27 @@ export function buildEnemyMesh(
           derangedT > 0.1 ? Math.sin(tremorPhase * (1.7 + i * 0.4)) * derangedT * 0.06 * highEyeCalm : 0;
         const dartPitch =
           derangedT > 0.1 ? Math.cos(tremorPhase * (2.1 - i * 0.35)) * derangedT * 0.04 * highEyeCalm : 0;
+        const isAiLeftEye = i === 1;
         const highDriftYaw = highEyesActive
-          ? Math.sin(tremorPhase * (0.045 + i * 0.017) + i * 1.8) * 0.055 + side * 0.03
+          ? isAiLeftEye
+            ? -clampedEyeYaw * 0.45 + 0.32 + Math.sin(tremorPhase * 0.068 + 1.3) * 0.1
+            : Math.sin(tremorPhase * 0.042) * 0.04 - 0.03
           : 0;
         const highDriftPitch = highEyesActive
-          ? Math.cos(tremorPhase * (0.038 + i * 0.014)) * 0.032 - 0.025
+          ? isAiLeftEye
+            ? -clampedEyePitch * 0.35 - 0.13 + Math.cos(tremorPhase * 0.052 + 0.8) * 0.06
+            : Math.cos(tremorPhase * 0.038) * 0.025 - 0.02
           : 0;
-        const nextEy = clampedEyeYaw - side * MOUNT_YAW + vergence + dartYaw + highDriftYaw;
-        const nextEx = clampedEyePitch + dartPitch + highDriftPitch;
+        const nextEy = THREE.MathUtils.clamp(
+          clampedEyeYaw - side * MOUNT_YAW + vergence + dartYaw + highDriftYaw,
+          -0.68,
+          0.68,
+        );
+        const nextEx = THREE.MathUtils.clamp(
+          clampedEyePitch + dartPitch + highDriftPitch,
+          -0.42,
+          0.42,
+        );
         const ep = eyeballPivots[i];
         let epDirty = false;
         if (Math.abs(ep.rotation.y - nextEy) > 1e-4) {
@@ -1187,10 +1212,13 @@ export function buildEnemyMesh(
     setJointVisible: (visible: boolean) => {
       aiJointRequested = visible;
       mouthJointPivot.visible = visible && !proneActive && smokeRaise < 0.25;
+      foreheadShades.group.visible = visible;
       if (visible) {
         if (mouthJointPivot.parent !== bean) bean.add(mouthJointPivot);
+        if (foreheadShades.group.parent !== bean) bean.add(foreheadShades.group);
       } else {
         bean.remove(mouthJointPivot);
+        bean.remove(foreheadShades.group);
       }
       if (highEyesActive !== visible) {
         highEyesActive = visible;
@@ -1392,6 +1420,7 @@ export function buildEnemyMesh(
       fov.dispose();
       weapon.dispose();
       aiJoint.dispose();
+      foreheadShades.dispose();
     },
   };
 }

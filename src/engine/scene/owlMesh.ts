@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createInstancedBillboardPool } from '../renderer/instancedBillboards';
+import { createJointOwlModel } from './jointOwlModel';
 
 export type OwlAnimationPhase =
   | 'perched'
@@ -48,6 +49,7 @@ export interface OwlMeshHandle {
   triggerBlackFogBurst: (x: number, y: number, z: number) => void;
   resetBurst: () => void;
   setCulled: (culled: boolean) => void;
+  setJointMode?: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -509,6 +511,10 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
 
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
+
+  const jointOwl = createJointOwlModel();
+  jointOwl.group.visible = false;
+  let jointModeActive = false;
 
   // --- Pure procedural DataTexture materials ---
   const mantleTex = track(
@@ -1279,10 +1285,13 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
       const s = OWL_MODEL_SCALE * dissolveScale;
       root.scale.set(s, s, s);
 
-      const puffScale = 1 + state.wingPuff * 0.07;
-      const breathY = 1 + state.breath * 0.026;
-      const breathXZ = (1 + state.breath * 0.016) * puffScale;
-      torso.scale.set(0.96 * breathXZ, breathY, 0.89 * breathXZ);
+      if (jointModeActive) {
+        jointOwl.update(state);
+      } else {
+        const puffScale = 1 + state.wingPuff * 0.07;
+        const breathY = 1 + state.breath * 0.026;
+        const breathXZ = (1 + state.breath * 0.016) * puffScale;
+        torso.scale.set(0.96 * breathXZ, breathY, 0.89 * breathXZ);
 
       bodyPivot.position.set(0, state.legTuck * 0.08 + state.breath * 0.005 + state.headBobY * 0.4, 0);
       bodyPivot.rotation.set(state.pitch, 0, state.roll);
@@ -1340,6 +1349,7 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
         matEye.emissive.copy(eyeColorTmp);
         matEye.emissiveIntensity = 0.24 + state.eyeFocus * 0.68;
       }
+      }
     }
 
     if (burstActive && safeDt > 0) {
@@ -1394,8 +1404,21 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     root.visible = !culled;
   };
 
+  const setJointMode = (enabled: boolean): void => {
+    if (jointModeActive === enabled) return;
+    jointModeActive = enabled;
+    bodyPivot.visible = !enabled;
+    jointOwl.group.visible = enabled;
+    if (enabled) {
+      if (jointOwl.group.parent !== root) root.add(jointOwl.group);
+    } else {
+      root.remove(jointOwl.group);
+    }
+  };
+
   const dispose = (): void => {
     smokePool.dispose();
+    jointOwl.dispose();
     for (let i = 0; i < disposables.length; i++) {
       disposables[i].dispose();
     }
@@ -1411,6 +1434,7 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     triggerBlackFogBurst,
     resetBurst,
     setCulled,
+    setJointMode,
     dispose,
   };
 }

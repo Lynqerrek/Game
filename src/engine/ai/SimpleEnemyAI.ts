@@ -268,6 +268,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   // Pepper spray (4s stun -> 25s blind) and Cursed Item rage state
   private stunTimer = 0;
   private blindTimer = 0;
+  private smokeBlinded = false;
   private cursedRage = false;
   private omniTrack = false;
   private stunVisualMood: EnemyVisualMood | null = null;
@@ -679,7 +680,11 @@ export class SimpleEnemyAI implements EnemyAIController {
   }
 
   public isBlinded(): boolean {
-    return !this.cursedRage && this.stunTimer <= 0 && this.blindTimer > 0;
+    return !this.cursedRage && this.stunTimer <= 0 && (this.blindTimer > 0 || this.smokeBlinded);
+  }
+
+  public setSmokeBlinded(blinded: boolean): void {
+    this.smokeBlinded = Boolean(blinded);
   }
 
   public getStunRemaining(): number {
@@ -1065,6 +1070,7 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.balconyGlanceCooldown = 0;
     this.stunTimer = 0;
     this.blindTimer = 0;
+    this.smokeBlinded = false;
     this.cursedRage = false;
     this.omniTrack = false;
     this.stunVisualMood = null;
@@ -1213,7 +1219,7 @@ export class SimpleEnemyAI implements EnemyAIController {
       this.blindTimer = Math.max(0, this.blindTimer - dt);
     }
 
-    const isTempBlinded = !this.cursedRage && this.blindTimer > 0;
+    const isTempBlinded = !this.cursedRage && (this.blindTimer > 0 || this.smokeBlinded);
     const isBlind = (!this.cursedRage && this.hasActiveTraits && Boolean(this.traits.blind)) || isTempBlinded;
     const hasProximitySense =
       !isTempBlinded && (this.config.senseRangeStand > 0 || this.config.senseRangeCrouch > 0);
@@ -2731,7 +2737,8 @@ export class SimpleEnemyAI implements EnemyAIController {
     this.snapshot.escalationQuietRemainingSec = this.escalation.getQuietHoldRemainingSec();
     this.snapshot.escalationCooling = this.escalation.isCoolingDown();
     const isStunnedSnap = !this.cursedRage && this.stunTimer > 0;
-    const isBlindedSnap = !this.cursedRage && this.stunTimer <= 0 && this.blindTimer > 0;
+    const isBlindedSnap =
+      !this.cursedRage && this.stunTimer <= 0 && (this.blindTimer > 0 || this.smokeBlinded);
     this.snapshot.isStunned = isStunnedSnap;
     this.snapshot.isBlinded = isBlindedSnap;
     this.snapshot.stunRemainingSec = isStunnedSnap ? this.stunTimer : 0;
@@ -2781,7 +2788,7 @@ export class SimpleEnemyAI implements EnemyAIController {
   private syncMesh(): void {
     if (!this.mesh) return;
     const isStunnedNow = !this.cursedRage && this.stunTimer > 0;
-    const isTempBlinded = !this.cursedRage && this.blindTimer > 0;
+    const isTempBlinded = !this.cursedRage && (this.blindTimer > 0 || this.smokeBlinded);
     const mood: EnemyVisualMood =
       this.state === 'disabled'
         ? 'idle'

@@ -26,6 +26,7 @@ export default function App() {
       "don't even trip dawg",
       'aint no way i just hit that shit',
       'lol',
+      'ez',
     ] as const;
     return prompts[Math.floor(Math.random() * prompts.length)];
   };
@@ -342,6 +343,7 @@ export default function App() {
             quietProgress={aiState.escalationQuietProgress}
             quietRemainingSec={aiState.escalationQuietRemainingSec}
             cooling={aiState.escalationCooling}
+            highMode={isHighMode}
           />
           <ReticleOverlay
             state={state}
@@ -432,7 +434,9 @@ export default function App() {
             role="status"
             className="font-fell-sc hud-prompt-in pointer-events-none rounded-[2px] border border-[#9c8256]/55 bg-[#0d1017]/90 px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider text-[#f0d8b2]"
           >
-            {`Blinded · ${Math.ceil(aiState.blindRemainingSec ?? 0)}s`}
+            {(aiState.blindRemainingSec ?? 0) > 0
+              ? `Blinded · ${Math.ceil(aiState.blindRemainingSec ?? 0)}s`
+              : 'Blinded'}
           </div>
         )}
 

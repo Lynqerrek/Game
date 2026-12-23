@@ -54,6 +54,9 @@ interface WorldSmokePuff {
   rotSpeed: number;
   driftPhase: number;
   isExhale: boolean;
+  source: 'player' | 'ai';
+  currentScale: number;
+  currentOpacity: number;
   sprite: THREE.Sprite;
   mat: THREE.SpriteMaterial;
 }
@@ -68,9 +71,17 @@ export interface WorldSmokeSystem {
       maxScale?: number;
       opacity?: number;
       isExhale?: boolean;
+      source?: 'player' | 'ai';
       color?: number;
     },
   ) => void;
+  isPointInSmoke: (
+    x: number,
+    y: number,
+    z: number,
+    source: 'player' | 'ai',
+    padding?: number,
+  ) => boolean;
   update: (dt: number) => void;
   clear: () => void;
   dispose: () => void;
@@ -139,9 +150,27 @@ export function createWorldSmokeSystem(worldScene: THREE.Scene): WorldSmokeSyste
         rotSpeed: (Math.random() - 0.5) * (isExhale ? 0.36 : 0.52),
         driftPhase: Math.random() * Math.PI * 2,
         isExhale,
+        source: options.source ?? 'player',
+        currentScale: startScale,
+        currentOpacity: 0,
         sprite,
         mat,
       });
+    },
+    isPointInSmoke: (x, y, z, source, padding = 0.08) => {
+      for (let i = 0; i < puffs.length; i++) {
+        const p = puffs[i];
+        if (p.source !== source || p.currentOpacity < 0.08) continue;
+        // Dense visible core of the billowy cloud sprite
+        const r = p.currentScale * 0.44 + padding;
+        const dx = x - p.x;
+        const dy = y - p.y;
+        const dz = z - p.z;
+        if (dx * dx + dy * dy + dz * dz <= r * r) {
+          return true;
+        }
+      }
+      return false;
     },
     update: (rawDt) => {
       const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.05) : 0;
@@ -183,13 +212,16 @@ export function createWorldSmokeSystem(worldScene: THREE.Scene): WorldSmokeSyste
         // Billow smoothly out into a thick overlapping cloud
         const grow = 1 - Math.pow(1 - t, 2.2);
         const scale = THREE.MathUtils.lerp(p.startScale, p.maxScale, grow);
+        p.currentScale = scale;
         p.sprite.position.set(p.x, p.y, p.z);
         p.sprite.scale.setScalar(scale);
         p.mat.rotation = p.rotZ;
 
         const fadeIn = Math.min(1, t / (p.isExhale ? 0.1 : 0.14));
         const fadeOut = 1 - Math.pow(t, p.isExhale ? 1.85 : 1.55);
-        p.mat.opacity = fadeIn * fadeOut * p.peakOpacity;
+        const op = fadeIn * fadeOut * p.peakOpacity;
+        p.currentOpacity = op;
+        p.mat.opacity = op;
       }
     },
     clear,

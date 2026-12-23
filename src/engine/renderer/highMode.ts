@@ -36,6 +36,7 @@ const HIGH_LIGHTING_CONFIG: Readonly<LightingConfig> = Object.freeze({
 const HIGH_THOUGHTS: readonly string[] = [
   "don't even trip dawg",
   'lol',
+  'ez',
 ];
 
 function pickRandom<T>(list: readonly T[], prev?: T): T {

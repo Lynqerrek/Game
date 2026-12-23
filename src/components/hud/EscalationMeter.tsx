@@ -10,6 +10,7 @@ interface EscalationMeterProps {
   quietProgress?: number;
   quietRemainingSec?: number;
   cooling?: boolean;
+  highMode?: boolean;
 }
 
 interface TierSegment {
@@ -68,10 +69,18 @@ const TICKS: readonly { pct: number; major: boolean }[] = [
 
 const SHADOW_TEXT = '[text-shadow:0_1px_4px_rgba(0,0,0,0.95),0_0_9px_rgba(0,0,0,0.68)]';
 
+const HIGH_SEGMENT_LABELS: Record<TierSegment['id'], string> = {
+  calm: 'Chill',
+  suspicious: 'Buzzed',
+  hunting: 'Crazy',
+  paranoid: 'Geeked',
+};
+
 function resolveStatus(
   enabled: boolean,
   state: EnemyAIState,
   tier: string,
+  highMode: boolean,
 ): { label: string; color: string; alertActive: boolean } {
   if (!enabled) {
     return {
@@ -82,35 +91,35 @@ function resolveStatus(
   }
   if (state === 'chase') {
     return {
-      label: 'Detected',
+      label: highMode ? 'Exposed' : 'Detected',
       color: '#f4baba',
       alertActive: true,
     };
   }
   if (state === 'search') {
     return {
-      label: 'Searching',
+      label: highMode ? 'They Know' : 'Searching',
       color: '#f3ecd8',
       alertActive: true,
     };
   }
   if (tier === 'paranoid') {
     return {
-      label: 'Deranged',
+      label: highMode ? 'Geeked' : 'Deranged',
       color: '#f4baba',
       alertActive: true,
     };
   }
   if (tier === 'hunting') {
     return {
-      label: 'Agitated',
+      label: highMode ? 'Crazy' : 'Agitated',
       color: '#f2d3c4',
       alertActive: true,
     };
   }
   if (tier === 'suspicious') {
     return {
-      label: 'Alert',
+      label: highMode ? 'Buzzed' : 'Alert',
       color: '#f3ecd8',
       alertActive: false,
     };
@@ -129,9 +138,10 @@ export const EscalationMeter = memo(function EscalationMeter({
   tier,
   delta,
   cooling = false,
+  highMode = false,
 }: EscalationMeterProps) {
   const clamped = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
-  const status = resolveStatus(enabled, state, tier);
+  const status = resolveStatus(enabled, state, tier, highMode);
   const needleColor = status.alertActive
     ? status.color
     : (SEGMENTS.find((s) => s.id === tier)?.markerColor ?? 'rgba(248, 250, 252, 0.94)');
@@ -516,7 +526,7 @@ export const EscalationMeter = memo(function EscalationMeter({
                     isActive ? `${seg.activeText} opacity-100 translate-x-[0.8cqw]` : 'text-white/35'
                   }`}
                 >
-                  {seg.label}
+                  {highMode ? HIGH_SEGMENT_LABELS[seg.id] : seg.label}
                 </span>
               </div>
             );

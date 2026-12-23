@@ -265,6 +265,7 @@ export function createWorldEngine(
   const caughtSeq = new CaughtSequenceController();
   const hideCheck = new HideCheckController();
   const worldSmoke = createWorldSmokeSystem(scene);
+  const enemyEyeWorldScratch = new THREE.Vector3();
   enemyMesh.setSmokeSystem?.(worldSmoke);
   const highMode = createHighModeController(
     container,
@@ -1350,6 +1351,18 @@ export function createWorldEngine(
       lastAiSnapshot !== null &&
       enemyAI.isEnabled() &&
       !enemyAI.isGhostMode();
+    let eyesInPlayerSmoke = false;
+    if (highMode.getMode() === 'too_high' && enemyMesh.getEyeWorldPosition) {
+      enemyMesh.getEyeWorldPosition(enemyEyeWorldScratch);
+      eyesInPlayerSmoke = worldSmoke.isPointInSmoke(
+        enemyEyeWorldScratch.x,
+        enemyEyeWorldScratch.y,
+        enemyEyeWorldScratch.z,
+        'player',
+        0.08,
+      );
+    }
+    enemyAI.setSmokeBlinded(eyesInPlayerSmoke);
     const aiSnapshot = holdPrimaryForHide ? lastAiSnapshot! : enemyAI.update(dt, playerPose);
     lastAiSnapshot = aiSnapshot;
     lastAiX = aiSnapshot.x;

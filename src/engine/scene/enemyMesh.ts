@@ -52,6 +52,7 @@ export interface EnemyMeshHandle {
   setViewPosition?: (camX: number, camZ: number) => void;
   setJointVisible?: (visible: boolean) => void;
   setSmokeSystem?: (smoke: WorldSmokeSystem | null) => void;
+  getEyeWorldPosition?: (out: THREE.Vector3) => void;
   updateJoint?: (dt: number) => void;
   dispose: () => void;
 }
@@ -997,6 +998,11 @@ export function buildEnemyMesh(
     setSmokeSystem: (smoke: WorldSmokeSystem | null) => {
       smokeSystem = smoke;
     },
+    getEyeWorldPosition: (out: THREE.Vector3) => {
+      root.updateMatrixWorld(true);
+      out.set(0, 0, 0.04);
+      eyesGroup.localToWorld(out);
+    },
     updateJoint: (rawDt: number) => {
       if (!aiJointRequested) return;
       const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.05) : 0;
@@ -1036,6 +1042,7 @@ export function buildEnemyMesh(
             maxScale: 1.55 + Math.random() * 0.5,
             opacity: 0.38,
             isExhale: true,
+            source: 'ai',
           });
         }
       } else {
@@ -1065,6 +1072,7 @@ export function buildEnemyMesh(
             maxScale: 0.54 + Math.random() * 0.16,
             opacity: 0.24,
             isExhale: false,
+            source: 'ai',
           });
         }
 
@@ -1080,6 +1088,7 @@ export function buildEnemyMesh(
           maxScale: 0.88 + Math.random() * 0.24,
           opacity: 0.28,
           isExhale: false,
+          source: 'ai',
         });
       }
     },

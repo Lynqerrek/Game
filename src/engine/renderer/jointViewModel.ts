@@ -111,6 +111,7 @@ export function createJointViewModel(
               maxScale: 1.6 + Math.random() * 0.5,
               opacity: 0.36 + Math.min(0.12, puffLevel * 0.12),
               isExhale: true,
+              source: 'player',
             });
           }
         }
@@ -193,6 +194,7 @@ export function createJointViewModel(
             maxScale: 0.5 + Math.random() * 0.16,
             opacity: wantSmoke ? 0.28 : 0.2,
             isExhale: false,
+            source: 'player',
           });
         }
       }

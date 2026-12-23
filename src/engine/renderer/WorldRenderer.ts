@@ -2024,11 +2024,14 @@ export function createWorldEngine(
     },
     setGameMode: (mode: GameMode) => {
       highMode.setMode(mode);
-      options.onGameModeChange?.(highMode.getMode());
+      const next = highMode.getMode();
+      enemyMesh.setJointVisible?.(next === 'too_high');
+      options.onGameModeChange?.(next);
     },
     getGameMode: () => highMode.getMode(),
     toggleGameMode: () => {
       const next = highMode.toggleMode();
+      enemyMesh.setJointVisible?.(next === 'too_high');
       options.onGameModeChange?.(next);
       return next;
     },

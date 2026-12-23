@@ -12,6 +12,7 @@ export interface JointViewModelHandle {
     worldCamera: THREE.PerspectiveCamera,
   ) => { puffLevel: number; exhaled: boolean; smokingAlpha: number; inhaleCharge: number };
   hasVisibleContent: () => boolean;
+  reset: () => void;
   dispose: () => void;
 }
 
@@ -207,6 +208,20 @@ export function createJointViewModel(
       };
     },
     hasVisibleContent: () => anchor.visible,
+    reset: () => {
+      showAlpha = 0;
+      lowerAlpha = 0;
+      inhaleCharge = 0;
+      puffLevel = 0;
+      tipSmokeTimer = 0;
+      exhaleSmokeTimer = 0;
+      holdPuffsRemaining = MAX_PUFFS_PER_HOLD;
+      prevSmoking = false;
+      anchor.visible = false;
+      if (mlgJoint.emberLight) {
+        mlgJoint.emberLight.intensity = 0;
+      }
+    },
     dispose: () => {
       anchor.removeFromParent();
       mlgJoint.dispose();

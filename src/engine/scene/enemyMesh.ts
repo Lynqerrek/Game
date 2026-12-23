@@ -544,6 +544,10 @@ export function buildEnemyMesh(
   const targetIris = IRIS_WHITE.clone();
   const targetCore = IRIS_WHITE.clone();
   const targetGlint = IRIS_WHITE.clone();
+  const savedNormalIris = instIrisNormal.clone();
+  const savedNormalCore = instIrisNormal.clone();
+  const savedNormalGlint = instIrisNormal.clone();
+  let savedNormalHaloOpacity = 0.12;
   const blendedBody = instPatrolColor.clone();
   const targetBody = instPatrolColor.clone();
   let lastEscalationVisual = 0;
@@ -607,7 +611,7 @@ export function buildEnemyMesh(
     const safeTired = Number.isFinite(eyeTired) ? eyeTired : 0;
 
     // Rotate monster pupils AND the visible FOV cone identically to match actual gaze direction
-    eyesAllowed = mood !== 'idle';
+    eyesAllowed = true;
     const showEyes = eyesAllowed && !eyesBackfaced;
     if (eyesGroup.visible !== showEyes) eyesGroup.visible = showEyes;
     let fovDirty = false;
@@ -957,6 +961,12 @@ export function buildEnemyMesh(
     }
 
     if (!isCulled) {
+      // Preserve the normal-mode eye colors so exiting high mode restores them immediately
+      savedNormalIris.copy(targetIris);
+      savedNormalCore.copy(targetCore);
+      savedNormalGlint.copy(targetGlint);
+      savedNormalHaloOpacity = pupilHaloMat.opacity;
+
       if (highEyesActive) {
         // High mode keeps the pupil firmly black inside the bloodshot red sclera
         targetIris.copy(HIGH_IRIS_BLACK);
@@ -1165,6 +1175,11 @@ export function buildEnemyMesh(
       if (highEyesActive !== visible) {
         highEyesActive = visible;
         detailDirty = true;
+        exhaleBurstRemaining = 0;
+        exhaleBurstTimer = 0;
+        tipCurlTimer = 0;
+        aiJointClock = 0;
+        exhaleCooldown = 1.6 + Math.random() * 1.4;
         if (visible) {
           socketOuterMat.map = bloodshotScleraTex;
           socketOuterMat.color.copy(bloodshotScleraTex ? HIGH_SCLERA_BASE : HIGH_SCLERA_FALLBACK);
@@ -1187,6 +1202,17 @@ export function buildEnemyMesh(
           lidSeamMat.color.copy(NORMAL_LID_SEAM_COLOR);
           scleraGlintMat.color.copy(NORMAL_SCLERA_GLINT);
           scleraGlintMat.opacity = 0.28;
+          targetIris.copy(savedNormalIris);
+          targetCore.copy(savedNormalCore);
+          targetGlint.copy(savedNormalGlint);
+          blendedIris.copy(savedNormalIris);
+          blendedCore.copy(savedNormalCore);
+          blendedGlint.copy(savedNormalGlint);
+          pupilOrbMat.color.copy(savedNormalIris);
+          pupilCoreMat.color.copy(savedNormalCore);
+          pupilHaloMat.color.copy(savedNormalIris);
+          pupilHaloMat.opacity = savedNormalHaloOpacity;
+          pupilGlintMat.color.copy(savedNormalGlint);
         }
         socketOuterMat.needsUpdate = true;
       }

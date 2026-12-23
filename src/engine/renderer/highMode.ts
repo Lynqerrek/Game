@@ -118,6 +118,7 @@ export function createHighModeController(
   let lastAppliedMistOpacity = -1;
   let lastAppliedExhaleOpacity = -1;
   let prevLightingAppliedMode: GameMode = 'normal';
+  let lastRisingFogActive = false;
 
   const joint = createJointViewModel(smokeSystem, viewModelCamera);
 
@@ -214,11 +215,31 @@ export function createHighModeController(
   const setMode = (nextMode: GameMode): void => {
     if (mode === nextMode) return;
     mode = nextMode;
+    joint.reset();
+    puffLevel = 0;
+    exhaleFlash = 0;
+    clock = 0;
+    smokeSystem.clear();
     if (nextMode === 'too_high') {
       thoughtTimer = 28 + Math.random() * 24;
     } else {
-      exhaleFlash = 0;
-      smokeSystem.clear();
+      blend = 0;
+      particles.visible = false;
+      particleMat.opacity = 0;
+      lastAppliedFilter = '';
+      canvas.style.filter = '';
+      lastAppliedHazeOpacity = 0;
+      hazeOverlay.style.opacity = '0';
+      lastAppliedMistOpacity = 0;
+      mistOverlay.style.opacity = '0';
+      lastAppliedExhaleOpacity = 0;
+      exhaleOverlay.style.opacity = '0';
+      lastAppliedLidOpacity = 0;
+      lidOverlay.style.opacity = '0';
+      if (!lastRisingFogActive) {
+        applyLighting(DEFAULT_LIGHTING_CONFIG);
+      }
+      prevLightingAppliedMode = 'normal';
     }
   };
 
@@ -241,6 +262,7 @@ export function createHighModeController(
       holdingRmb,
     ) => {
       const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.05) : 0;
+      lastRisingFogActive = risingFogActive;
       const targetBlend = mode === 'too_high' ? 1 : 0;
       blend += (targetBlend - blend) * (1 - Math.exp(-dt * (targetBlend > blend ? 1.8 : 3.2)));
       if (Math.abs(blend - targetBlend) < 0.002) blend = targetBlend;

@@ -88,6 +88,7 @@ export default function App() {
       onGameModeChange: (nextMode) => {
         gameModeRef.current = nextMode;
         setGameMode(nextMode);
+        setStunToast(null);
       },
       onHighToast: (text) => {
         stunToastIdRef.current += 1;

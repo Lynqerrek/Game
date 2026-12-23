@@ -1,17 +1,5 @@
 import * as THREE from 'three';
-
-interface MistPuff {
-  sprite: THREE.Sprite;
-  mat: THREE.SpriteMaterial;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
-  startScale: number;
-  endScale: number;
-  peakOpacity: number;
-}
+import { createInstancedBillboardPool, InstancedBillboardPool } from './instancedBillboards';
 
 const MAX_PUFFS = 24;
 
@@ -42,48 +30,48 @@ function createMistTexture(): THREE.DataTexture {
 }
 
 /**
- * Lightweight pooled aerosol mist burst for the pepper spray nozzle cone.
+ * Zero-GC pooled aerosol mist burst for the pepper spray nozzle cone.
+ * Rendered in a single instanced billboard draw call (0 draw calls when idle).
  */
 export class PepperSprayFx {
   private readonly texture: THREE.DataTexture;
-  private readonly group = new THREE.Group();
-  private readonly puffs: MistPuff[] = [];
+  private readonly pool: InstancedBillboardPool;
+  private readonly px = new Float32Array(MAX_PUFFS);
+  private readonly py = new Float32Array(MAX_PUFFS);
+  private readonly pz = new Float32Array(MAX_PUFFS);
+  private readonly vx = new Float32Array(MAX_PUFFS);
+  private readonly vy = new Float32Array(MAX_PUFFS);
+  private readonly vz = new Float32Array(MAX_PUFFS);
+  private readonly age = new Float32Array(MAX_PUFFS);
+  private readonly life = new Float32Array(MAX_PUFFS);
+  private readonly startScale = new Float32Array(MAX_PUFFS);
+  private readonly endScale = new Float32Array(MAX_PUFFS);
+  private readonly peakOpacity = new Float32Array(MAX_PUFFS);
+  private readonly colR = new Float32Array(MAX_PUFFS);
+  private readonly colG = new Float32Array(MAX_PUFFS);
+  private readonly colB = new Float32Array(MAX_PUFFS);
+  private readonly active = new Uint8Array(MAX_PUFFS);
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private readonly tmpOrigin = new THREE.Vector3();
+  private readonly colEven = new THREE.Color(0xffae4a);
+  private readonly colOdd = new THREE.Color(0xffd78c);
   private cursor = 0;
+  private activeCount = 0;
 
   constructor(scene: THREE.Scene) {
     this.texture = createMistTexture();
-    this.group.name = 'PepperSprayFx';
-    scene.add(this.group);
-
-    for (let i = 0; i < MAX_PUFFS; i++) {
-      const mat = new THREE.SpriteMaterial({
-        map: this.texture,
-        color: 0xffb35c,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const sprite = new THREE.Sprite(mat);
-      sprite.visible = false;
-      sprite.userData.noShadow = true;
-      this.group.add(sprite);
-      this.puffs.push({
-        sprite,
-        mat,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        age: 1,
-        life: 1,
-        startScale: 0.1,
-        endScale: 0.5,
-        peakOpacity: 0.5,
-      });
-    }
+    this.pool = createInstancedBillboardPool({
+      name: 'PepperSprayFx',
+      capacity: MAX_PUFFS,
+      texture: this.texture,
+      depthTest: true,
+      depthWrite: false,
+      noGlowOcclude: true,
+      noShadow: true,
+    });
+    scene.add(this.pool.mesh);
   }
 
   private emitPuffs(camera: THREE.PerspectiveCamera, burstCount: number, opacityScale = 1): void {
@@ -97,26 +85,35 @@ export class PepperSprayFx {
       .addScaledVector(this.tmpUp, -0.09);
 
     for (let i = 0; i < burstCount; i++) {
-      const p = this.puffs[this.cursor];
+      const idx = this.cursor;
       this.cursor = (this.cursor + 1) % MAX_PUFFS;
+      if (this.active[idx] === 0) {
+        this.active[idx] = 1;
+        this.activeCount++;
+      }
+
       const spreadX = (Math.random() - 0.5) * 0.76;
       const spreadY = (Math.random() - 0.5) * 0.58;
       const speed = 2.2 + Math.random() * 1.6;
-      p.sprite.position
-        .copy(this.tmpOrigin)
-        .addScaledVector(this.tmpDir, Math.random() * 0.12);
-      p.vx = this.tmpDir.x * speed + this.tmpRight.x * spreadX + this.tmpUp.x * spreadY;
-      p.vy = this.tmpDir.y * speed + this.tmpRight.y * spreadX + this.tmpUp.y * spreadY + 0.08;
-      p.vz = this.tmpDir.z * speed + this.tmpRight.z * spreadX + this.tmpUp.z * spreadY;
-      p.age = 0;
-      p.life = 0.28 + Math.random() * 0.16;
-      p.startScale = 0.09 + Math.random() * 0.04;
-      p.endScale = 0.42 + Math.random() * 0.22;
-      p.peakOpacity = (0.34 + Math.random() * 0.2) * opacityScale;
-      p.sprite.visible = true;
-      p.sprite.scale.set(p.startScale, p.startScale, 1);
-      p.mat.opacity = p.peakOpacity;
-      p.mat.color.setHex(i % 2 === 0 ? 0xffae4a : 0xffd78c);
+      const fwdJitter = Math.random() * 0.12;
+
+      this.px[idx] = this.tmpOrigin.x + this.tmpDir.x * fwdJitter;
+      this.py[idx] = this.tmpOrigin.y + this.tmpDir.y * fwdJitter;
+      this.pz[idx] = this.tmpOrigin.z + this.tmpDir.z * fwdJitter;
+      this.vx[idx] = this.tmpDir.x * speed + this.tmpRight.x * spreadX + this.tmpUp.x * spreadY;
+      this.vy[idx] =
+        this.tmpDir.y * speed + this.tmpRight.y * spreadX + this.tmpUp.y * spreadY + 0.08;
+      this.vz[idx] = this.tmpDir.z * speed + this.tmpRight.z * spreadX + this.tmpUp.z * spreadY;
+      this.age[idx] = 0;
+      this.life[idx] = 0.28 + Math.random() * 0.16;
+      this.startScale[idx] = 0.09 + Math.random() * 0.04;
+      this.endScale[idx] = 0.42 + Math.random() * 0.22;
+      this.peakOpacity[idx] = (0.34 + Math.random() * 0.2) * opacityScale;
+
+      const c = i % 2 === 0 ? this.colEven : this.colOdd;
+      this.colR[idx] = c.r;
+      this.colG[idx] = c.g;
+      this.colB[idx] = c.b;
     }
   }
 
@@ -129,38 +126,46 @@ export class PepperSprayFx {
   }
 
   public update(dt: number): void {
+    if (this.activeCount === 0) return;
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     if (safeDt <= 0) return;
+
     const drag = Math.exp(-safeDt * 4.2);
-    for (let i = 0; i < this.puffs.length; i++) {
-      const p = this.puffs[i];
-      if (!p.sprite.visible) continue;
-      p.age += safeDt;
-      if (p.age >= p.life) {
-        p.sprite.visible = false;
-        p.mat.opacity = 0;
+    let slot = 0;
+    for (let i = 0; i < MAX_PUFFS; i++) {
+      if (this.active[i] === 0) continue;
+      const nextAge = this.age[i] + safeDt;
+      const lf = this.life[i];
+      if (nextAge >= lf) {
+        this.active[i] = 0;
+        this.activeCount--;
         continue;
       }
-      const t = p.age / p.life;
-      p.sprite.position.x += p.vx * safeDt;
-      p.sprite.position.y += p.vy * safeDt;
-      p.sprite.position.z += p.vz * safeDt;
-      p.vx *= drag;
-      p.vy = p.vy * drag + 0.18 * safeDt;
-      p.vz *= drag;
-      const scale = p.startScale + (p.endScale - p.startScale) * (1 - Math.pow(1 - t, 2));
-      p.sprite.scale.set(scale, scale, 1);
+      this.age[i] = nextAge;
+      const t = nextAge / lf;
+      const x = this.px[i] + this.vx[i] * safeDt;
+      const y = this.py[i] + this.vy[i] * safeDt;
+      const z = this.pz[i] + this.vz[i] * safeDt;
+      this.px[i] = x;
+      this.py[i] = y;
+      this.pz[i] = z;
+      this.vx[i] *= drag;
+      this.vy[i] = this.vy[i] * drag + 0.18 * safeDt;
+      this.vz[i] *= drag;
+
+      const invT = 1 - t;
+      const scale = this.startScale[i] + (this.endScale[i] - this.startScale[i]) * (1 - invT * invT);
       const fadeIn = Math.min(1, t / 0.12);
       const fadeOut = 1 - Math.pow(t, 1.35);
-      p.mat.opacity = p.peakOpacity * fadeIn * fadeOut;
+      const op = this.peakOpacity[i] * fadeIn * fadeOut;
+
+      this.pool.setSlot(slot++, x, y, z, scale, 0, this.colR[i], this.colG[i], this.colB[i], op);
     }
+    this.pool.commit(slot);
   }
 
   public dispose(): void {
-    for (let i = 0; i < this.puffs.length; i++) {
-      this.puffs[i].mat.dispose();
-    }
+    this.pool.dispose();
     this.texture.dispose();
-    this.group.removeFromParent();
   }
 }

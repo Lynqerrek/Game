@@ -163,37 +163,64 @@ export function createHighModeController(
   lidOverlay.appendChild(botLid);
   container.appendChild(lidOverlay);
 
-  // Floating 3D warm haze motes drifting gently through the room
+  // Floating 3D warm haze motes animated purely in vertex shader (0 CPU loop / 0 GPU upload per frame)
   const particleTex = createSoftHazeTexture();
-  const particlePositions = new Float32Array(HIGH_PARTICLE_COUNT * 3);
   const particleBaseOffsets = new Float32Array(HIGH_PARTICLE_COUNT * 3);
   const particlePhases = new Float32Array(HIGH_PARTICLE_COUNT);
   for (let i = 0; i < HIGH_PARTICLE_COUNT; i++) {
-    const ox = (Math.random() - 0.5) * 18;
-    const oy = 0.25 + Math.random() * 3.1;
-    const oz = (Math.random() - 0.5) * 18;
-    particleBaseOffsets[i * 3] = ox;
-    particleBaseOffsets[i * 3 + 1] = oy;
-    particleBaseOffsets[i * 3 + 2] = oz;
-    particlePositions[i * 3] = ox;
-    particlePositions[i * 3 + 1] = oy;
-    particlePositions[i * 3 + 2] = oz;
+    particleBaseOffsets[i * 3] = (Math.random() - 0.5) * 18;
+    particleBaseOffsets[i * 3 + 1] = 0.25 + Math.random() * 3.1;
+    particleBaseOffsets[i * 3 + 2] = (Math.random() - 0.5) * 18;
     particlePhases[i] = Math.random() * Math.PI * 2;
   }
   const particleGeo = new THREE.BufferGeometry();
-  particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
-  const particleMat = new THREE.PointsMaterial({
-    map: particleTex,
-    size: 0.13,
+  particleGeo.setAttribute('position', new THREE.BufferAttribute(particleBaseOffsets, 3));
+  particleGeo.setAttribute('aPhase', new THREE.BufferAttribute(particlePhases, 1));
+  const particleMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: particleTex },
+      uColor: { value: new THREE.Color(0xdcf0bc) },
+      uTime: { value: 0 },
+      uCamXZ: { value: new THREE.Vector2(0, 0) },
+      uOpacity: { value: 0 },
+      uPointScale: { value: Math.max(1, canvas.height) * 0.5 * 0.13 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec2 uCamXZ;
+      uniform float uPointScale;
+      attribute float aPhase;
+      void main() {
+        vec3 pos = position;
+        pos.x += uCamXZ.x + sin(uTime * 0.28 + aPhase) * 0.55;
+        pos.y += sin(uTime * 0.36 + aPhase * 0.7) * 0.22;
+        pos.z += uCamXZ.y + cos(uTime * 0.24 + aPhase * 1.3) * 0.55;
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        gl_PointSize = clamp(uPointScale / max(0.1, -mvPosition.z), 1.0, 96.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      void main() {
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        float a = tex.a * uOpacity;
+        if (a <= 0.004) discard;
+        gl_FragColor = vec4(uColor * tex.rgb, a);
+      }
+    `,
     transparent: true,
-    opacity: 0,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    color: 0xdcf0bc,
+    fog: false,
   });
   const particles = new THREE.Points(particleGeo, particleMat);
   particles.frustumCulled = false;
   particles.visible = false;
+  particles.userData.noGlowOcclude = true;
+  particles.userData.noShadow = true;
   scene.add(particles);
 
   const savedPos = new THREE.Vector3();
@@ -225,7 +252,7 @@ export function createHighModeController(
     } else {
       blend = 0;
       particles.visible = false;
-      particleMat.opacity = 0;
+      particleMat.uniforms.uOpacity.value = 0;
       lastAppliedFilter = '';
       canvas.style.filter = '';
       lastAppliedHazeOpacity = 0;
@@ -304,37 +331,26 @@ export function createHighModeController(
         }
       }
 
-      // Floating dreamy warm motes around the camera
+      // Floating dreamy warm motes around the camera (GPU-animated via uniforms only)
       const showParticles = blend > 0.01;
       if (particles.visible !== showParticles) {
         particles.visible = showParticles;
       }
       if (showParticles) {
-        particleMat.opacity = Math.min(0.62, blend * (0.34 + puffLevel * 0.22));
-        const posAttr = particleGeo.getAttribute('position') as THREE.BufferAttribute;
-        const arr = posAttr.array as Float32Array;
-        const camX = camera.position.x;
-        const camZ = camera.position.z;
-        for (let i = 0; i < HIGH_PARTICLE_COUNT; i++) {
-          const i3 = i * 3;
-          const p = particlePhases[i];
-          arr[i3] = camX + particleBaseOffsets[i3] + Math.sin(clock * 0.28 + p) * 0.55;
-          arr[i3 + 1] = particleBaseOffsets[i3 + 1] + Math.sin(clock * 0.36 + p * 0.7) * 0.22;
-          arr[i3 + 2] = camZ + particleBaseOffsets[i3 + 2] + Math.cos(clock * 0.24 + p * 1.3) * 0.55;
-        }
-        posAttr.needsUpdate = true;
+        particleMat.uniforms.uOpacity.value = Math.min(0.62, blend * (0.34 + puffLevel * 0.22));
+        particleMat.uniforms.uTime.value = clock;
+        particleMat.uniforms.uCamXZ.value.set(camera.position.x, camera.position.z);
+        particleMat.uniforms.uPointScale.value = Math.max(1, canvas.height) * 0.5 * 0.13;
       }
 
-      // Warm mellow CSS color grading
+      // Warm mellow CSS color grading (no per-frame full-DPI Gaussian blur stall)
       if (blend > 0.002) {
-        const highStrength = blend * (1 + puffLevel * 0.65);
         const hueWave = Math.sin(clock * 0.24) * (4 + puffLevel * 5);
-        const sat = (1 + 0.32 * blend + 0.24 * puffLevel * blend).toFixed(3);
-        const con = (1 - 0.05 * blend - 0.04 * puffLevel * blend).toFixed(3);
-        const bri = (1 + 0.06 * blend + 0.06 * puffLevel * blend + 0.04 * exhaleFlash).toFixed(3);
-        const hue = (-5 * blend + hueWave * blend).toFixed(2);
-        const blur = (0.18 * highStrength + 0.55 * exhaleFlash * blend).toFixed(2);
-        const filterStr = `saturate(${sat}) contrast(${con}) brightness(${bri}) hue-rotate(${hue}deg) blur(${blur}px)`;
+        const sat = (Math.round((1 + 0.32 * blend + 0.24 * puffLevel * blend) * 100) / 100).toFixed(2);
+        const con = (Math.round((1 - 0.05 * blend - 0.04 * puffLevel * blend) * 100) / 100).toFixed(2);
+        const bri = (Math.round((1 + 0.06 * blend + 0.06 * puffLevel * blend + 0.04 * exhaleFlash) * 100) / 100).toFixed(2);
+        const hue = (Math.round((-5 * blend + hueWave * blend) * 2) / 2).toFixed(1);
+        const filterStr = `saturate(${sat}) contrast(${con}) brightness(${bri}) hue-rotate(${hue}deg)`;
         if (filterStr !== lastAppliedFilter) {
           lastAppliedFilter = filterStr;
           canvas.style.filter = filterStr;
@@ -354,7 +370,8 @@ export function createHighModeController(
         lastAppliedMistOpacity = mistAlpha;
         mistOverlay.style.opacity = mistAlpha.toFixed(3);
       }
-      const exhaleAlpha = blend * exhaleFlash * 0.78;
+      // Soft GPU veil carries dreamy exhale bloom without forcing full-screen CSS canvas blur
+      const exhaleAlpha = Math.min(1, blend * (0.06 * (1 + puffLevel * 0.65) + exhaleFlash * 0.86));
       if (Math.abs(exhaleAlpha - lastAppliedExhaleOpacity) >= 0.005) {
         lastAppliedExhaleOpacity = exhaleAlpha;
         exhaleOverlay.style.opacity = exhaleAlpha.toFixed(3);

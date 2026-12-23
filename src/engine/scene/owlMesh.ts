@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createInstancedBillboardPool } from '../renderer/instancedBillboards';
 
 export type OwlAnimationPhase =
   | 'perched'
@@ -47,22 +49,6 @@ export interface OwlMeshHandle {
   resetBurst: () => void;
   setCulled: (culled: boolean) => void;
   dispose: () => void;
-}
-
-interface SmokeWisp {
-  sprite: THREE.Sprite;
-  mat: THREE.SpriteMaterial;
-  vx: number;
-  vy: number;
-  vz: number;
-  swirlAngle: number;
-  swirlSpeed: number;
-  startScale: number;
-  endScale: number;
-  peakOpacity: number;
-  age: number;
-  life: number;
-  active: boolean;
 }
 
 const SMOKE_COUNT = 34;
@@ -462,11 +448,52 @@ function createCurvedClawGeometry(length = 0.036, baseRadius = 0.0066): THREE.Bu
   return geo;
 }
 
+interface OwlPartSpec {
+  geo: THREE.BufferGeometry;
+  px?: number;
+  py?: number;
+  pz?: number;
+  rx?: number;
+  ry?: number;
+  rz?: number;
+  sx?: number;
+  sy?: number;
+  sz?: number;
+}
+
+const _partPos = new THREE.Vector3();
+const _partEuler = new THREE.Euler();
+const _partQuat = new THREE.Quaternion();
+const _partScale = new THREE.Vector3();
+const _partMat = new THREE.Matrix4();
+
+function mergeStaticOwlBatch(parts: OwlPartSpec[]): THREE.BufferGeometry {
+  const transformed: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone();
+    _partPos.set(p.px ?? 0, p.py ?? 0, p.pz ?? 0);
+    _partEuler.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0);
+    _partQuat.setFromEuler(_partEuler);
+    _partScale.set(p.sx ?? 1, p.sy ?? 1, p.sz ?? 1);
+    _partMat.compose(_partPos, _partQuat, _partScale);
+    g.applyMatrix4(_partMat);
+    transformed.push(g);
+  }
+  const merged = mergeGeometries(transformed, false);
+  for (let i = 0; i < transformed.length; i++) transformed[i].dispose();
+  if (!merged) {
+    throw new Error('Failed to merge owl static geometry batch');
+  }
+  return merged;
+}
+
 /**
  * Built from scratch with GUARANTEED mathematical bilateral symmetry:
  * Both wings, ear tufts, facial discs, and brows are built ONCE in canonical +X space,
  * then the right half is mounted inside a clean mirror container (`scale.x = -1`) with
  * `DoubleSide` feather/limb materials so left and right wings are 100.000% equal length!
+ * Static sub-parts within each rigid bone & material are merged to slash draw calls.
  */
 export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   const disposables: Array<{ dispose: () => void }> = [];
@@ -599,15 +626,13 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     }),
   );
   const matEye = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       map: irisTex,
       emissiveMap: irisTex,
       emissive: 0xffa022,
       emissiveIntensity: 0.36,
-      roughness: 0.1,
-      metalness: 0.02,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
+      roughness: 0.08,
+      metalness: 0.08,
     }),
   );
   const matEyelid = track(
@@ -647,12 +672,16 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   const chest = new THREE.Mesh(chestGeo, matBreast);
   chest.position.set(0, 0.266, 0.074);
   chest.receiveShadow = true;
+  chest.updateMatrix();
+  chest.matrixAutoUpdate = false;
   bodyPivot.add(chest);
 
   const fluffGeo = track(new THREE.SphereGeometry(0.096, 12, 10));
   fluffGeo.scale(1.06, 0.64, 0.82);
   const fluff = new THREE.Mesh(fluffGeo, matBreast);
   fluff.position.set(0, 0.122, 0.01);
+  fluff.updateMatrix();
+  fluff.matrixAutoUpdate = false;
   bodyPivot.add(fluff);
 
   // Seamless neck ruff collar sitting snug between broad shoulders and head
@@ -662,6 +691,8 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   const collar = new THREE.Mesh(collarGeo, matMantle);
   collar.position.set(0, 0.415, 0.002);
   collar.castShadow = true;
+  collar.updateMatrix();
+  collar.matrixAutoUpdate = false;
   bodyPivot.add(collar);
 
   // Shoulder mantle / scapulars feather cape
@@ -671,6 +702,8 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   mantle.position.set(0, 0.356, -0.056);
   mantle.rotation.x = -0.82;
   mantle.castShadow = true;
+  mantle.updateMatrix();
+  mantle.matrixAutoUpdate = false;
   bodyPivot.add(mantle);
 
   // --- Articulated Broad Owl Head (seated deep on shoulders) ---
@@ -683,19 +716,50 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   const cranium = new THREE.Mesh(craniumGeo, matMantle);
   cranium.castShadow = true;
   cranium.receiveShadow = true;
+  cranium.updateMatrix();
+  cranium.matrixAutoUpdate = false;
   headPivot.add(cranium);
 
   const crownGeo = track(new THREE.SphereGeometry(0.106, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5));
   crownGeo.scale(1.12, 0.44, 0.9);
   const crown = new THREE.Mesh(crownGeo, matDarkFeather);
   crown.position.set(0, 0.068, 0.008);
+  crown.updateMatrix();
+  crown.matrixAutoUpdate = false;
   headPivot.add(crown);
 
-  // Shared canonical face geometry mirrored symmetrically across X=0
-  const discGeo = track(new THREE.CircleGeometry(0.068, 22));
-  const discRimGeo = track(new THREE.TorusGeometry(0.068, 0.011, 8, 20, Math.PI * 1.68));
-  const beardGeo = track(createFeatherBlade(0.044, 0.026, 0.004, 0.5));
-  const browGeo = track(createFeatherBlade(0.068, 0.022, 0.008, 0.28));
+  // Shared canonical face geometry merged per material and mirrored across X=0
+  const discGeo = new THREE.CircleGeometry(0.068, 22);
+  const discRimGeo = new THREE.TorusGeometry(0.068, 0.011, 8, 20, Math.PI * 1.68);
+  const beardGeo = createFeatherBlade(0.044, 0.026, 0.004, 0.5);
+  const browGeo = createFeatherBlade(0.068, 0.022, 0.008, 0.28);
+  const faceDiscMergedGeo = track(
+    mergeStaticOwlBatch([
+      { geo: discGeo, px: 0.044, py: 0.004, pz: 0.106, ry: 0.16, sx: 0.95, sy: 1.04, sz: 1 },
+      { geo: beardGeo, px: 0.011, py: -0.026, pz: 0.108, rx: 0.35, ry: -1.15, rz: -0.42 },
+    ]),
+  );
+  const faceDarkMergedGeo = track(
+    mergeStaticOwlBatch([
+      {
+        geo: discRimGeo,
+        px: 0.044,
+        py: 0.004,
+        pz: 0.104,
+        ry: 0.16,
+        rz: -Math.PI * 0.65,
+        sx: 0.98,
+        sy: 1.06,
+        sz: 0.55,
+      },
+      { geo: browGeo, px: 0.014, py: 0.036, pz: 0.119, rx: 0.12, ry: -0.22, rz: 0.3 },
+    ]),
+  );
+  discGeo.dispose();
+  discRimGeo.dispose();
+  beardGeo.dispose();
+  browGeo.dispose();
+
   const tuftMainGeo = track(createFeatherBlade(0.122, 0.038, 0.016, 0.16, 0.018));
   const tuftSubGeo = track(createFeatherBlade(0.088, 0.028, 0.012, 0.2, 0.012));
   const socketGeo = track(new THREE.SphereGeometry(0.0285, 14, 12));
@@ -715,30 +779,17 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   for (const mirrorX of [1, -1] as const) {
     const faceSide = new THREE.Group();
     faceSide.scale.x = mirrorX;
+    faceSide.updateMatrix();
+    faceSide.matrixAutoUpdate = false;
     headPivot.add(faceSide);
 
-    const disc = new THREE.Mesh(discGeo, matFaceDisc);
-    disc.position.set(0.044, 0.004, 0.106);
-    disc.rotation.y = 0.16;
-    disc.scale.set(0.95, 1.04, 1);
-    faceSide.add(disc);
+    const discBatch = new THREE.Mesh(faceDiscMergedGeo, matFaceDisc);
+    discBatch.matrixAutoUpdate = false;
+    faceSide.add(discBatch);
 
-    const rim = new THREE.Mesh(discRimGeo, matDarkFeather);
-    rim.position.set(0.044, 0.004, 0.104);
-    rim.rotation.y = 0.16;
-    rim.rotation.z = -Math.PI * 0.65;
-    rim.scale.set(0.98, 1.06, 0.55);
-    faceSide.add(rim);
-
-    const beard = new THREE.Mesh(beardGeo, matFaceDisc);
-    beard.position.set(0.011, -0.026, 0.108);
-    beard.rotation.set(0.35, -1.15, -0.42);
-    faceSide.add(beard);
-
-    const brow = new THREE.Mesh(browGeo, matDarkFeather);
-    brow.position.set(0.014, 0.036, 0.119);
-    brow.rotation.set(0.12, -0.22, 0.3);
-    faceSide.add(brow);
+    const darkBatch = new THREE.Mesh(faceDarkMergedGeo, matDarkFeather);
+    darkBatch.matrixAutoUpdate = false;
+    faceSide.add(darkBatch);
 
     // Symmetrical layered plumicorns (ear tufts)
     const tp = new THREE.Group();
@@ -746,10 +797,14 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     const main = new THREE.Mesh(tuftMainGeo, matDarkFeather);
     main.rotation.set(0.24, -0.22, 0.16);
     main.castShadow = true;
+    main.updateMatrix();
+    main.matrixAutoUpdate = false;
     tp.add(main);
     const sub = new THREE.Mesh(tuftSubGeo, matMantle);
     sub.position.set(0.006, -0.005, 0.012);
     sub.rotation.set(0.18, -0.26, 0.1);
+    sub.updateMatrix();
+    sub.matrixAutoUpdate = false;
     tp.add(sub);
     faceSide.add(tp);
     tuftPivots.push(tp);
@@ -757,11 +812,15 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     const socket = new THREE.Mesh(socketGeo, matSocket);
     socket.scale.set(1.0, 0.96, 0.55);
     socket.position.set(0.044, 0.011, 0.098);
+    socket.updateMatrix();
+    socket.matrixAutoUpdate = false;
     faceSide.add(socket);
 
     const eye = new THREE.Mesh(eyeGeo, matEye);
     eye.position.set(0.044, 0.011, 0.1);
     eye.rotation.y = 0.08;
+    eye.updateMatrix();
+    eye.matrixAutoUpdate = false;
     faceSide.add(eye);
 
     const uLid = new THREE.Mesh(lidUpperGeo, matEyelid);
@@ -782,11 +841,15 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   cereGeo.scale(0.95, 0.85, 0.9);
   const cere = new THREE.Mesh(cereGeo, matCere);
   cere.position.set(0, -0.008, 0.112);
+  cere.updateMatrix();
+  cere.matrixAutoUpdate = false;
   headPivot.add(cere);
 
   const beakGeo = track(createCurvedBeakGeometry());
   const beak = new THREE.Mesh(beakGeo, matBeak);
   beak.position.set(0, -0.012, 0.11);
+  beak.updateMatrix();
+  beak.matrixAutoUpdate = false;
   headPivot.add(beak);
 
   // --- Mathematically Symmetric 3-Joint Articulated Wings ---
@@ -799,84 +862,127 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     primaries: THREE.Mesh[];
   }
 
-  const armGeo = track(new THREE.CapsuleGeometry(0.026, 0.21, 5, 10));
+  const armGeo = new THREE.CapsuleGeometry(0.026, 0.21, 5, 10);
   armGeo.rotateZ(Math.PI * 0.5);
-  const forearmGeo = track(new THREE.CapsuleGeometry(0.019, 0.155, 5, 8));
+  const forearmGeo = new THREE.CapsuleGeometry(0.019, 0.155, 5, 8);
   forearmGeo.rotateZ(Math.PI * 0.5);
 
-  const lesserCovGeo = track(createFeatherBlade(0.11, 0.052, 0.012, 0.65));
-  const greaterCovGeo = track(createFeatherBlade(0.17, 0.068, 0.016, 0.58));
-  const secondaryGeo = track(createFeatherBlade(0.245, 0.078, 0.022, 0.5, -0.014));
+  const lesserCovGeo = createFeatherBlade(0.11, 0.052, 0.012, 0.65);
+  const greaterCovGeo = createFeatherBlade(0.17, 0.068, 0.016, 0.58);
+  const secondaryGeo = createFeatherBlade(0.245, 0.078, 0.022, 0.5, -0.014);
   const primaryInnerGeo = track(createFeatherBlade(0.295, 0.064, 0.022, 0.34, -0.018));
   const primaryOuterGeo = track(createFeatherBlade(0.355, 0.064, 0.024, 0.22, -0.028));
   const alulaGeo = track(createFeatherBlade(0.095, 0.03, 0.01, 0.26));
+
+  // Pre-merge canonical static wing sub-parts per bone & material (shared by left & right wings)
+  const shoulderCovertParts: OwlPartSpec[] = [
+    { geo: armGeo, px: 0.128, py: 0.008, pz: 0.02, sx: 1, sy: 0.58, sz: 1.05 },
+  ];
+  const shoulderMantleParts: OwlPartSpec[] = [];
+  const shoulderPrimaryParts: OwlPartSpec[] = [];
+  for (let i = 0; i < 6; i++) {
+    const f = i / 5;
+    shoulderCovertParts.push({
+      geo: greaterCovGeo,
+      px: 0.015 + f * 0.21,
+      py: 0.012 - i * 0.0008,
+      pz: 0.018,
+      rx: 0.07,
+      ry: -Math.PI * 0.46 + f * 0.12,
+    });
+    shoulderMantleParts.push({
+      geo: lesserCovGeo,
+      px: 0.01 + f * 0.2,
+      py: 0.02 - i * 0.0006,
+      pz: 0.024,
+      rx: 0.09,
+      ry: -Math.PI * 0.44 + f * 0.12,
+    });
+  }
+  for (let i = 0; i < 8; i++) {
+    const f = i / 7;
+    const len = 0.88 + Math.sin(f * Math.PI) * 0.14;
+    const spec: OwlPartSpec = {
+      geo: secondaryGeo,
+      px: 0.012 + f * 0.235,
+      py: 0.003 - i * 0.0008,
+      pz: 0.012,
+      ry: -Math.PI * 0.49 + f * 0.08,
+      sx: len,
+    };
+    if (i % 2 === 0) shoulderPrimaryParts.push(spec);
+    else shoulderCovertParts.push(spec);
+  }
+  const elbowCovertParts: OwlPartSpec[] = [
+    { geo: forearmGeo, px: 0.082, py: 0.005, pz: 0.014, sx: 1, sy: 0.54, sz: 0.9 },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const f = i / 3;
+    elbowCovertParts.push({
+      geo: lesserCovGeo,
+      px: 0.018 + f * 0.125,
+      py: 0.011,
+      pz: 0.012,
+      ry: -Math.PI * 0.36 + f * 0.18,
+    });
+  }
+
+  const shoulderCovertGeo = track(mergeStaticOwlBatch(shoulderCovertParts));
+  const shoulderMantleGeo = track(mergeStaticOwlBatch(shoulderMantleParts));
+  const shoulderPrimaryGeo = track(mergeStaticOwlBatch(shoulderPrimaryParts));
+  const elbowCovertGeo = track(mergeStaticOwlBatch(elbowCovertParts));
+  armGeo.dispose();
+  forearmGeo.dispose();
+  lesserCovGeo.dispose();
+  greaterCovGeo.dispose();
+  secondaryGeo.dispose();
 
   const buildCanonicalWing = (mirrorSign: 1 | -1): WingRig => {
     const mirrorRoot = new THREE.Group();
     mirrorRoot.name = mirrorSign === 1 ? 'OwlWingLeft' : 'OwlWingRight';
     mirrorRoot.scale.x = mirrorSign;
+    mirrorRoot.updateMatrix();
+    mirrorRoot.matrixAutoUpdate = false;
     bodyPivot.add(mirrorRoot);
 
     const shoulder = new THREE.Group();
     shoulder.position.set(0.12, 0.362, -0.01);
     mirrorRoot.add(shoulder);
 
-    // Leading-edge wing arm muscle fairing
-    const arm = new THREE.Mesh(armGeo, matCovert);
-    arm.position.set(0.128, 0.008, 0.02);
-    arm.scale.set(1, 0.58, 1.05);
-    arm.castShadow = true;
-    shoulder.add(arm);
+    // Merged shoulder coverts + arm + odd secondaries (11 -> 1 draw call)
+    const sCovert = new THREE.Mesh(shoulderCovertGeo, matCovert);
+    sCovert.castShadow = true;
+    sCovert.matrixAutoUpdate = false;
+    shoulder.add(sCovert);
 
-    // Lesser & greater upper wing coverts (2 neat overlapping scalloped rows)
-    for (let i = 0; i < 6; i++) {
-      const f = i / 5;
-      const gcov = new THREE.Mesh(greaterCovGeo, matCovert);
-      gcov.position.set(0.015 + f * 0.21, 0.012 - i * 0.0008, 0.018);
-      gcov.rotation.set(0.07, -Math.PI * 0.46 + f * 0.12, 0);
-      shoulder.add(gcov);
+    // Merged lesser coverts (6 -> 1 draw call)
+    const sMantle = new THREE.Mesh(shoulderMantleGeo, matMantle);
+    sMantle.matrixAutoUpdate = false;
+    shoulder.add(sMantle);
 
-      const lcov = new THREE.Mesh(lesserCovGeo, matMantle);
-      lcov.position.set(0.01 + f * 0.2, 0.02 - i * 0.0006, 0.024);
-      lcov.rotation.set(0.09, -Math.PI * 0.44 + f * 0.12, 0);
-      shoulder.add(lcov);
-    }
-
-    // 8 broad curved secondary flight feathers along inner wing trailing edge
-    for (let i = 0; i < 8; i++) {
-      const f = i / 7;
-      const sec = new THREE.Mesh(secondaryGeo, i % 2 === 0 ? matWingPrimary : matCovert);
-      sec.position.set(0.012 + f * 0.235, 0.003 - i * 0.0008, 0.012);
-      sec.rotation.y = -Math.PI * 0.49 + f * 0.08;
-      const len = 0.88 + Math.sin(f * Math.PI) * 0.14;
-      sec.scale.set(len, 1, 1);
-      sec.castShadow = true;
-      shoulder.add(sec);
-    }
+    // Merged even secondaries (4 -> 1 draw call)
+    const sPrimary = new THREE.Mesh(shoulderPrimaryGeo, matWingPrimary);
+    sPrimary.castShadow = true;
+    sPrimary.matrixAutoUpdate = false;
+    shoulder.add(sPrimary);
 
     // Elbow / wrist joint
     const elbow = new THREE.Group();
     elbow.position.set(0.245, 0.0, 0.01);
     shoulder.add(elbow);
 
-    const forearm = new THREE.Mesh(forearmGeo, matCovert);
-    forearm.position.set(0.082, 0.005, 0.014);
-    forearm.scale.set(1, 0.54, 0.9);
-    elbow.add(forearm);
+    // Merged forearm + 4 wrist coverts (5 -> 1 draw call)
+    const eCovert = new THREE.Mesh(elbowCovertGeo, matCovert);
+    eCovert.matrixAutoUpdate = false;
+    elbow.add(eCovert);
 
     // Alula (bastard wing) tuft for low-speed silent landing flare
     const alula = new THREE.Mesh(alulaGeo, matDarkFeather);
     alula.position.set(0.014, 0.012, 0.028);
     alula.rotation.y = 0.16;
+    alula.updateMatrix();
+    alula.matrixAutoUpdate = false;
     elbow.add(alula);
-
-    for (let i = 0; i < 4; i++) {
-      const f = i / 3;
-      const wcov = new THREE.Mesh(lesserCovGeo, matCovert);
-      wcov.position.set(0.018 + f * 0.125, 0.011, 0.012);
-      wcov.rotation.y = -Math.PI * 0.36 + f * 0.18;
-      elbow.add(wcov);
-    }
 
     // Hand joint holding 8 graduated slotted primary flight feathers
     const hand = new THREE.Group();
@@ -918,6 +1024,8 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   tailCovGeo.scale(1.12, 0.48, 1.0);
   const tailCov = new THREE.Mesh(tailCovGeo, matCovert);
   tailCov.position.set(0, 0.015, -0.022);
+  tailCov.updateMatrix();
+  tailCov.matrixAutoUpdate = false;
   tailPivot.add(tailCov);
 
   const tailFeatherGeo = track(createFeatherBlade(0.24, 0.056, 0.01, 0.62));
@@ -933,8 +1041,9 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     tailFeathers.push(f);
   }
 
-  // --- Fluffy Feathered Legs & Zygodactyl Raptor Talons ---
+  // --- Fluffy Feathered Legs & Zygodactyl Raptor Talons (merged per material, shared L/R) ---
   const legsGroup = new THREE.Group();
+  legsGroup.matrixAutoUpdate = false;
   bodyPivot.add(legsGroup);
 
   const trouserGeo = track(
@@ -949,84 +1058,116 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
       10,
     ),
   );
-  const toeSegGeo = track(new THREE.CapsuleGeometry(0.0074, 0.032, 4, 6));
+  const toeSegGeo = new THREE.CapsuleGeometry(0.0074, 0.032, 4, 6);
   toeSegGeo.rotateX(Math.PI * 0.5);
-  const clawGeo = track(createCurvedClawGeometry(0.036, 0.0066));
+  const clawGeo = createCurvedClawGeometry(0.036, 0.0066);
+
+  const toeParts: OwlPartSpec[] = [];
+  const clawParts: OwlPartSpec[] = [];
+  for (const toeYaw of [-0.46, 0, 0.46]) {
+    const s = Math.sin(toeYaw);
+    const c = Math.cos(toeYaw);
+    toeParts.push({
+      geo: toeSegGeo,
+      px: s * 0.018,
+      py: -0.102,
+      pz: 0.01 + c * 0.018,
+      ry: toeYaw,
+    });
+    clawParts.push({
+      geo: clawGeo,
+      px: s * 0.034,
+      py: -0.102,
+      pz: 0.01 + c * 0.034,
+      ry: toeYaw,
+    });
+  }
+  toeParts.push({
+    geo: toeSegGeo,
+    px: 0,
+    py: -0.102,
+    pz: -0.012 - 0.014,
+    ry: Math.PI,
+    sx: 0.9,
+    sy: 0.9,
+    sz: 0.78,
+  });
+  clawParts.push({
+    geo: clawGeo,
+    px: 0,
+    py: -0.102,
+    pz: -0.012 - 0.028,
+    ry: Math.PI,
+    sx: 0.88,
+    sy: 0.88,
+    sz: 0.88,
+  });
+
+  const mergedToesGeo = track(mergeStaticOwlBatch(toeParts));
+  const mergedClawsGeo = track(mergeStaticOwlBatch(clawParts));
+  toeSegGeo.dispose();
+  clawGeo.dispose();
 
   const buildLeg = (side: 1 | -1) => {
     const leg = new THREE.Group();
     leg.position.set(side * 0.064, 0.112, 0.014);
     const trouser = new THREE.Mesh(trouserGeo, matBreast);
+    trouser.matrixAutoUpdate = false;
     leg.add(trouser);
-
-    for (const toeYaw of [-0.46, 0, 0.46]) {
-      const toePivot = new THREE.Group();
-      toePivot.position.set(0, -0.102, 0.01);
-      toePivot.rotation.y = toeYaw;
-      const toe = new THREE.Mesh(toeSegGeo, matTalon);
-      toe.position.set(0, 0, 0.018);
-      toePivot.add(toe);
-      const claw = new THREE.Mesh(clawGeo, matBeak);
-      claw.position.set(0, 0, 0.034);
-      toePivot.add(claw);
-      leg.add(toePivot);
-    }
-
-    const rearPivot = new THREE.Group();
-    rearPivot.position.set(0, -0.102, -0.012);
-    rearPivot.rotation.y = Math.PI;
-    const rearToe = new THREE.Mesh(toeSegGeo, matTalon);
-    rearToe.scale.set(0.9, 0.9, 0.78);
-    rearToe.position.set(0, 0, 0.014);
-    rearPivot.add(rearToe);
-    const rearClaw = new THREE.Mesh(clawGeo, matBeak);
-    rearClaw.scale.setScalar(0.88);
-    rearClaw.position.set(0, 0, 0.028);
-    rearPivot.add(rearClaw);
-    leg.add(rearPivot);
-
+    const toes = new THREE.Mesh(mergedToesGeo, matTalon);
+    toes.matrixAutoUpdate = false;
+    leg.add(toes);
+    const claws = new THREE.Mesh(mergedClawsGeo, matBeak);
+    claws.matrixAutoUpdate = false;
+    leg.add(claws);
     legsGroup.add(leg);
     return leg;
   };
   const legL = buildLeg(1);
   const legR = buildLeg(-1);
 
-  // --- Pooled Swirling Black Fog Dissolve Burst ---
+  // --- Pooled Swirling Black Fog Dissolve Burst (1 instanced draw call, 0 when idle) ---
   const smokeGroup = new THREE.Group();
   smokeGroup.name = 'OwlBlackFogBurst';
   scene.add(smokeGroup);
 
   const smokeTex = track(makeBlackSmokeTexture());
-  const wisps: SmokeWisp[] = [];
+  const smokePool = createInstancedBillboardPool({
+    name: 'OwlBlackFogPool',
+    capacity: SMOKE_COUNT,
+    texture: smokeTex,
+    depthTest: true,
+    depthWrite: false,
+    noGlowOcclude: true,
+    noShadow: true,
+  });
+  smokeGroup.add(smokePool.mesh);
+
+  const wPosX = new Float32Array(SMOKE_COUNT);
+  const wPosY = new Float32Array(SMOKE_COUNT);
+  const wPosZ = new Float32Array(SMOKE_COUNT);
+  const wVx = new Float32Array(SMOKE_COUNT);
+  const wVy = new Float32Array(SMOKE_COUNT);
+  const wVz = new Float32Array(SMOKE_COUNT);
+  const wSwirlAngle = new Float32Array(SMOKE_COUNT);
+  const wSwirlSpeed = new Float32Array(SMOKE_COUNT);
+  const wStartScale = new Float32Array(SMOKE_COUNT);
+  const wEndScale = new Float32Array(SMOKE_COUNT);
+  const wPeakOpacity = new Float32Array(SMOKE_COUNT);
+  const wAge = new Float32Array(SMOKE_COUNT);
+  const wLife = new Float32Array(SMOKE_COUNT);
+  const wColR = new Float32Array(SMOKE_COUNT);
+  const wColG = new Float32Array(SMOKE_COUNT);
+  const wColB = new Float32Array(SMOKE_COUNT);
+  const wActive = new Uint8Array(SMOKE_COUNT);
+
+  const cWispAlt = new THREE.Color(0x090b10);
+  const cWispDark = new THREE.Color(0x030406);
   for (let i = 0; i < SMOKE_COUNT; i++) {
-    const mat = track(
-      new THREE.SpriteMaterial({
-        map: smokeTex,
-        color: i % 3 === 0 ? 0x090b10 : 0x030406,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      }),
-    );
-    const sprite = new THREE.Sprite(mat);
-    sprite.visible = false;
-    sprite.userData.noShadow = true;
-    smokeGroup.add(sprite);
-    wisps.push({
-      sprite,
-      mat,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      swirlAngle: (i / SMOKE_COUNT) * Math.PI * 2,
-      swirlSpeed: 1.6 + (i % 4) * 0.55,
-      startScale: 0.28,
-      endScale: 1.6,
-      peakOpacity: 0.85,
-      age: 0,
-      life: 2.4,
-      active: false,
-    });
+    const col = i % 3 === 0 ? cWispAlt : cWispDark;
+    wColR[i] = col.r;
+    wColG[i] = col.g;
+    wColB[i] = col.b;
   }
 
   let burstActive = false;
@@ -1034,40 +1175,44 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
 
   const triggerBlackFogBurst = (x: number, y: number, z: number): void => {
     burstActive = true;
-    for (let i = 0; i < wisps.length; i++) {
-      const w = wisps[i];
-      const ang = (i / wisps.length) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
+    for (let i = 0; i < SMOKE_COUNT; i++) {
+      const ang = (i / SMOKE_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
       const isCore = i < 10;
       const spd = isCore ? 0.28 + Math.random() * 0.55 : 0.7 + Math.random() * 1.4;
-      w.sprite.position.set(
-        x + (Math.random() - 0.5) * 0.2,
-        y + (Math.random() - 0.5) * 0.2,
-        z + (Math.random() - 0.5) * 0.2,
+      wPosX[i] = x + (Math.random() - 0.5) * 0.2;
+      wPosY[i] = y + (Math.random() - 0.5) * 0.2;
+      wPosZ[i] = z + (Math.random() - 0.5) * 0.2;
+      wVx[i] = Math.cos(ang) * spd;
+      wVy[i] = isCore ? 0.16 + Math.random() * 0.42 : -0.26 + Math.random() * 1.1;
+      wVz[i] = Math.sin(ang) * spd;
+      wSwirlAngle[i] = ang;
+      wSwirlSpeed[i] = (i % 2 === 0 ? 1 : -1) * (1.2 + Math.random() * 1.8);
+      wStartScale[i] = isCore ? 0.36 : 0.22 + Math.random() * 0.16;
+      wEndScale[i] = isCore ? 1.8 + Math.random() * 0.65 : 1.25 + Math.random() * 0.85;
+      wPeakOpacity[i] = isCore ? 0.94 : 0.68 + Math.random() * 0.2;
+      wAge[i] = 0;
+      wLife[i] = isCore ? 2.2 + Math.random() * 1.0 : 1.6 + Math.random() * 1.2;
+      wActive[i] = 1;
+      smokePool.setSlot(
+        i,
+        wPosX[i],
+        wPosY[i],
+        wPosZ[i],
+        wStartScale[i],
+        0,
+        wColR[i],
+        wColG[i],
+        wColB[i],
+        0,
       );
-      w.vx = Math.cos(ang) * spd;
-      w.vy = isCore ? 0.16 + Math.random() * 0.42 : -0.26 + Math.random() * 1.1;
-      w.vz = Math.sin(ang) * spd;
-      w.swirlAngle = ang;
-      w.swirlSpeed = (i % 2 === 0 ? 1 : -1) * (1.2 + Math.random() * 1.8);
-      w.startScale = isCore ? 0.36 : 0.22 + Math.random() * 0.16;
-      w.endScale = isCore ? 1.8 + Math.random() * 0.65 : 1.25 + Math.random() * 0.85;
-      w.peakOpacity = isCore ? 0.94 : 0.68 + Math.random() * 0.2;
-      w.age = 0;
-      w.life = isCore ? 2.2 + Math.random() * 1.0 : 1.6 + Math.random() * 1.2;
-      w.active = true;
-      w.sprite.scale.set(w.startScale, w.startScale, 1);
-      w.mat.opacity = 0;
-      w.sprite.visible = true;
     }
+    smokePool.commit(SMOKE_COUNT);
   };
 
   const resetBurst = (): void => {
     burstActive = false;
-    for (let i = 0; i < wisps.length; i++) {
-      wisps[i].active = false;
-      wisps[i].mat.opacity = 0;
-      wisps[i].sprite.visible = false;
-    }
+    wActive.fill(0);
+    smokePool.clear();
   };
 
   // Canonical +X wing pose — identical for both left and mirrored right wing!
@@ -1198,37 +1343,50 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
     }
 
     if (burstActive && safeDt > 0) {
-      let anyAlive = false;
+      let activeCount = 0;
       const drag = Math.exp(-safeDt * 1.85);
-      for (let i = 0; i < wisps.length; i++) {
-        const w = wisps[i];
-        if (!w.active) continue;
-        w.age += safeDt;
-        if (w.age >= w.life) {
-          w.active = false;
-          w.mat.opacity = 0;
-          w.sprite.visible = false;
+      for (let i = 0; i < SMOKE_COUNT; i++) {
+        if (wActive[i] === 0) continue;
+        wAge[i] += safeDt;
+        if (wAge[i] >= wLife[i]) {
+          wActive[i] = 0;
           continue;
         }
-        anyAlive = true;
-        const t = w.age / w.life;
-        w.swirlAngle += w.swirlSpeed * safeDt;
-        w.vx = w.vx * drag + Math.cos(w.swirlAngle) * 0.32 * safeDt;
-        w.vz = w.vz * drag + Math.sin(w.swirlAngle) * 0.32 * safeDt;
-        w.vy = w.vy * drag + 0.1 * safeDt;
+        const t = wAge[i] / wLife[i];
+        wSwirlAngle[i] += wSwirlSpeed[i] * safeDt;
+        wVx[i] = wVx[i] * drag + Math.cos(wSwirlAngle[i]) * 0.32 * safeDt;
+        wVz[i] = wVz[i] * drag + Math.sin(wSwirlAngle[i]) * 0.32 * safeDt;
+        wVy[i] = wVy[i] * drag + 0.1 * safeDt;
 
-        w.sprite.position.x += w.vx * safeDt;
-        w.sprite.position.y += w.vy * safeDt;
-        w.sprite.position.z += w.vz * safeDt;
+        wPosX[i] += wVx[i] * safeDt;
+        wPosY[i] += wVy[i] * safeDt;
+        wPosZ[i] += wVz[i] * safeDt;
 
-        const scale = w.startScale + (w.endScale - w.startScale) * (1 - Math.pow(1 - t, 2.2));
-        w.sprite.scale.set(scale, scale, 1);
-
+        const scale = wStartScale[i] + (wEndScale[i] - wStartScale[i]) * (1 - Math.pow(1 - t, 2.2));
         const fadeIn = Math.min(1, t / 0.1);
         const fadeOut = Math.pow(1 - t, 1.35);
-        w.mat.opacity = w.peakOpacity * fadeIn * fadeOut;
+        const alpha = wPeakOpacity[i] * fadeIn * fadeOut;
+
+        smokePool.setSlot(
+          activeCount,
+          wPosX[i],
+          wPosY[i],
+          wPosZ[i],
+          scale,
+          0,
+          wColR[i],
+          wColG[i],
+          wColB[i],
+          alpha,
+        );
+        activeCount++;
       }
-      if (!anyAlive) burstActive = false;
+      if (activeCount === 0) {
+        burstActive = false;
+        smokePool.clear();
+      } else {
+        smokePool.commit(activeCount);
+      }
     }
   };
 
@@ -1237,6 +1395,7 @@ export function buildOwlMesh(scene: THREE.Scene): OwlMeshHandle {
   };
 
   const dispose = (): void => {
+    smokePool.dispose();
     for (let i = 0; i < disposables.length; i++) {
       disposables[i].dispose();
     }

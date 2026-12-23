@@ -1013,6 +1013,23 @@ export function createWorldEngine(
   let shadowThrottleTimer = 0;
   let disposed = false;
   const prevState = createDefaultControllerState();
+  // Quantized cache for per-frame shotgun / pepper-spray reticle LOS check
+  let aimCacheValid = false;
+  let aimCacheKind: string = '';
+  let aimCacheResult = false;
+  let aimCacheCamX = 0;
+  let aimCacheCamY = 0;
+  let aimCacheCamZ = 0;
+  let aimCacheDirX = 0;
+  let aimCacheDirY = 0;
+  let aimCacheDirZ = 0;
+  let aimCacheEx = 0;
+  let aimCacheEy = 0;
+  let aimCacheEz = 0;
+  let aimCacheOx = 0;
+  let aimCacheOy = 0;
+  let aimCacheOz = 0;
+  let aimCacheFlags = 0;
 
   const hasStateChanged = (a: ControllerState, b: ControllerState): boolean => {
     for (let i = 0; i < STATE_KEYS.length; i++) {
@@ -1670,34 +1687,95 @@ export function createWorldEngine(
     if (!caughtSeq.active && !playerPose.isHidden) {
       const heldForAim = controller.getHeldItem();
       if (heldForAim && (heldForAim.usesRemaining ?? 0) > 0) {
-        if (heldForAim.kind === 'shotgun') {
+        const heldKind = heldForAim.kind;
+        if (heldKind === 'shotgun' || (heldKind === 'pepper_spray' && aiSnapshot.enabled && !aiSnapshot.ghostMode)) {
           camera.getWorldDirection(sprayForwardVec).normalize();
-          const aimOwl =
-            !owl.isVanished() &&
-            testShotgunOwlHit(
-              camera.position.x,
-              camera.position.y,
-              camera.position.z,
-              sprayForwardVec.x,
-              sprayForwardVec.y,
-              sprayForwardVec.z,
-            ) !== null;
-          const aimEnemy =
-            aiSnapshot.enabled &&
-            !aiSnapshot.ghostMode &&
-            testShotgunEnemyHit(
-              camera.position.x,
-              camera.position.y,
-              camera.position.z,
-              sprayForwardVec.x,
-              sprayForwardVec.y,
-              sprayForwardVec.z,
-            ) !== null;
-          liveAimingAtEnemy = aimOwl || aimEnemy;
-        } else if (heldForAim.kind === 'pepper_spray' && aiSnapshot.enabled && !aiSnapshot.ghostMode) {
-          liveAimingAtEnemy = canPepperSprayHitAim(playerPose.feetY);
+          const qCamX = Math.round(camera.position.x * 200);
+          const qCamY = Math.round(camera.position.y * 200);
+          const qCamZ = Math.round(camera.position.z * 200);
+          const qDirX = Math.round(sprayForwardVec.x * 500);
+          const qDirY = Math.round(sprayForwardVec.y * 500);
+          const qDirZ = Math.round(sprayForwardVec.z * 500);
+          const qEx = Math.round(aiSnapshot.x * 200);
+          const qEy = Math.round(aiSnapshot.y * 200);
+          const qEz = Math.round(aiSnapshot.z * 200);
+          const qOx = Math.round(owlState.x * 200);
+          const qOy = Math.round(owlState.y * 200);
+          const qOz = Math.round(owlState.z * 200);
+          const owlVanishedNow = owl.isVanished();
+          const aimFlags =
+            (aiSnapshot.enabled ? 1 : 0) |
+            (aiSnapshot.ghostMode ? 2 : 0) |
+            (owlVanishedNow ? 4 : 0);
+          const doorsMoving = state.isDoorAnimating || prevState.isDoorAnimating;
+
+          if (
+            !doorsMoving &&
+            aimCacheValid &&
+            aimCacheKind === heldKind &&
+            aimCacheFlags === aimFlags &&
+            aimCacheCamX === qCamX &&
+            aimCacheCamY === qCamY &&
+            aimCacheCamZ === qCamZ &&
+            aimCacheDirX === qDirX &&
+            aimCacheDirY === qDirY &&
+            aimCacheDirZ === qDirZ &&
+            aimCacheEx === qEx &&
+            aimCacheEy === qEy &&
+            aimCacheEz === qEz &&
+            aimCacheOx === qOx &&
+            aimCacheOy === qOy &&
+            aimCacheOz === qOz
+          ) {
+            liveAimingAtEnemy = aimCacheResult;
+          } else {
+            if (heldKind === 'shotgun') {
+              const aimOwl =
+                !owlVanishedNow &&
+                testShotgunOwlHit(
+                  camera.position.x,
+                  camera.position.y,
+                  camera.position.z,
+                  sprayForwardVec.x,
+                  sprayForwardVec.y,
+                  sprayForwardVec.z,
+                ) !== null;
+              const aimEnemy =
+                aiSnapshot.enabled &&
+                !aiSnapshot.ghostMode &&
+                testShotgunEnemyHit(
+                  camera.position.x,
+                  camera.position.y,
+                  camera.position.z,
+                  sprayForwardVec.x,
+                  sprayForwardVec.y,
+                  sprayForwardVec.z,
+                ) !== null;
+              liveAimingAtEnemy = aimOwl || aimEnemy;
+            } else {
+              liveAimingAtEnemy = canPepperSprayHitAim(playerPose.feetY);
+            }
+            aimCacheValid = !doorsMoving;
+            aimCacheKind = heldKind;
+            aimCacheFlags = aimFlags;
+            aimCacheResult = liveAimingAtEnemy;
+            aimCacheCamX = qCamX;
+            aimCacheCamY = qCamY;
+            aimCacheCamZ = qCamZ;
+            aimCacheDirX = qDirX;
+            aimCacheDirY = qDirY;
+            aimCacheDirZ = qDirZ;
+            aimCacheEx = qEx;
+            aimCacheEy = qEy;
+            aimCacheEz = qEz;
+            aimCacheOx = qOx;
+            aimCacheOy = qOy;
+            aimCacheOz = qOz;
+          }
         }
       }
+    } else {
+      aimCacheValid = false;
     }
 
     emitAiChange(

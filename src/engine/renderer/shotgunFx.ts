@@ -1,17 +1,5 @@
 import * as THREE from 'three';
-
-interface SmokePuff {
-  sprite: THREE.Sprite;
-  mat: THREE.SpriteMaterial;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
-  startScale: number;
-  endScale: number;
-  peakOpacity: number;
-}
+import { createInstancedBillboardPool, InstancedBillboardPool } from './instancedBillboards';
 
 const MAX_SMOKE = 26;
 
@@ -44,84 +32,73 @@ function createRadialTexture(innerHex: [number, number, number], power: number):
 /**
  * Punchy pooled muzzle starburst flash, dynamic light flicker,
  * billowing gunsmoke, and visceral impact sparks/mist bursts for the shotgun.
+ * Rendered with 2 instanced billboard draw calls max (0 when idle), replacing 28 Sprites.
  */
 export class ShotgunFx {
   private readonly smokeTex: THREE.DataTexture;
   private readonly flashTex: THREE.DataTexture;
-  private readonly group = new THREE.Group();
-  private readonly puffs: SmokePuff[] = [];
-  private readonly flashCore: THREE.Sprite;
-  private readonly flashCoreMat: THREE.SpriteMaterial;
-  private readonly flashHalo: THREE.Sprite;
-  private readonly flashHaloMat: THREE.SpriteMaterial;
+  private readonly smokePool: InstancedBillboardPool;
+  private readonly flashPool: InstancedBillboardPool;
   private readonly flashLight: THREE.PointLight;
+  private readonly px = new Float32Array(MAX_SMOKE);
+  private readonly py = new Float32Array(MAX_SMOKE);
+  private readonly pz = new Float32Array(MAX_SMOKE);
+  private readonly vx = new Float32Array(MAX_SMOKE);
+  private readonly vy = new Float32Array(MAX_SMOKE);
+  private readonly vz = new Float32Array(MAX_SMOKE);
+  private readonly age = new Float32Array(MAX_SMOKE);
+  private readonly life = new Float32Array(MAX_SMOKE);
+  private readonly startScale = new Float32Array(MAX_SMOKE);
+  private readonly endScale = new Float32Array(MAX_SMOKE);
+  private readonly peakOpacity = new Float32Array(MAX_SMOKE);
+  private readonly colR = new Float32Array(MAX_SMOKE);
+  private readonly colG = new Float32Array(MAX_SMOKE);
+  private readonly colB = new Float32Array(MAX_SMOKE);
+  private readonly active = new Uint8Array(MAX_SMOKE);
+  private readonly flashHaloCol = new THREE.Color(0xff9b3a);
+  private readonly flashCoreCol = new THREE.Color(0xfff5cf);
+  private readonly colorScratch = new THREE.Color();
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private readonly tmpOrigin = new THREE.Vector3();
+  private flashX = 0;
+  private flashY = 0;
+  private flashZ = 0;
   private flashAge = 1;
   private cursor = 0;
+  private activeCount = 0;
 
   constructor(scene: THREE.Scene) {
     this.smokeTex = createRadialTexture([225, 220, 212], 1.65);
     this.flashTex = createRadialTexture([255, 238, 178], 1.35);
-    this.group.name = 'ShotgunFx';
-    scene.add(this.group);
 
-    this.flashHaloMat = new THREE.SpriteMaterial({
-      map: this.flashTex,
-      color: 0xff9b3a,
-      transparent: true,
-      opacity: 0,
+    this.smokePool = createInstancedBillboardPool({
+      name: 'ShotgunSmokeFx',
+      capacity: MAX_SMOKE,
+      texture: this.smokeTex,
+      depthTest: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      noGlowOcclude: true,
+      noShadow: true,
     });
-    this.flashHalo = new THREE.Sprite(this.flashHaloMat);
-    this.flashHalo.visible = false;
-    this.flashHalo.userData.noShadow = true;
-    this.group.add(this.flashHalo);
+    scene.add(this.smokePool.mesh);
 
-    this.flashCoreMat = new THREE.SpriteMaterial({
-      map: this.flashTex,
-      color: 0xfff5cf,
-      transparent: true,
-      opacity: 0,
+    this.flashPool = createInstancedBillboardPool({
+      name: 'ShotgunFlashFx',
+      capacity: 2,
+      texture: this.flashTex,
+      blending: THREE.AdditiveBlending,
+      depthTest: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      noGlowOcclude: true,
+      noShadow: true,
     });
-    this.flashCore = new THREE.Sprite(this.flashCoreMat);
-    this.flashCore.visible = false;
-    this.flashCore.userData.noShadow = true;
-    this.group.add(this.flashCore);
+    scene.add(this.flashPool.mesh);
 
+    // Keep light attached at intensity 0 so the first shot never stalls on shader recompilation.
     this.flashLight = new THREE.PointLight(0xffb85c, 0, 12.0, 2);
-    this.group.add(this.flashLight);
-
-    for (let i = 0; i < MAX_SMOKE; i++) {
-      const mat = new THREE.SpriteMaterial({
-        map: this.smokeTex,
-        color: 0xc8c3ba,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const sprite = new THREE.Sprite(mat);
-      sprite.visible = false;
-      sprite.userData.noShadow = true;
-      this.group.add(sprite);
-      this.puffs.push({
-        sprite,
-        mat,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        age: 1,
-        life: 1,
-        startScale: 0.14,
-        endScale: 0.8,
-        peakOpacity: 0.4,
-      });
-    }
+    scene.add(this.flashLight);
   }
 
   private spawnPuff(
@@ -137,21 +114,27 @@ export class ShotgunFx {
     peakOpacity: number,
     colorHex: number,
   ): void {
-    const p = this.puffs[this.cursor];
+    const idx = this.cursor;
     this.cursor = (this.cursor + 1) % MAX_SMOKE;
-    p.sprite.position.set(ox, oy, oz);
-    p.vx = vx;
-    p.vy = vy;
-    p.vz = vz;
-    p.age = 0;
-    p.life = life;
-    p.startScale = startScale;
-    p.endScale = endScale;
-    p.peakOpacity = peakOpacity;
-    p.sprite.visible = true;
-    p.sprite.scale.set(startScale, startScale, 1);
-    p.mat.color.setHex(colorHex);
-    p.mat.opacity = peakOpacity;
+    if (this.active[idx] === 0) {
+      this.active[idx] = 1;
+      this.activeCount++;
+    }
+    this.px[idx] = ox;
+    this.py[idx] = oy;
+    this.pz[idx] = oz;
+    this.vx[idx] = vx;
+    this.vy[idx] = vy;
+    this.vz[idx] = vz;
+    this.age[idx] = 0;
+    this.life[idx] = life;
+    this.startScale[idx] = startScale;
+    this.endScale[idx] = endScale;
+    this.peakOpacity[idx] = peakOpacity;
+    this.colorScratch.setHex(colorHex);
+    this.colR[idx] = this.colorScratch.r;
+    this.colG[idx] = this.colorScratch.g;
+    this.colB[idx] = this.colorScratch.b;
   }
 
   public trigger(camera: THREE.PerspectiveCamera): void {
@@ -166,14 +149,34 @@ export class ShotgunFx {
 
     // Bright twin-layer muzzle blast + warm room light pop
     this.flashAge = 0;
-    this.flashHalo.position.copy(this.tmpOrigin);
-    this.flashHalo.scale.set(1.05, 1.05, 1);
-    this.flashHalo.visible = true;
-    this.flashHaloMat.opacity = 0.92;
-    this.flashCore.position.copy(this.tmpOrigin);
-    this.flashCore.scale.set(0.56, 0.56, 1);
-    this.flashCore.visible = true;
-    this.flashCoreMat.opacity = 1.0;
+    this.flashX = this.tmpOrigin.x;
+    this.flashY = this.tmpOrigin.y;
+    this.flashZ = this.tmpOrigin.z;
+    this.flashPool.setSlot(
+      0,
+      this.flashX,
+      this.flashY,
+      this.flashZ,
+      1.05,
+      0,
+      this.flashHaloCol.r,
+      this.flashHaloCol.g,
+      this.flashHaloCol.b,
+      0.92,
+    );
+    this.flashPool.setSlot(
+      1,
+      this.flashX,
+      this.flashY,
+      this.flashZ,
+      0.56,
+      0,
+      this.flashCoreCol.r,
+      this.flashCoreCol.g,
+      this.flashCoreCol.b,
+      1.0,
+    );
+    this.flashPool.commit(2);
     this.flashLight.position.copy(this.tmpOrigin);
     this.flashLight.intensity = 11.5;
 
@@ -182,10 +185,11 @@ export class ShotgunFx {
       const sx = (Math.random() - 0.5) * 1.35;
       const sy = (Math.random() - 0.5) * 0.9;
       const speed = 2.6 + Math.random() * 3.4;
+      const fwd = Math.random() * 0.2;
       this.spawnPuff(
-        this.tmpOrigin.x + this.tmpDir.x * (Math.random() * 0.2),
-        this.tmpOrigin.y + this.tmpDir.y * (Math.random() * 0.2),
-        this.tmpOrigin.z + this.tmpDir.z * (Math.random() * 0.2),
+        this.tmpOrigin.x + this.tmpDir.x * fwd,
+        this.tmpOrigin.y + this.tmpDir.y * fwd,
+        this.tmpOrigin.z + this.tmpDir.z * fwd,
         this.tmpDir.x * speed + this.tmpRight.x * sx + this.tmpUp.x * sy,
         this.tmpDir.y * speed + this.tmpRight.y * sx + this.tmpUp.y * sy + 0.24,
         this.tmpDir.z * speed + this.tmpRight.z * sx + this.tmpUp.z * sy,
@@ -222,62 +226,102 @@ export class ShotgunFx {
   }
 
   public update(dt: number): void {
+    if (this.flashAge >= 0.12 && this.activeCount === 0) return;
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     if (safeDt <= 0) return;
 
     if (this.flashAge < 0.12) {
       this.flashAge += safeDt;
       const t = Math.min(1, this.flashAge / 0.12);
-      const fade = 1 - t;
-      this.flashHaloMat.opacity = fade * fade * 0.92;
-      this.flashCoreMat.opacity = fade * fade * fade * 1.0;
-      const haloS = 0.82 + t * 0.65;
-      const coreS = 0.45 + t * 0.3;
-      this.flashHalo.scale.set(haloS, haloS, 1);
-      this.flashCore.scale.set(coreS, coreS, 1);
-      this.flashLight.intensity = fade * fade * 11.5;
       if (t >= 1) {
-        this.flashHalo.visible = false;
-        this.flashCore.visible = false;
-        this.flashHaloMat.opacity = 0;
-        this.flashCoreMat.opacity = 0;
+        this.flashPool.clear();
         this.flashLight.intensity = 0;
+      } else {
+        const fade = 1 - t;
+        const fadeSq = fade * fade;
+        const haloS = 0.82 + t * 0.65;
+        const coreS = 0.45 + t * 0.3;
+        this.flashPool.setSlot(
+          0,
+          this.flashX,
+          this.flashY,
+          this.flashZ,
+          haloS,
+          0,
+          this.flashHaloCol.r,
+          this.flashHaloCol.g,
+          this.flashHaloCol.b,
+          fadeSq * 0.92,
+        );
+        this.flashPool.setSlot(
+          1,
+          this.flashX,
+          this.flashY,
+          this.flashZ,
+          coreS,
+          0,
+          this.flashCoreCol.r,
+          this.flashCoreCol.g,
+          this.flashCoreCol.b,
+          fadeSq * fade,
+        );
+        this.flashPool.commit(2);
+        this.flashLight.intensity = fadeSq * 11.5;
       }
     }
 
-    const drag = Math.exp(-safeDt * 3.8);
-    for (let i = 0; i < this.puffs.length; i++) {
-      const p = this.puffs[i];
-      if (!p.sprite.visible) continue;
-      p.age += safeDt;
-      if (p.age >= p.life) {
-        p.sprite.visible = false;
-        p.mat.opacity = 0;
-        continue;
+    if (this.activeCount > 0) {
+      const drag = Math.exp(-safeDt * 3.8);
+      let slot = 0;
+      for (let i = 0; i < MAX_SMOKE; i++) {
+        if (this.active[i] === 0) continue;
+        const nextAge = this.age[i] + safeDt;
+        const lf = this.life[i];
+        if (nextAge >= lf) {
+          this.active[i] = 0;
+          this.activeCount--;
+          continue;
+        }
+        this.age[i] = nextAge;
+        const t = nextAge / lf;
+        const x = this.px[i] + this.vx[i] * safeDt;
+        const y = this.py[i] + this.vy[i] * safeDt;
+        const z = this.pz[i] + this.vz[i] * safeDt;
+        this.px[i] = x;
+        this.py[i] = y;
+        this.pz[i] = z;
+        this.vx[i] *= drag;
+        this.vy[i] = this.vy[i] * drag + 0.25 * safeDt;
+        this.vz[i] *= drag;
+
+        const invT = 1 - t;
+        const scale =
+          this.startScale[i] + (this.endScale[i] - this.startScale[i]) * (1 - invT * invT);
+        const fadeIn = Math.min(1, t / 0.12);
+        const fadeOut = 1 - Math.pow(t, 1.2);
+        const op = this.peakOpacity[i] * fadeIn * fadeOut;
+        this.smokePool.setSlot(
+          slot++,
+          x,
+          y,
+          z,
+          scale,
+          0,
+          this.colR[i],
+          this.colG[i],
+          this.colB[i],
+          op,
+        );
       }
-      const t = p.age / p.life;
-      p.sprite.position.x += p.vx * safeDt;
-      p.sprite.position.y += p.vy * safeDt;
-      p.sprite.position.z += p.vz * safeDt;
-      p.vx *= drag;
-      p.vy = p.vy * drag + 0.25 * safeDt;
-      p.vz *= drag;
-      const scale = p.startScale + (p.endScale - p.startScale) * (1 - Math.pow(1 - t, 2));
-      p.sprite.scale.set(scale, scale, 1);
-      const fadeIn = Math.min(1, t / 0.12);
-      const fadeOut = 1 - Math.pow(t, 1.2);
-      p.mat.opacity = p.peakOpacity * fadeIn * fadeOut;
+      this.smokePool.commit(slot);
     }
   }
 
   public dispose(): void {
-    for (let i = 0; i < this.puffs.length; i++) {
-      this.puffs[i].mat.dispose();
-    }
-    this.flashHaloMat.dispose();
-    this.flashCoreMat.dispose();
+    this.smokePool.dispose();
+    this.flashPool.dispose();
+    this.flashLight.removeFromParent();
     this.smokeTex.dispose();
     this.flashTex.dispose();
-    this.group.removeFromParent();
   }
 }

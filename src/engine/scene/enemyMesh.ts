@@ -1231,7 +1231,7 @@ export function buildEnemyMesh(
       smokeSystem = smoke;
     },
     getEyeWorldPosition: (out: THREE.Vector3) => {
-      root.updateMatrixWorld(true);
+      root.updateMatrixWorld();
       out.set(0, 0, 0.04);
       eyesGroup.localToWorld(out);
     },
@@ -1246,7 +1246,7 @@ export function buildEnemyMesh(
       weapon.updateJointVisual(aiJointClock);
 
       if (!smokeSystem || !root.visible || isCulled) return;
-      root.updateMatrixWorld(true);
+      root.updateMatrixWorld();
 
       // Periodic long breathed-out 3D exhale smoke plume from the AI (same as player!)
       if (exhaleBurstRemaining > 0) {

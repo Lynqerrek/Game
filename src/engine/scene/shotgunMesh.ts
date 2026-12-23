@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PickupItem } from '../types';
 import {
   attachInvisibleHitBox,
@@ -11,6 +12,47 @@ import { attachItemGlow } from './pickupGlow';
 export const SHOTGUN_HALF_HEIGHT = 0.078;
 export const SHOTGUN_SHELL_RADIUS = 0.0165;
 export const SHOTGUN_SHELL_HALF_DEPTH = 0.045;
+
+function transformGeoPart(
+  geo: THREE.BufferGeometry,
+  px: number,
+  py: number,
+  pz: number,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): THREE.BufferGeometry {
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo.clone();
+  if (geo !== nonIdx) geo.dispose();
+  if (rx !== 0 || ry !== 0 || rz !== 0) {
+    const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz));
+    m.setPosition(px, py, pz);
+    nonIdx.applyMatrix4(m);
+  } else if (px !== 0 || py !== 0 || pz !== 0) {
+    nonIdx.translate(px, py, pz);
+  }
+  return nonIdx;
+}
+
+function mergeBatch(
+  track: ResourceTracker,
+  parts: THREE.BufferGeometry[],
+  material: THREE.Material,
+  castShadow: boolean,
+): THREE.Mesh {
+  const merged = mergeGeometries(parts, false);
+  for (let i = 0; i < parts.length; i++) parts[i].dispose();
+  if (!merged) {
+    throw new Error('Failed to merge shotgun pickup geometry batch');
+  }
+  track(merged);
+  const mesh = new THREE.Mesh(merged, material);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  return mesh;
+}
 
 export interface BuildShotgunOptions {
   track: ResourceTracker;
@@ -31,6 +73,7 @@ export interface BuildShotgunOptions {
 /**
  * Detailed weathered Granny-style side-by-side double-barrel coach shotgun.
  * Oriented with muzzle pointing toward -Z so it aims straight downrange when held.
+ * Static sub-parts are merged per material (24 draw calls -> 7 draw calls).
  */
 export function buildShotgunPickup({
   track,
@@ -63,136 +106,104 @@ export function buildShotgunPickup({
   const matBrass = makeStandardMat(track, 0xc9a350, 0.24, 0.9);
   const matBore = makeStandardMat(track, 0x07080a, 0.96, 0.1);
 
-  const glowMeshes: THREE.Mesh[] = [];
-
-  // Twin side-by-side blued-steel barrels (muzzle at -Z)
   const barrelLen = 0.56;
   const barrelR = 0.0158;
-  const barrelGeo = track(new THREE.CylinderGeometry(barrelR, barrelR + 0.002, barrelLen, 14));
-  barrelGeo.rotateX(Math.PI * 0.5);
+  const makeBarrel = (x: number) => {
+    const g = new THREE.CylinderGeometry(barrelR, barrelR + 0.002, barrelLen, 14);
+    g.rotateX(Math.PI * 0.5);
+    return transformGeoPart(g, x, 0.025, -0.24);
+  };
 
-  const barrelL = new THREE.Mesh(barrelGeo, matSteel);
-  barrelL.position.set(-0.0175, 0.025, -0.24);
-  barrelL.castShadow = true;
-  const barrelRMesh = new THREE.Mesh(barrelGeo, matSteel);
-  barrelRMesh.position.set(0.0175, 0.025, -0.24);
-  barrelRMesh.castShadow = true;
-  group.add(barrelL, barrelRMesh);
-  glowMeshes.push(barrelL, barrelRMesh);
+  // Steel batch: twin barrels + receiver
+  const steelMesh = mergeBatch(
+    track,
+    [
+      makeBarrel(-0.0175),
+      makeBarrel(0.0175),
+      transformGeoPart(new THREE.BoxGeometry(0.068, 0.062, 0.145), 0, 0.015, 0.102),
+    ],
+    matSteel,
+    true,
+  );
+  group.add(steelMesh);
 
-  // Brass muzzle reinforcement collar & mid barrel band
-  const bandMuzzle = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.068, 0.036, 0.022)),
+  // Dark steel batch: mid band, sight rib, forend cap, hinge pin, hammers, trigger guard
+  const hingePin = new THREE.CylinderGeometry(0.009, 0.009, 0.078, 10);
+  hingePin.rotateZ(Math.PI * 0.5);
+  const steelDarkMesh = mergeBatch(
+    track,
+    [
+      transformGeoPart(new THREE.BoxGeometry(0.07, 0.038, 0.018), 0, 0.025, -0.255),
+      transformGeoPart(new THREE.BoxGeometry(0.013, 0.01, 0.53), 0, 0.042, -0.24),
+      transformGeoPart(new THREE.BoxGeometry(0.058, 0.032, 0.026), 0, 0.003, -0.285),
+      transformGeoPart(hingePin, 0, 0.004, 0.042),
+      transformGeoPart(new THREE.BoxGeometry(0.011, 0.026, 0.016), -0.02, 0.054, 0.114, -0.38, 0, 0),
+      transformGeoPart(new THREE.BoxGeometry(0.011, 0.026, 0.016), 0.02, 0.054, 0.114, -0.38, 0, 0),
+      transformGeoPart(new THREE.BoxGeometry(0.018, 0.026, 0.072), 0, -0.026, 0.145),
+    ],
+    matSteelDark,
+    false,
+  );
+  group.add(steelDarkMesh);
+
+  // Brass batch: muzzle band, sight beads, receiver side plates, break lever, triggers, butt trim
+  const brassMesh = mergeBatch(
+    track,
+    [
+      transformGeoPart(new THREE.BoxGeometry(0.068, 0.036, 0.022), 0, 0.025, -0.49),
+      transformGeoPart(new THREE.IcosahedronGeometry(0.0056, 0), 0, 0.052, -0.495),
+      transformGeoPart(new THREE.IcosahedronGeometry(0.0038, 0), 0, 0.05, -0.18),
+      transformGeoPart(new THREE.BoxGeometry(0.005, 0.044, 0.092), -0.0365, 0.015, 0.106),
+      transformGeoPart(new THREE.BoxGeometry(0.005, 0.044, 0.092), 0.0365, 0.015, 0.106),
+      transformGeoPart(new THREE.BoxGeometry(0.015, 0.011, 0.068), 0, 0.051, 0.138, 0, 0.24, 0),
+      transformGeoPart(new THREE.BoxGeometry(0.005, 0.018, 0.008), 0, -0.021, 0.132),
+      transformGeoPart(new THREE.BoxGeometry(0.005, 0.018, 0.008), 0, -0.02, 0.156),
+      transformGeoPart(new THREE.BoxGeometry(0.054, 0.104, 0.014), 0, -0.033, 0.48, -0.09, 0, 0),
+    ],
     matBrass,
+    false,
   );
-  bandMuzzle.position.set(0, 0.025, -0.49);
-  const bandMid = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.070, 0.038, 0.018)),
-    matSteelDark,
+  group.add(brassMesh);
+
+  // Recessed dark muzzle bores (single batch)
+  const makeBore = (x: number) => {
+    const g = new THREE.CircleGeometry(0.0115, 12);
+    g.rotateY(Math.PI);
+    return transformGeoPart(g, x, 0.025, -0.521);
+  };
+  const boreMesh = mergeBatch(track, [makeBore(-0.0175), makeBore(0.0175)], matBore, false);
+  group.add(boreMesh);
+
+  // Wood batch: forend + grip + buttstock
+  const woodMesh = mergeBatch(
+    track,
+    [
+      transformGeoPart(new THREE.BoxGeometry(0.062, 0.036, 0.26), 0, 0.002, -0.145),
+      transformGeoPart(new THREE.BoxGeometry(0.048, 0.048, 0.15), 0, -0.006, 0.228, -0.26, 0, 0),
+      transformGeoPart(new THREE.BoxGeometry(0.052, 0.102, 0.22), 0, -0.024, 0.372, -0.09, 0, 0),
+    ],
+    matWood,
+    true,
   );
-  bandMid.position.set(0, 0.025, -0.255);
-  group.add(bandMuzzle, bandMid);
+  group.add(woodMesh);
 
-  // Recessed dark muzzle bores (single outward-facing discs, offset slightly forward)
-  const boreGeo = track(new THREE.CircleGeometry(0.0115, 12));
-  boreGeo.rotateY(Math.PI);
-  const boreL = new THREE.Mesh(boreGeo, matBore);
-  boreL.position.set(-0.0175, 0.025, -0.521);
-  const boreR = new THREE.Mesh(boreGeo, matBore);
-  boreR.position.set(0.0175, 0.025, -0.521);
-  group.add(boreL, boreR);
-
-  // Top center sight rib + dual brass beads
-  const rib = new THREE.Mesh(track(new THREE.BoxGeometry(0.013, 0.01, 0.53)), matSteelDark);
-  rib.position.set(0, 0.042, -0.24);
-  const sightBead = new THREE.Mesh(track(new THREE.IcosahedronGeometry(0.0056, 0)), matBrass);
-  sightBead.position.set(0, 0.052, -0.495);
-  const midBead = new THREE.Mesh(track(new THREE.IcosahedronGeometry(0.0038, 0)), matBrass);
-  midBead.position.set(0, 0.05, -0.18);
-  group.add(rib, sightBead, midBead);
-
-  // Sculpted wooden forend handguard + iron nose cap beneath the barrels
-  const forend = new THREE.Mesh(track(new THREE.BoxGeometry(0.062, 0.036, 0.26)), matWood);
-  forend.position.set(0, 0.002, -0.145);
-  forend.castShadow = true;
-  const forendCap = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.058, 0.032, 0.026)),
-    matSteelDark,
-  );
-  forendCap.position.set(0, 0.003, -0.285);
-  group.add(forend, forendCap);
-  glowMeshes.push(forend);
-
-  // Break-action steel receiver block + ornate brass side plates
-  const receiver = new THREE.Mesh(track(new THREE.BoxGeometry(0.068, 0.062, 0.145)), matSteel);
-  receiver.position.set(0, 0.015, 0.102);
-  receiver.castShadow = true;
-  const plateGeo = track(new THREE.BoxGeometry(0.005, 0.044, 0.092));
-  const plateL = new THREE.Mesh(plateGeo, matBrass);
-  plateL.position.set(-0.0365, 0.015, 0.106);
-  const plateR = new THREE.Mesh(plateGeo, matBrass);
-  plateR.position.set(0.0365, 0.015, 0.106);
-  // Hinge pin across front of receiver
-  const hingePinGeo = track(new THREE.CylinderGeometry(0.009, 0.009, 0.078, 10));
-  hingePinGeo.rotateZ(Math.PI * 0.5);
-  const hingePin = new THREE.Mesh(hingePinGeo, matSteelDark);
-  hingePin.position.set(0, 0.004, 0.042);
-  group.add(receiver, plateL, plateR, hingePin);
-  glowMeshes.push(receiver);
-
-  // Top break lever & chunky dual hammers
-  const lever = new THREE.Mesh(track(new THREE.BoxGeometry(0.015, 0.011, 0.068)), matBrass);
-  lever.position.set(0, 0.051, 0.138);
-  lever.rotation.y = 0.24;
-  const hammerGeo = track(new THREE.BoxGeometry(0.011, 0.026, 0.016));
-  const hammerL = new THREE.Mesh(hammerGeo, matSteelDark);
-  hammerL.position.set(-0.02, 0.054, 0.114);
-  hammerL.rotation.x = -0.38;
-  const hammerR = new THREE.Mesh(hammerGeo, matSteelDark);
-  hammerR.position.set(0.02, 0.054, 0.114);
-  hammerR.rotation.x = -0.38;
-  group.add(lever, hammerL, hammerR);
-
-  // Trigger guard & dual triggers under receiver
-  const guard = new THREE.Mesh(track(new THREE.BoxGeometry(0.018, 0.026, 0.072)), matSteelDark);
-  guard.position.set(0, -0.026, 0.145);
-  const trigGeo = track(new THREE.BoxGeometry(0.005, 0.018, 0.008));
-  const trigF = new THREE.Mesh(trigGeo, matBrass);
-  trigF.position.set(0, -0.021, 0.132);
-  const trigR = new THREE.Mesh(trigGeo, matBrass);
-  trigR.position.set(0, -0.02, 0.156);
-  group.add(guard, trigF, trigR);
-
-  // Curved wooden wrist/grip with dark ferrule ring
-  const grip = new THREE.Mesh(track(new THREE.BoxGeometry(0.048, 0.048, 0.15)), matWood);
-  grip.position.set(0, -0.006, 0.228);
-  grip.rotation.x = -0.26;
-  grip.castShadow = true;
   const gripBand = new THREE.Mesh(track(new THREE.BoxGeometry(0.052, 0.052, 0.018)), matWoodTrim);
   gripBand.position.set(0, 0.006, 0.178);
   gripBand.rotation.x = -0.26;
-  group.add(grip, gripBand);
+  gripBand.matrixAutoUpdate = false;
+  gripBand.updateMatrix();
 
-  // Buttstock body, cheek comb accent & heavy recoil buttpad
-  const stock = new THREE.Mesh(track(new THREE.BoxGeometry(0.052, 0.102, 0.22)), matWood);
-  stock.position.set(0, -0.024, 0.372);
-  stock.rotation.x = -0.09;
-  stock.castShadow = true;
-  group.add(stock);
-  glowMeshes.push(stock);
-
-  const buttTrim = new THREE.Mesh(track(new THREE.BoxGeometry(0.054, 0.104, 0.014)), matBrass);
-  buttTrim.position.set(0, -0.033, 0.48);
-  buttTrim.rotation.x = -0.09;
   const buttplate = new THREE.Mesh(track(new THREE.BoxGeometry(0.056, 0.108, 0.018)), matRubber);
   buttplate.position.set(0, -0.035, 0.494);
   buttplate.rotation.x = -0.09;
-  group.add(buttTrim, buttplate);
+  buttplate.matrixAutoUpdate = false;
+  buttplate.updateMatrix();
+  group.add(gripBand, buttplate);
 
   const glow = attachItemGlow({
     track,
     parent: group,
-    itemMeshes: glowMeshes,
+    itemMeshes: [steelMesh, woodMesh],
     size: 0.46,
     phaseOffset: 0.9,
     color: 0xf2d9a8,
@@ -253,6 +264,7 @@ export interface BuildShotgunShellOptions {
 
 /**
  * Weathered 12-gauge red shotgun shell laying flat on its side.
+ * Merged per material (5 draw calls -> 3 draw calls).
  */
 export function buildShotgunShellPickup({
   id,
@@ -287,32 +299,37 @@ export function buildShotgunShellPickup({
   const hull = new THREE.Mesh(hullGeo, matHull);
   hull.position.set(0, 0, -0.012);
   hull.castShadow = true;
+  hull.matrixAutoUpdate = false;
+  hull.updateMatrix();
 
-  const baseGeo = track(new THREE.CylinderGeometry(r + 0.0008, r + 0.0008, 0.024, 12));
-  baseGeo.rotateX(Math.PI * 0.5);
-  const base = new THREE.Mesh(baseGeo, matBrass);
-  base.position.set(0, 0, 0.0285);
-  base.castShadow = true;
-
-  const rimGeo = track(new THREE.CylinderGeometry(r + 0.0026, r + 0.0026, 0.009, 10));
-  rimGeo.rotateX(Math.PI * 0.5);
-  const rim = new THREE.Mesh(rimGeo, matBrass);
-  rim.position.set(0, 0, 0.0455);
+  const baseG = new THREE.CylinderGeometry(r + 0.0008, r + 0.0008, 0.024, 12);
+  baseG.rotateX(Math.PI * 0.5);
+  const rimG = new THREE.CylinderGeometry(r + 0.0026, r + 0.0026, 0.009, 10);
+  rimG.rotateX(Math.PI * 0.5);
+  const brassMesh = mergeBatch(
+    track,
+    [
+      transformGeoPart(baseG, 0, 0, 0.0285),
+      transformGeoPart(rimG, 0, 0, 0.0455),
+      transformGeoPart(new THREE.IcosahedronGeometry(0.0045, 0), 0, 0, 0.051),
+    ],
+    matBrass,
+    true,
+  );
 
   const crimpGeo = track(new THREE.CircleGeometry(r * 0.72, 10));
   crimpGeo.rotateY(Math.PI);
   const crimp = new THREE.Mesh(crimpGeo, matCrimp);
   crimp.position.set(0, 0, -0.041);
+  crimp.matrixAutoUpdate = false;
+  crimp.updateMatrix();
 
-  const primer = new THREE.Mesh(track(new THREE.IcosahedronGeometry(0.0045, 0)), matBrass);
-  primer.position.set(0, 0, 0.051);
-
-  group.add(hull, base, rim, crimp, primer);
+  group.add(hull, brassMesh, crimp);
 
   const glow = attachItemGlow({
     track,
     parent: group,
-    itemMeshes: [hull, base],
+    itemMeshes: [hull, brassMesh],
     size: 0.16,
     phaseOffset,
     color: 0xffd27a,

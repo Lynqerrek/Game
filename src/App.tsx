@@ -11,6 +11,17 @@ import {
 } from './engine/renderer/WorldRenderer';
 import { ControllerState } from './engine/types';
 
+const HIGH_EVENT_PROMPTS = [
+  "don't even trip dawg",
+  'aint no way i just hit that shit',
+  'lol',
+  'ez',
+] as const;
+
+function pickHighEventPrompt(): string {
+  return HIGH_EVENT_PROMPTS[Math.floor(Math.random() * HIGH_EVENT_PROMPTS.length)];
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
@@ -21,15 +32,6 @@ export default function App() {
   const prevIsStunnedRef = useRef(false);
   const prevStunPeakRef = useRef(0);
   const stunToastIdRef = useRef(0);
-  const pickHighEventPrompt = () => {
-    const prompts = [
-      "don't even trip dawg",
-      'aint no way i just hit that shit',
-      'lol',
-      'ez',
-    ] as const;
-    return prompts[Math.floor(Math.random() * prompts.length)];
-  };
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -116,17 +118,17 @@ export default function App() {
     };
   }, [engineEpoch]);
 
-  const handleToggleAi = () => {
+  const handleToggleAi = useCallback(() => {
     engineRef.current?.toggleAi();
-  };
+  }, []);
 
-  const handleToggleGhost = () => {
+  const handleToggleGhost = useCallback(() => {
     engineRef.current?.toggleGhostMode();
-  };
+  }, []);
 
-  const handleToggleMode = () => {
+  const handleToggleMode = useCallback(() => {
     engineRef.current?.toggleGameMode();
-  };
+  }, []);
 
   const isHighMode = gameMode === 'too_high';
 

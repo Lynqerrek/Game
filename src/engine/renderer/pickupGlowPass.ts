@@ -10,7 +10,12 @@ import {
 interface CachedPickupVisuals {
   bodyMeshes: THREE.Mesh[];
   sprite: THREE.Sprite | null;
-  proxies: Array<{ source: THREE.Mesh; proxy: THREE.Mesh; mat: THREE.MeshBasicMaterial }>;
+  proxies: Array<{
+    source: THREE.Mesh;
+    proxy: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    lastNormOp: number;
+  }>;
   localCenter: THREE.Vector3;
   localHalf: THREE.Vector3;
   localRadius: number;
@@ -330,7 +335,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       proxy.frustumCulled = false;
       proxy.visible = false;
       maskScene.add(proxy);
-      return { source, proxy, mat };
+      return { source, proxy, mat, lastNormOp: 1 };
     });
 
     const phaseOffset = pickupSeed * 1.93;
@@ -360,12 +365,13 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
     !m || m.visible === false || m.transparent === true || m.depthWrite === false;
 
   const isAncestorHiddenOrNoOcclude = (obj: THREE.Object3D, root: THREE.Scene): boolean => {
-    let cur: THREE.Object3D | null = obj;
+    if (!obj.visible) return true;
+    let cur: THREE.Object3D | null = obj.parent;
     while (cur && cur !== root) {
       if (!cur.visible || cur.userData?.noGlowOcclude) return true;
       cur = cur.parent;
     }
-    return false;
+    return Boolean(obj.userData?.noGlowOcclude);
   };
 
   const refreshDepthOccluders = (scene: THREE.Scene, pickups: PickupItem[]) => {
@@ -833,7 +839,7 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       visibleItems.push(rec);
     }
 
-    if (visibleItems.length === 0) return;
+    if (visibleItems.length === 0 || maxFadedOp <= 0.004) return;
 
     const singleVisible = visibleItems.length === 1;
     const invMaxOp = maxFadedOp > 1e-4 ? 1.0 / maxFadedOp : 1.0;
@@ -870,7 +876,10 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
         pr.proxy.matrixWorld.copy(pr.source.matrixWorld);
         pr.proxy.matrixWorldNeedsUpdate = false;
         pr.proxy.visible = true;
-        pr.mat.color.setRGB(normOp, normOp, normOp);
+        if (Math.abs(normOp - pr.lastNormOp) > 1e-4) {
+          pr.lastNormOp = normOp;
+          pr.mat.color.setRGB(normOp, normOp, normOp);
+        }
         activeProxies.push(pr.proxy);
       }
     }

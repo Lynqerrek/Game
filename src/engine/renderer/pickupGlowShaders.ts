@@ -87,8 +87,8 @@ void main() {
   vec3 colOuter = vec3(0.94, 0.81, 0.50);
   vec3 color = mix(colOuter, colInner, rim);
 
-  float strength = (soft * 0.44 + rim * 0.22) * uMaxOpacity * depthVis;
-  gl_FragColor = vec4(color, clamp(strength, 0.0, 0.56));
+  float strength = (soft * 0.28 + rim * 0.14) * uMaxOpacity * depthVis;
+  gl_FragColor = vec4(color, clamp(strength, 0.0, 0.36));
 }
 `;
 
@@ -159,11 +159,11 @@ void main() {
 
   float edgeMask = smoothstep(1.0, 0.62, max(abs(vLocal.x), abs(vLocal.y)));
 
-  float intensity = (core + mainCross + diagCross + softHalo) * twinkle * maskVis * pxVis * edgeMask;
+  float intensity = (core + mainCross + diagCross + softHalo) * 0.72 * twinkle * maskVis * pxVis * edgeMask;
   if (intensity < 0.005) discard;
 
   vec3 col = mix(vec3(1.0, 0.90, 0.62), vec3(1.0, 0.99, 0.94), clamp(core + mainCross * 0.65, 0.0, 1.0));
-  gl_FragColor = vec4(col, clamp(intensity, 0.0, 0.95));
+  gl_FragColor = vec4(col, clamp(intensity, 0.0, 0.68));
 }
 `;
 

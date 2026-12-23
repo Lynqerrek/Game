@@ -52,6 +52,7 @@ export interface EnemyMeshHandle {
   setViewPosition?: (camX: number, camZ: number) => void;
   setJointVisible?: (visible: boolean) => void;
   setSmokeSystem?: (smoke: WorldSmokeSystem | null) => void;
+  setSmokePose?: (raiseBlend: number, inhaleAmount: number, triggerExhale?: boolean) => void;
   getEyeWorldPosition?: (out: THREE.Vector3) => void;
   updateJoint?: (dt: number) => void;
   dispose: () => void;
@@ -1226,9 +1227,18 @@ export function buildEnemyMesh(
         socketOuterMat.needsUpdate = true;
       }
       weapon.setUseJoint(visible);
+      if (!visible) weapon.setSmokePose(0, 0);
     },
     setSmokeSystem: (smoke: WorldSmokeSystem | null) => {
       smokeSystem = smoke;
+    },
+    setSmokePose: (raiseBlend: number, inhaleAmount: number, triggerExhale = false) => {
+      weapon.setSmokePose(raiseBlend, inhaleAmount);
+      if (triggerExhale && aiJointRequested && !proneActive) {
+        exhaleBurstRemaining = Math.max(exhaleBurstRemaining, 22);
+        exhaleBurstTimer = 0;
+        exhaleCooldown = 3.6 + Math.random() * 2.4;
+      }
     },
     getEyeWorldPosition: (out: THREE.Vector3) => {
       root.updateMatrixWorld();

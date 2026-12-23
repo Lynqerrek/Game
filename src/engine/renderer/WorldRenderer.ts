@@ -1031,6 +1031,68 @@ export function createWorldEngine(
   let aimCacheOz = 0;
   let aimCacheFlags = 0;
 
+  // Cursed item swaps visuals (Teddy <-> parody CRUNCHOS chips bag) in Too High to Die mode
+  const cursedPickup = built.pickups.find((p) => p.kind === 'cursed') ?? null;
+  const applyHighModeVisuals = (enabled: boolean) => {
+    enemyMesh.setJointVisible?.(enabled);
+    if (cursedPickup) {
+      cursedPickup.label = enabled ? 'Cursed Crunchos' : 'Cursed Teddy';
+      const setter = cursedPickup.mesh.userData?.setHighVariant as ((on: boolean) => void) | undefined;
+      setter?.(enabled);
+    }
+    if (!enabled) {
+      aiSmokeBreakActive = false;
+      aiSmokeBreakTimer = 0;
+      aiSmokeExhaled = false;
+      enemyMesh.setSmokePose?.(0, 0, false);
+    }
+  };
+
+  // AI smoke-break state (occasionally stops patrolling in Too High mode to puff the giant blunt)
+  const AI_SMOKE_BREAK_DURATION = 4.2;
+  const createShufflePicker = (items: readonly string[]): (() => string) => {
+    let bag: string[] = [];
+    let last = '';
+    return () => {
+      if (bag.length === 0) {
+        bag = items.slice();
+        for (let i = bag.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = bag[i];
+          bag[i] = bag[j];
+          bag[j] = tmp;
+        }
+        if (bag.length > 1 && bag[bag.length - 1] === last) {
+          const tmp = bag[0];
+          bag[0] = bag[bag.length - 1];
+          bag[bag.length - 1] = tmp;
+        }
+      }
+      const next = bag.pop()!;
+      last = next;
+      return next;
+    };
+  };
+  const pickAiSmokePrompt = createShufflePicker([
+    'why you stopping for a smoke dawg',
+    'why you stopping for a smoke bro',
+    'why you stopping for a smoke homie',
+  ]);
+  const pickCursedBase = createShufflePicker([
+    'ayo chill',
+    'its just crunchos',
+    "don't be greedy",
+    'lemme have some',
+  ]);
+  const pickCursedSlang = createShufflePicker(['dawg', 'bro', 'homie']);
+  const pickCursedHighPrompt = () => `${pickCursedBase()} ${pickCursedSlang()}`;
+  let aiSmokeCooldown = 5 + Math.random() * 4;
+  let aiSmokeBreakActive = false;
+  let aiSmokeBreakTimer = 0;
+  let aiSmokeExhaled = false;
+  let prevHoldingCursed = false;
+  applyHighModeVisuals(highMode.getMode() === 'too_high');
+
   const hasStateChanged = (a: ControllerState, b: ControllerState): boolean => {
     for (let i = 0; i < STATE_KEYS.length; i++) {
       const k = STATE_KEYS[i];
@@ -1132,6 +1194,10 @@ export function createWorldEngine(
     owlMesh.update(owlState, clampedDt);
     risingFog.update(clampedDt);
     const holdingCursedItem = state.heldItemKind === 'cursed';
+    if (holdingCursedItem && !prevHoldingCursed && highMode.getMode() === 'too_high' && !caughtSeq.active) {
+      options.onHighToast?.(pickCursedHighPrompt());
+    }
+    prevHoldingCursed = holdingCursedItem;
     enemyAI.setCursedRage?.(holdingCursedItem);
     enemyAI.setOmniTrack?.(owlShotTrack);
 
@@ -1380,7 +1446,86 @@ export function createWorldEngine(
       );
     }
     enemyAI.setSmokeBlinded(eyesInPlayerSmoke);
-    const aiSnapshot = holdPrimaryForHide ? lastAiSnapshot! : enemyAI.update(dt, playerPose);
+    const isHighModeEarly = highMode.getMode() === 'too_high';
+    if (aiSmokeBreakActive) {
+      const dxSmoke = lastAiX - playerPose.posX;
+      const dzSmoke = lastAiZ - playerPose.posZ;
+      const distSqSmoke = dxSmoke * dxSmoke + dzSmoke * dzSmoke;
+      const prevSnap = lastAiSnapshot;
+      const interrupted =
+        !isHighModeEarly ||
+        caughtSeq.active ||
+        !enemyAI.isEnabled() ||
+        enemyAI.isGhostMode() ||
+        !prevSnap ||
+        prevSnap.state !== 'patrol' ||
+        prevSnap.isStunned ||
+        prevSnap.isBlinded ||
+        prevSnap.isCursedRaged ||
+        prevSnap.canAttack ||
+        (!playerPose.isHidden && distSqSmoke < 2.8 * 2.8);
+      if (interrupted) {
+        aiSmokeBreakActive = false;
+        aiSmokeBreakTimer = 0;
+        aiSmokeExhaled = false;
+        aiSmokeCooldown = 8 + Math.random() * 7;
+        enemyMesh.setSmokePose?.(0, 0, false);
+      } else {
+        aiSmokeBreakTimer += clampedDt;
+        const t = aiSmokeBreakTimer;
+        let raiseBlend = 0;
+        let inhaleAmt = 0;
+        let triggerExhale = false;
+        if (t < 0.9) {
+          raiseBlend = t / 0.9;
+        } else if (t < 2.15) {
+          raiseBlend = 1;
+          inhaleAmt = Math.sin(((t - 0.9) / 1.25) * Math.PI);
+        } else if (t < 3.05) {
+          raiseBlend = 1 - (t - 2.15) / 0.9;
+          if (!aiSmokeExhaled) {
+            aiSmokeExhaled = true;
+            triggerExhale = true;
+          }
+        } else if (t >= AI_SMOKE_BREAK_DURATION) {
+          aiSmokeBreakActive = false;
+          aiSmokeBreakTimer = 0;
+          aiSmokeExhaled = false;
+          aiSmokeCooldown = 10 + Math.random() * 9;
+        }
+        enemyMesh.setSmokePose?.(raiseBlend, inhaleAmt, triggerExhale);
+      }
+    } else if (
+      isHighModeEarly &&
+      !caughtSeq.active &&
+      lastAiSnapshot &&
+      lastAiSnapshot.enabled &&
+      !lastAiSnapshot.ghostMode &&
+      lastAiSnapshot.state === 'patrol' &&
+      !lastAiSnapshot.isStunned &&
+      !lastAiSnapshot.isBlinded &&
+      !lastAiSnapshot.isCursedRaged &&
+      !lastAiSnapshot.canAttack
+    ) {
+      aiSmokeCooldown -= clampedDt;
+      if (aiSmokeCooldown <= 0) {
+        const dxSmoke = lastAiX - playerPose.posX;
+        const dzSmoke = lastAiZ - playerPose.posZ;
+        if (playerPose.isHidden || dxSmoke * dxSmoke + dzSmoke * dzSmoke >= 3.4 * 3.4) {
+          aiSmokeBreakActive = true;
+          aiSmokeBreakTimer = 0;
+          aiSmokeExhaled = false;
+          options.onHighToast?.(pickAiSmokePrompt());
+        } else {
+          aiSmokeCooldown = 3.0;
+        }
+      }
+    }
+
+    const aiSnapshot =
+      holdPrimaryForHide || aiSmokeBreakActive
+        ? lastAiSnapshot!
+        : enemyAI.update(dt, playerPose);
     lastAiSnapshot = aiSnapshot;
     lastAiX = aiSnapshot.x;
     lastAiY = aiSnapshot.y;
@@ -2103,13 +2248,13 @@ export function createWorldEngine(
     setGameMode: (mode: GameMode) => {
       highMode.setMode(mode);
       const next = highMode.getMode();
-      enemyMesh.setJointVisible?.(next === 'too_high');
+      applyHighModeVisuals(next === 'too_high');
       options.onGameModeChange?.(next);
     },
     getGameMode: () => highMode.getMode(),
     toggleGameMode: () => {
       const next = highMode.toggleMode();
-      enemyMesh.setJointVisible?.(next === 'too_high');
+      applyHighModeVisuals(next === 'too_high');
       options.onGameModeChange?.(next);
       return next;
     },

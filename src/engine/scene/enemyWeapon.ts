@@ -27,6 +27,7 @@ export interface EnemyWeaponHandle {
   setAttackSwing: (elapsedSec: number, side?: number, variant?: WeaponSwingVariant) => void;
   setUseJoint: (useJoint: boolean) => void;
   getJointTipWorld: (out: THREE.Vector3) => void;
+  setSmokePose: (raiseBlend: number, inhaleAmount: number) => void;
   updateJointVisual: (clockSec: number) => void;
   dispose: () => void;
 }
@@ -167,6 +168,8 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   let usingJoint = false;
   let isSwinging = false;
   let lastSwingVariant: string | null = null;
+  let smokeRaiseBlend = 0;
+  let smokeInhaleAmount = 0;
   const swingStartPos = { x: -0.37, y: 0.90, z: 0.14 };
   const swingStartRot = { x: 0.82, y: 0.06, z: 0.18 };
   let cachedTrackKey = '';
@@ -293,6 +296,16 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       ry += ag * 0.03 + dg * 0.05;
       rz += ag * 0.07 + dg * 0.12 + spasm * 0.50;
     }
+    if (smokeRaiseBlend > 0.001 && usingJoint) {
+      const e = smokeRaiseBlend * smokeRaiseBlend * (3 - 2 * smokeRaiseBlend);
+      const bob = Math.sin(tremorPhase * 0.45) * 0.015 * e;
+      px = THREE.MathUtils.lerp(px, -0.05, e);
+      py = THREE.MathUtils.lerp(py, 1.32, e) + bob;
+      pz = THREE.MathUtils.lerp(pz, 0.36, e);
+      rx = THREE.MathUtils.lerp(rx, 1.44, e);
+      ry = THREE.MathUtils.lerp(ry, -0.18, e);
+      rz = THREE.MathUtils.lerp(rz, 0.06, e);
+    }
     let dirty = false;
     if (
       Math.abs(pivot.position.x - px) > 1e-4 ||
@@ -416,12 +429,17 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       out.copy(bigJoint.tipOffset);
       bigJoint.group.localToWorld(out);
     },
+    setSmokePose: (raiseBlend, inhaleAmount) => {
+      smokeRaiseBlend = THREE.MathUtils.clamp(raiseBlend, 0, 1);
+      smokeInhaleAmount = THREE.MathUtils.clamp(inhaleAmount, 0, 1);
+    },
     updateJointVisual: (clockSec) => {
       if (!usingJoint) return;
       const pulse = 0.85 + 0.15 * Math.sin(clockSec * 5.2);
-      bigJoint.emberMat.emissiveIntensity = 1.7 + pulse * 1.25;
-      bigJoint.cherryGlowMat.opacity = 0.48 + pulse * 0.28;
-      bigJoint.cherryGlow.scale.setScalar(0.28 + pulse * 0.06);
+      const flare = smokeInhaleAmount;
+      bigJoint.emberMat.emissiveIntensity = 1.7 + pulse * 1.25 + flare * 3.1;
+      bigJoint.cherryGlowMat.opacity = Math.min(0.95, 0.48 + pulse * 0.28 + flare * 0.34);
+      bigJoint.cherryGlow.scale.setScalar(0.28 + pulse * 0.06 + flare * 0.14);
     },
     dispose: () => {
       batGeom.dispose();

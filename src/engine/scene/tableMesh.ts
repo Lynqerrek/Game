@@ -11,6 +11,7 @@ import {
   SharedSceneMaterials,
 } from './meshHelpers';
 import { attachItemGlow } from './pickupGlow';
+import { buildParodyChipsBag } from './chipsBagMesh';
 import {
   buildShotgunPickup,
   buildShotgunShellPickup,
@@ -279,6 +280,11 @@ export function buildTableWithTestItem({
     }),
   );
 
+  const teddyVariantGroup = new THREE.Group();
+  teddyVariantGroup.name = 'cursed-teddy-variant';
+  teddyVariantGroup.matrixAutoUpdate = false;
+  cursedGroup.add(teddyVariantGroup);
+
   const plushMesh = mergeBatch(
     track,
     [
@@ -294,7 +300,7 @@ export function buildTableWithTestItem({
     matPlush,
     true,
   );
-  cursedGroup.add(plushMesh);
+  teddyVariantGroup.add(plushMesh);
 
   const plushPatchMesh = mergeBatch(
     track,
@@ -305,7 +311,7 @@ export function buildTableWithTestItem({
     matPlushPatch,
     false,
   );
-  cursedGroup.add(plushPatchMesh);
+  teddyVariantGroup.add(plushPatchMesh);
 
   const nose = new THREE.Mesh(
     track(new THREE.IcosahedronGeometry(0.009, 0)),
@@ -314,7 +320,7 @@ export function buildTableWithTestItem({
   nose.position.set(0, 0.052, 0.076);
   nose.matrixAutoUpdate = false;
   nose.updateMatrix();
-  cursedGroup.add(nose);
+  teddyVariantGroup.add(nose);
 
   const eyesMesh = mergeBatch(
     track,
@@ -325,12 +331,28 @@ export function buildTableWithTestItem({
     matCursedEye,
     false,
   );
-  cursedGroup.add(eyesMesh);
+  teddyVariantGroup.add(eyesMesh);
+
+  // Parody chips bag ("CRUNCHOS — Extra Cheesy") shown instead of the teddy in Too High to Die mode
+  const chipsVariantGroup = buildParodyChipsBag(track, cursedH);
+  chipsVariantGroup.visible = false;
+  chipsVariantGroup.matrixAutoUpdate = false;
+  cursedGroup.add(chipsVariantGroup);
+
+  cursedGroup.userData.setHighVariant = (enabled: boolean) => {
+    teddyVariantGroup.visible = !enabled;
+    chipsVariantGroup.visible = enabled;
+  };
+
+  const chipsBagMesh = chipsVariantGroup.children.find(
+    (c): c is THREE.Mesh => c instanceof THREE.Mesh,
+  );
+  const cursedGlowMeshes: THREE.Mesh[] = chipsBagMesh ? [plushMesh, chipsBagMesh] : [plushMesh];
 
   const cursedGlow = attachItemGlow({
     track,
     parent: cursedGroup,
-    itemMeshes: [plushMesh],
+    itemMeshes: cursedGlowMeshes,
     size: 0.24,
     phaseOffset: 3.1,
     color: 0xff3b3b,

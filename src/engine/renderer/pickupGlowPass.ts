@@ -869,6 +869,21 @@ export function createPickupGlowPass(): PickupGlowPassHandle {
       const proxies = rec.visuals.proxies;
       for (let p = 0; p < proxies.length; p++) {
         const pr = proxies[p];
+        let srcVisible = pr.source.visible;
+        if (srcVisible) {
+          let anc: THREE.Object3D | null = pr.source.parent;
+          while (anc && anc !== rec.mesh) {
+            if (!anc.visible) {
+              srcVisible = false;
+              break;
+            }
+            anc = anc.parent;
+          }
+        }
+        if (!srcVisible) {
+          pr.proxy.visible = false;
+          continue;
+        }
         if (pr.source.matrixAutoUpdate || pr.source.matrixWorldNeedsUpdate) {
           pr.source.updateMatrixWorld();
         }

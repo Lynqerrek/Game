@@ -18,8 +18,27 @@ const HIGH_EVENT_PROMPTS = [
   'ez',
 ] as const;
 
+let highEventBag: string[] = [];
+let lastHighEventPrompt = '';
+
 function pickHighEventPrompt(): string {
-  return HIGH_EVENT_PROMPTS[Math.floor(Math.random() * HIGH_EVENT_PROMPTS.length)];
+  if (highEventBag.length === 0) {
+    highEventBag = [...HIGH_EVENT_PROMPTS];
+    for (let i = highEventBag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = highEventBag[i];
+      highEventBag[i] = highEventBag[j];
+      highEventBag[j] = tmp;
+    }
+    if (highEventBag.length > 1 && highEventBag[highEventBag.length - 1] === lastHighEventPrompt) {
+      const tmp = highEventBag[0];
+      highEventBag[0] = highEventBag[highEventBag.length - 1];
+      highEventBag[highEventBag.length - 1] = tmp;
+    }
+  }
+  const next = highEventBag.pop()!;
+  lastHighEventPrompt = next;
+  return next;
 }
 
 const HIGH_CHEAT_SEQUENCE = 'w33d';
@@ -63,11 +82,16 @@ export default function App() {
   const [engineEpoch, setEngineEpoch] = useState(0);
   const [gameMode, setGameMode] = useState<GameMode>('normal');
   const [cheatsOpen, setCheatsOpen] = useState(false);
+  const [cheatPulse, setCheatPulse] = useState<{
+    id: number;
+    tone: 'activate' | 'deactivate';
+  } | null>(null);
   const gameModeRef = useRef<GameMode>('normal');
   const [stunToast, setStunToast] = useState<{ id: number; text: string; tone?: 'high' } | null>(null);
   const prevIsStunnedRef = useRef(false);
   const prevStunPeakRef = useRef(0);
   const stunToastIdRef = useRef(0);
+  const cheatPulseIdRef = useRef(0);
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -147,6 +171,11 @@ export default function App() {
     const triggerHighModeCheat = () => {
       const nextMode = engine.toggleGameMode();
       stunToastIdRef.current += 1;
+      cheatPulseIdRef.current += 1;
+      setCheatPulse({
+        id: cheatPulseIdRef.current,
+        tone: nextMode === 'too_high' ? 'activate' : 'deactivate',
+      });
       setStunToast({
         id: stunToastIdRef.current,
         text: nextMode === 'too_high' ? 'Cheat activated' : 'Cheat deactivated',
@@ -464,6 +493,14 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [stunToast]);
 
+  useEffect(() => {
+    if (!cheatPulse) return;
+    const timer = window.setTimeout(() => {
+      setCheatPulse((current) => (current?.id === cheatPulse.id ? null : current));
+    }, 1100);
+    return () => window.clearTimeout(timer);
+  }, [cheatPulse]);
+
   return (
     <main
       className={`relative h-screen w-screen overflow-hidden bg-[#181d26] ${
@@ -598,6 +635,16 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {cheatPulse && (
+        <div
+          key={cheatPulse.id}
+          aria-hidden="true"
+          className={`pointer-events-none fixed inset-0 z-40 will-change-[opacity] ${
+            cheatPulse.tone === 'activate' ? 'cheat-pulse-green' : 'cheat-pulse-red'
+          }`}
+        />
+      )}
 
       {cheatsOpen && (
         <div

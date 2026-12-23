@@ -300,3 +300,31 @@
   animation: high-mist-drift 18s ease-in-out infinite;
 }
 
+@keyframes cheat-border-pulse {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  42% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.cheat-pulse-green {
+  box-shadow:
+    inset 0 0 0 4px rgba(74, 222, 128, 0.92),
+    inset 0 0 84px 16px rgba(34, 197, 94, 0.58);
+  animation: cheat-border-pulse 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cheat-pulse-red {
+  box-shadow:
+    inset 0 0 0 4px rgba(248, 113, 113, 0.92),
+    inset 0 0 84px 16px rgba(239, 68, 68, 0.58);
+  animation: cheat-border-pulse 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

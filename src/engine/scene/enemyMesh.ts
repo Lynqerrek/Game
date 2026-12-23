@@ -103,7 +103,14 @@ function createBloodshotScleraTexture(): THREE.CanvasTexture | null {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
+  if (
+    !ctx ||
+    typeof ctx.createRadialGradient !== 'function' ||
+    typeof ctx.fillRect !== 'function' ||
+    typeof ctx.beginPath !== 'function'
+  ) {
+    return null;
+  }
 
   // Notice SphereGeometry UVs wrap horizontally around Y; the visible front (+Z) of the sphere
   // sits around u = 0.25 (or u = 0.75 depending on orientation). We paint symmetrical front/back
@@ -198,10 +205,12 @@ function createBloodshotScleraTexture(): THREE.CanvasTexture | null {
     }
 
     // Subtle soft glossy pink highlight smudge around bottom rim (watery baked eyes)
-    ctx.fillStyle = 'rgba(255, 195, 195, 0.18)';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + size * 0.12, size * 0.09, size * 0.03, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (typeof ctx.ellipse === 'function') {
+      ctx.fillStyle = 'rgba(255, 195, 195, 0.18)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + size * 0.12, size * 0.09, size * 0.03, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);

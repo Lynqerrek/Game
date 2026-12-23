@@ -78,6 +78,138 @@ const BODY_DERANGED_TINT = new THREE.Color(0x6e312e);
 const FOV_COLOR_AGITATED = new THREE.Color(0xe89a56);
 const FOV_COLOR_DERANGED = new THREE.Color(0xe05248);
 
+// High-mode ("Too High to Die") human-inverted eye palette: bloodshot red sclera + black pupil
+const HIGH_SCLERA_BASE = new THREE.Color(0xffffff);
+const HIGH_SCLERA_CHASE = new THREE.Color(0xffb5b5);
+const HIGH_SCLERA_FALLBACK = new THREE.Color(0xd9383a);
+const HIGH_RIM_COLOR = new THREE.Color(0x470b10);
+const HIGH_LID_SEAM_COLOR = new THREE.Color(0x21080a);
+const HIGH_IRIS_BLACK = new THREE.Color(0x0b0506);
+const HIGH_CORE_BLACK = new THREE.Color(0x000000);
+const HIGH_HALO_CRIMSON = new THREE.Color(0x42070b);
+const HIGH_GLINT_WET = new THREE.Color(0xffe0e0);
+const NORMAL_RIM_COLOR = new THREE.Color(0x020203);
+const NORMAL_LID_SEAM_COLOR = new THREE.Color(0x050507);
+const NORMAL_SCLERA_GLINT = new THREE.Color(0xdbeafe);
+
+/**
+ * Generates a procedural bloodshot human sclera texture (inflamed red-pink base,
+ * deeper crimson corners, and branching veins creeping toward the center pupil).
+ */
+function createBloodshotScleraTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Notice SphereGeometry UVs wrap horizontally around Y; the visible front (+Z) of the sphere
+  // sits around u = 0.25 (or u = 0.75 depending on orientation). We paint symmetrical front/back
+  // gradients and radiating veins centered on BOTH u = 0.25 and u = 0.75 so it looks right at
+  // any sphere seam alignment.
+  ctx.fillStyle = '#cf2428';
+  ctx.fillRect(0, 0, size, size);
+
+  const centersX = [size * 0.25, size * 0.75];
+  const cy = size * 0.5;
+
+  // Inflamed radial gradient: brighter watery pinkish-red near the center, deep crimson near corners
+  for (const cx of centersX) {
+    const grad = ctx.createRadialGradient(cx, cy, size * 0.03, cx, cy, size * 0.26);
+    grad.addColorStop(0.0, '#ff6e6e');
+    grad.addColorStop(0.32, '#f04042');
+    grad.addColorStop(0.68, '#c6181c');
+    grad.addColorStop(1.0, '#78080c');
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - size * 0.26, 0, size * 0.52, size);
+  }
+
+  // Deterministic pseudo-random helper for branching bloodshot veins
+  let seed = 42071;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const drawVein = (
+    x: number,
+    y: number,
+    angle: number,
+    length: number,
+    width: number,
+    depth: number,
+    alpha: number,
+  ) => {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    let px = x;
+    let py = y;
+    let a = angle;
+    const steps = 6;
+    const segLen = length / steps;
+    for (let s = 0; s < steps; s++) {
+      a += (rand() - 0.5) * 0.55;
+      const nx = px + Math.cos(a) * segLen;
+      const ny = py + Math.sin(a) * segLen;
+      ctx.lineTo(nx, ny);
+      if (depth > 0 && (s === 2 || s === 4) && rand() > 0.3) {
+        drawVein(
+          nx,
+          ny,
+          a + (rand() > 0.5 ? 1 : -1) * (0.45 + rand() * 0.45),
+          length * (0.42 + rand() * 0.22),
+          Math.max(0.7, width * 0.6),
+          depth - 1,
+          alpha * 0.85,
+        );
+      }
+      px = nx;
+      py = ny;
+    }
+    ctx.strokeStyle = `rgba(98, 4, 9, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  };
+
+  // Creep veins inward from left/right corners and top/bottom edges toward each eye center
+  for (const cx of centersX) {
+    for (let i = 0; i < 20; i++) {
+      const sideBias = i % 4;
+      let startAngle: number;
+      if (sideBias === 0) startAngle = (rand() - 0.5) * 0.85; // left corner -> right
+      else if (sideBias === 1) startAngle = Math.PI + (rand() - 0.5) * 0.85; // right corner -> left
+      else startAngle = rand() * Math.PI * 2;
+      const rStart = size * (0.19 + rand() * 0.06);
+      const sx = cx + Math.cos(startAngle) * rStart;
+      const sy = cy + Math.sin(startAngle) * rStart * 0.82;
+      const inwardAngle = Math.atan2(cy - sy, cx - sx) + (rand() - 0.5) * 0.3;
+      drawVein(
+        sx,
+        sy,
+        inwardAngle,
+        size * (0.09 + rand() * 0.08),
+        1.2 + rand() * 1.6,
+        1,
+        0.52 + rand() * 0.32,
+      );
+    }
+
+    // Subtle soft glossy pink highlight smudge around bottom rim (watery baked eyes)
+    ctx.fillStyle = 'rgba(255, 195, 195, 0.18)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + size * 0.12, size * 0.09, size * 0.03, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // Slightly taller than the player's 1.58m standing height (total = 1.06 + 2 * 0.30 = 1.66m)
 const BEAN_RADIUS = 0.30;
 const BEAN_LENGTH = 1.06;
@@ -163,6 +295,9 @@ export function buildEnemyMesh(
 
   // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
   // in the center (white normally, red when hunting) and no haze bleeding onto the black.
+  // In Too High to Die mode, flips to bloodshot red sclera with a pitch-black center pupil.
+  const bloodshotScleraTex = createBloodshotScleraTexture();
+  let highEyesActive = false;
   const socketOuterGeom = new THREE.SphereGeometry(0.056, 10, 7);
   const socketOuterMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
   const socketRimGeom = new THREE.SphereGeometry(0.059, 10, 7);
@@ -561,12 +696,14 @@ export function buildEnemyMesh(
 
       // Keep the center circle naturally ROUND; contract down to a tense pinpoint near attack range
       const attackTighten = eyeCanAttack ? 0.16 : 0;
-      const sizeBase =
+      const baseSizeRaw =
         mood === 'chase'
           ? Math.max(0.62, 1.04 - focusT * 0.18 - attackTighten + shockT * 0.10 - derangedT * 0.12)
           : mood === 'search'
             ? Math.max(0.68, 1.02 - focusT * 0.08 - agitatedT * 0.10 - derangedT * 0.14)
             : Math.max(0.72, 0.96 + awarenessT * 0.10 - agitatedT * 0.08 - derangedT * 0.12);
+      // Slightly wider black pupil in high mode so the red sclera / black hole reads clearly
+      const sizeBase = highEyesActive ? Math.max(0.86, baseSizeRaw * 1.18) : baseSizeRaw;
 
       // Asymmetric brow/eyelid posture: uneven squint when suspicious, wide manic stare when deranged
       const squintT =
@@ -604,11 +741,17 @@ export function buildEnemyMesh(
         const side = i === 0 ? -1 : 1;
         // Subtle two-eye convergence inward toward the nose bridge when staring closely
         const vergence = -side * convT * 0.09;
-        // Slight erratic eye dart jitter when deranged
+        // Slight erratic eye dart jitter when deranged, or slow lazy wander when stoned
         const dartYaw = derangedT > 0.1 ? Math.sin(tremorPhase * (1.7 + i * 0.4)) * derangedT * 0.06 : 0;
         const dartPitch = derangedT > 0.1 ? Math.cos(tremorPhase * (2.1 - i * 0.35)) * derangedT * 0.04 : 0;
-        const nextEy = clampedEyeYaw - side * MOUNT_YAW + vergence + dartYaw;
-        const nextEx = clampedEyePitch + dartPitch;
+        const highDriftYaw = highEyesActive
+          ? Math.sin(tremorPhase * (0.045 + i * 0.017) + i * 1.8) * 0.055 + side * 0.03
+          : 0;
+        const highDriftPitch = highEyesActive
+          ? Math.cos(tremorPhase * (0.038 + i * 0.014)) * 0.032 - 0.025
+          : 0;
+        const nextEy = clampedEyeYaw - side * MOUNT_YAW + vergence + dartYaw + highDriftYaw;
+        const nextEx = clampedEyePitch + dartPitch + highDriftPitch;
         const ep = eyeballPivots[i];
         let epDirty = false;
         if (Math.abs(ep.rotation.y - nextEy) > 1e-4) {
@@ -639,7 +782,8 @@ export function buildEnemyMesh(
         }
         if (psDirty) ps.updateMatrix();
 
-        // Agitated narrows unevenly; Deranged peels eyes wide open with frantic lid twitch
+        // Agitated narrows unevenly; Deranged peels eyes wide open with frantic lid twitch;
+        // High mode keeps heavy, droopy half-closed stoned eyelids.
         const lidTwitch =
           derangedT > 0.05
             ? Math.sin(tremorPhase * (3.9 + i * 1.4)) * derangedT * 0.09
@@ -647,8 +791,13 @@ export function buildEnemyMesh(
         const asymTilt =
           (mood !== 'chase' && awarenessT > 0.08 ? side * awarenessT * 0.13 : 0) +
           side * agitatedT * 0.14 -
-          side * derangedT * 0.10;
+          side * derangedT * 0.10 +
+          (highEyesActive ? side * 0.06 : 0);
         const manicWide = derangedT * 0.34;
+        const highUpperDroop = highEyesActive
+          ? 0.50 - shockT * 0.18 + Math.sin(tremorPhase * 0.05 + i * 0.9) * 0.05
+          : 0;
+        const highLowerRaise = highEyesActive ? 0.18 : 0;
         const upperOpen = THREE.MathUtils.clamp(
           -1.16 +
             squintT * 0.42 +
@@ -657,9 +806,10 @@ export function buildEnemyMesh(
             asymTilt -
             shockT * 0.22 -
             manicWide +
-            lidTwitch,
+            lidTwitch +
+            highUpperDroop,
           -1.46,
-          -0.52,
+          highEyesActive ? -0.34 : -0.52,
         );
         const lowerOpen = THREE.MathUtils.clamp(
           1.14 -
@@ -668,7 +818,8 @@ export function buildEnemyMesh(
             tiredT * 0.10 * (1 - derangedT) +
             shockT * 0.14 +
             manicWide * 0.72 -
-            lidTwitch * 0.4,
+            lidTwitch * 0.4 -
+            highLowerRaise,
           0.54,
           1.44,
         );
@@ -676,7 +827,8 @@ export function buildEnemyMesh(
         const nextLowerX = THREE.MathUtils.lerp(lowerOpen, -0.12, blinkT);
         const nextUpperZ =
           (mood !== 'chase' ? side * awarenessT * 0.10 : 0) +
-          side * (agitatedT * 0.16 + derangedT * 0.12);
+          side * (agitatedT * 0.16 + derangedT * 0.12) +
+          (highEyesActive ? -side * 0.07 : 0);
         const ul = upperLids[i];
         let ulDirty = false;
         if (Math.abs(ul.rotation.x - nextUpperX) > 1e-4) {
@@ -805,8 +957,22 @@ export function buildEnemyMesh(
     }
 
     if (!isCulled) {
+      if (highEyesActive) {
+        // High mode keeps the pupil firmly black inside the bloodshot red sclera
+        targetIris.copy(HIGH_IRIS_BLACK);
+        targetCore.copy(HIGH_CORE_BLACK);
+        targetGlint.copy(HIGH_GLINT_WET);
+        pupilHaloMat.color.copy(HIGH_HALO_CRIMSON);
+        pupilHaloMat.opacity = 0.48;
+        if (bloodshotScleraTex) {
+          socketOuterMat.color.copy(mood === 'chase' || derangedT > 0.2 ? HIGH_SCLERA_CHASE : HIGH_SCLERA_BASE);
+        }
+      }
       // Snap cleanly on explicit instant mood switches or re-entering view; cross-fade during live gameplay
-      const instantColorSnap = (moodChanged && awarenessT === 0 && shockT === 0 && safeEsc < 0.01) || detailDirty;
+      const instantColorSnap =
+        highEyesActive ||
+        (moodChanged && awarenessT === 0 && shockT === 0 && safeEsc < 0.01) ||
+        detailDirty;
       const colorLerp = instantColorSnap ? 1 : 0.16;
       const epsSq = 1e-6;
       const irisDr = targetIris.r - blendedIris.r;
@@ -816,7 +982,7 @@ export function buildEnemyMesh(
         if (instantColorSnap) blendedIris.copy(targetIris);
         else blendedIris.lerp(targetIris, colorLerp);
         pupilOrbMat.color.copy(blendedIris);
-        pupilHaloMat.color.copy(blendedIris);
+        if (!highEyesActive) pupilHaloMat.color.copy(blendedIris);
       }
       const coreDr = targetCore.r - blendedCore.r;
       const coreDg = targetCore.g - blendedCore.g;
@@ -996,6 +1162,34 @@ export function buildEnemyMesh(
       } else {
         bean.remove(mouthJointPivot);
       }
+      if (highEyesActive !== visible) {
+        highEyesActive = visible;
+        detailDirty = true;
+        if (visible) {
+          socketOuterMat.map = bloodshotScleraTex;
+          socketOuterMat.color.copy(bloodshotScleraTex ? HIGH_SCLERA_BASE : HIGH_SCLERA_FALLBACK);
+          socketRimMat.color.copy(HIGH_RIM_COLOR);
+          lidSeamMat.color.copy(HIGH_LID_SEAM_COLOR);
+          scleraGlintMat.color.copy(HIGH_GLINT_WET);
+          scleraGlintMat.opacity = 0.44;
+          pupilOrbMat.color.copy(HIGH_IRIS_BLACK);
+          pupilCoreMat.color.copy(HIGH_CORE_BLACK);
+          pupilHaloMat.color.copy(HIGH_HALO_CRIMSON);
+          pupilHaloMat.opacity = 0.48;
+          pupilGlintMat.color.copy(HIGH_GLINT_WET);
+          blendedIris.copy(HIGH_IRIS_BLACK);
+          blendedCore.copy(HIGH_CORE_BLACK);
+          blendedGlint.copy(HIGH_GLINT_WET);
+        } else {
+          socketOuterMat.map = null;
+          socketOuterMat.color.setHex(0x000000);
+          socketRimMat.color.copy(NORMAL_RIM_COLOR);
+          lidSeamMat.color.copy(NORMAL_LID_SEAM_COLOR);
+          scleraGlintMat.color.copy(NORMAL_SCLERA_GLINT);
+          scleraGlintMat.opacity = 0.28;
+        }
+        socketOuterMat.needsUpdate = true;
+      }
       weapon.setUseJoint(visible);
     },
     setSmokeSystem: (smoke: WorldSmokeSystem | null) => {
@@ -1101,6 +1295,7 @@ export function buildEnemyMesh(
       material.dispose();
       socketOuterGeom.dispose();
       socketOuterMat.dispose();
+      bloodshotScleraTex?.dispose();
       socketRimGeom.dispose();
       socketRimMat.dispose();
       pupilHaloGeom.dispose();

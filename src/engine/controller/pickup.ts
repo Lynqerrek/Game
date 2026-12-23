@@ -32,6 +32,8 @@ export class PickupHandler {
   private readonly recoveryColliders: ColliderBox[] = [];
   private readonly activeDrops: ActiveDrop[] = [];
   private readonly pendingImpacts: DropImpactEvent[] = [];
+  private readonly playerDroppedItems = new Set<PickupItem>();
+  private readonly droppedListScratch: PickupItem[] = [];
   private readonly viewModel = new HeldViewModelAnimator();
   private readonly verifiedRest = new WeakMap<
     PickupItem,
@@ -54,12 +56,35 @@ export class PickupHandler {
     this.heldPivot.removeFromParent();
     this.activeDrops.length = 0;
     this.pendingImpacts.length = 0;
+    this.playerDroppedItems.clear();
+    this.droppedListScratch.length = 0;
     this.safeAnchor = null;
     this.recoveryCount = 0;
   }
 
   public hasActiveDrops(): boolean {
     return this.activeDrops.length > 0;
+  }
+
+  public isItemDropping(item: PickupItem): boolean {
+    for (let i = 0; i < this.activeDrops.length; i++) {
+      if (this.activeDrops[i].item === item) return true;
+    }
+    return false;
+  }
+
+  public getDroppedItems(): readonly PickupItem[] {
+    this.droppedListScratch.length = 0;
+    this.playerDroppedItems.forEach((item) => {
+      if (!item.isHeld && !item.consumed) {
+        this.droppedListScratch.push(item);
+      }
+    });
+    return this.droppedListScratch;
+  }
+
+  public markItemRelocated(item: PickupItem): void {
+    this.verifiedRest.delete(item);
   }
 
   public forEachActiveDrop(cb: (drop: ActiveDrop) => void): void {
@@ -497,6 +522,7 @@ export class PickupHandler {
     }
 
     item.isHeld = true;
+    this.playerDroppedItems.delete(item);
     item.hitMesh.visible = false;
     item.glow?.update(0, this.glowClock, true, false);
 
@@ -528,6 +554,7 @@ export class PickupHandler {
     this.activeCandidate = null;
     this.viewModel.resetSway();
     this.activeDrops.push(dropState);
+    this.playerDroppedItems.add(item);
     return true;
   }
 

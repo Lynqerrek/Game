@@ -16,6 +16,14 @@
   src: url("./assets/fonts/bitcount-grid-double-latin.woff2") format("woff2");
 }
 
+@font-face {
+  font-family: "Slackey";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/slackey-latin-400.woff2") format("woff2");
+}
+
 @layer base {
   html,
   body,
@@ -32,6 +40,13 @@
 
 .font-fell-sc {
   font-family: "IM Fell English SC", Georgia, serif;
+}
+
+.high-mode-active,
+.high-mode-active .font-fell-sc,
+.high-mode-active .font-tactical,
+.high-mode-active .font-bitcount {
+  font-family: "Slackey", "IM Fell English SC", system-ui, sans-serif;
 }
 
 .readable-center-text {
@@ -263,5 +278,25 @@
 
 .blood-haze-breathe {
   animation: blood-haze-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes high-mist-drift {
+  0% {
+    transform: translate3d(-3%, -1%, 0) scale(1.08);
+  }
+  50% {
+    transform: translate3d(3%, 2%, 0) scale(1.14);
+  }
+  100% {
+    transform: translate3d(-3%, -1%, 0) scale(1.08);
+  }
+}
+
+.high-mist-drift {
+  background:
+    radial-gradient(ellipse 46% 36% at 22% 28%, rgba(168, 214, 152, 0.24) 0%, rgba(120, 170, 118, 0) 70%),
+    radial-gradient(ellipse 48% 40% at 78% 68%, rgba(214, 198, 134, 0.2) 0%, rgba(160, 148, 92, 0) 72%),
+    radial-gradient(ellipse 42% 32% at 62% 20%, rgba(144, 196, 154, 0.16) 0%, rgba(100, 150, 110, 0) 70%);
+  animation: high-mist-drift 18s ease-in-out infinite;
 }
 

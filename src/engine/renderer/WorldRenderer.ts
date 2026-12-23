@@ -24,6 +24,7 @@ import { buildEnemyMesh, EnemyMeshHandle } from '../scene/enemyMesh';
 import { buildOwlMesh, OwlMeshHandle } from '../scene/owlMesh';
 import { createRisingBlackFog, RisingBlackFogHandle } from '../scene/risingBlackFog';
 import { buildMovementTestScene } from '../scene/SceneBuilder';
+import { createWorldSmokeSystem } from '../scene/worldSmoke';
 import { ColliderBox, ControllerState } from '../types';
 import {
   type CaughtPhase,
@@ -32,12 +33,14 @@ import {
 } from './caughtSequence';
 import { detectSoftwareGl, scheduleAfterDraw } from './glUtils';
 import { HideCheckController } from './hideCheckController';
+import { createHighModeController, type GameMode } from './highMode';
 import { applySceneFog, setupSceneLighting, setupViewModelLighting } from './lighting';
 import { PepperSprayFx } from './pepperSprayFx';
 import { createPickupGlowPass } from './pickupGlowPass';
 import { ShotgunFx } from './shotgunFx';
 
 export type { CaughtPhase, CaughtVariant } from './caughtSequence';
+export type { GameMode } from './highMode';
 
 const STATE_KEYS: ReadonlyArray<keyof ControllerState> = [
   'isPointerLocked',
@@ -101,7 +104,10 @@ export interface AiHudState {
 export interface WorldEngineOptions {
   aiEnabled?: boolean;
   ghostMode?: boolean;
+  gameMode?: GameMode;
   onAiChange?: (ai: AiHudState) => void;
+  onGameModeChange?: (mode: GameMode) => void;
+  onHighToast?: (text: string) => void;
 }
 
 export interface WorldEngineHandle {
@@ -118,6 +124,9 @@ export interface WorldEngineHandle {
   setGhostMode: (ghost: boolean) => void;
   isGhostMode: () => boolean;
   toggleGhostMode: () => boolean;
+  setGameMode: (mode: GameMode) => void;
+  getGameMode: () => GameMode;
+  toggleGameMode: () => GameMode;
   dispose: () => void;
 }
 
@@ -255,6 +264,19 @@ export function createWorldEngine(
 
   const caughtSeq = new CaughtSequenceController();
   const hideCheck = new HideCheckController();
+  const worldSmoke = createWorldSmokeSystem(scene);
+  enemyMesh.setSmokeSystem?.(worldSmoke);
+  const highMode = createHighModeController(
+    container,
+    scene,
+    viewModelScene,
+    viewModelCamera,
+    canvas,
+    worldSmoke,
+    (cfg) => lighting.applyLighting(cfg),
+    (text) => options.onHighToast?.(text),
+    options.gameMode ?? 'normal',
+  );
 
   let prevAiEnabled = enemyAI.isEnabled();
   let prevAiState: EnemyAIState = enemyAI.getState();
@@ -1041,6 +1063,17 @@ export function createWorldEngine(
       if (nextPhase !== null && nextPhase !== prevCaughtPhase) {
         emitAiChange(prevAiEnabled, 'chase', true, false, true, nextPhase);
       }
+      highMode.update(
+        dt,
+        camera,
+        true,
+        true,
+        risingFog.isActive(),
+        false,
+      );
+      enemyMesh.setJointVisible?.(highMode.getMode() === 'too_high');
+      enemyMesh.updateJoint?.(dt);
+      worldSmoke.update(dt);
       renderer.clear();
       renderer.render(scene, camera);
       scheduleNextFrame();
@@ -1502,8 +1535,9 @@ export function createWorldEngine(
       }
     }
 
+    const isHighMode = highMode.getMode() === 'too_high';
     const dreadDt = Math.min(Math.max(dt, 0), 0.05);
-    if (!caughtSeq.active && playerPose.isHidden && hideCheck.activeStandAnxiety > 0) {
+    if (!caughtSeq.active && !isHighMode && playerPose.isHidden && hideCheck.activeStandAnxiety > 0) {
       if (!hideDreadFovActive) {
         hideDreadFov = camera.fov;
         hideDreadFovActive = true;
@@ -1716,7 +1750,7 @@ export function createWorldEngine(
     const shakeDt = Math.min(Math.max(dt, 0), 0.05);
     let targetShake = 0;
     let targetDark = 0;
-    if (aiSnapshot.enabled && !aiSnapshot.ghostMode && !caughtSeq.active && anyChasing) {
+    if (aiSnapshot.enabled && !aiSnapshot.ghostMode && !caughtSeq.active && !isHighMode && anyChasing) {
       const dx = aiSnapshot.x - playerPose.posX;
       const dy = aiSnapshot.y + 0.9 - camera.position.y;
       const dz = aiSnapshot.z - playerPose.posZ;
@@ -1746,7 +1780,10 @@ export function createWorldEngine(
       chaseDarkOverlay.style.opacity = chaseDarkIntensity.toFixed(3);
     }
 
-    const cursedTarget = holdingCursedItem && !caughtSeq.active ? 0.58 + 0.22 * (0.5 + 0.5 * Math.sin(cursedPulseClock * 4.2)) : 0;
+    const cursedTarget =
+      holdingCursedItem && !caughtSeq.active && !isHighMode
+        ? 0.58 + 0.22 * (0.5 + 0.5 * Math.sin(cursedPulseClock * 4.2))
+        : 0;
     if (holdingCursedItem) cursedPulseClock += shakeDt;
     cursedOverlayAlpha += (cursedTarget - cursedOverlayAlpha) * (1 - Math.exp(-shakeDt * (holdingCursedItem ? 5.0 : 4.0)));
     if (cursedOverlayAlpha < 0.004 && cursedTarget === 0) cursedOverlayAlpha = 0;
@@ -1769,17 +1806,18 @@ export function createWorldEngine(
     } else {
       bloodFloatHoldTimer = 0;
     }
-    const targetBloodFloat = caughtSeq.active
-      ? 0
-      : state.isTrapped
-        ? 1.0
-        : state.isHardLanding
-          ? 0.92
-          : bloodFloatHoldTimer > 0
-            ? 0.8
-            : playerPose.isHidden
-              ? Math.max(anyChasing ? 0.72 : 0.58, hideCheck.activeStandAnxiety)
-              : 0;
+    const targetBloodFloat =
+      caughtSeq.active || isHighMode
+        ? 0
+        : state.isTrapped
+          ? 1.0
+          : state.isHardLanding
+            ? 0.92
+            : bloodFloatHoldTimer > 0
+              ? 0.8
+              : playerPose.isHidden
+                ? Math.max(anyChasing ? 0.72 : 0.58, hideCheck.activeStandAnxiety)
+                : 0;
     const bloodFloatRate =
       targetBloodFloat > bloodFloatIntensity ? 3.8 : playerPose.isHidden ? 2.0 : bloodFloatFadeRate;
     bloodFloatIntensity +=
@@ -1820,7 +1858,7 @@ export function createWorldEngine(
       );
       shakeOffsetQuat.setFromEuler(shakeOffsetEuler);
       camera.quaternion.multiply(shakeOffsetQuat);
-      if (bf > 0.003 && !hideDreadFovActive) {
+      if (bf > 0.003 && !hideDreadFovActive && !isHighMode) {
         const lubDub = Math.pow(Math.max(0, Math.sin(bt * 5.6)), 8) * 1.6;
         const slowBreath = (0.5 + 0.5 * Math.sin(bt * 1.15 - 0.5)) * 2.2;
         const fovShift = (slowBreath + lubDub) * bf;
@@ -1831,6 +1869,30 @@ export function createWorldEngine(
         }
       }
       camera.updateMatrixWorld();
+      shakeProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      shakeFrustum.setFromProjectionMatrix(shakeProjScreenMat);
+      activeGlowFrustum = shakeFrustum;
+      activeGlowProjScreenMat = shakeProjScreenMat;
+    }
+
+    highMode.update(
+      shakeDt,
+      camera,
+      playerPose.isHidden || isHideAnimating,
+      caughtSeq.active,
+      risingFog.isActive(),
+      state.isSquinting,
+    );
+    enemyMesh.setJointVisible?.(isHighMode);
+    enemyMesh.updateJoint?.(shakeDt);
+    worldSmoke.update(shakeDt);
+
+    const highCamRes = highMode.applyCameraEffect(
+      camera,
+      viewModelCamera,
+      hideDreadFovActive,
+    );
+    if (highCamRes.applied) {
       shakeProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       shakeFrustum.setFromProjectionMatrix(shakeProjScreenMat);
       activeGlowFrustum = shakeFrustum;
@@ -1858,11 +1920,14 @@ export function createWorldEngine(
     } else {
       renderer.render(scene, camera);
     }
-    if (controller.isViewModelVisible()) {
+    if (controller.isViewModelVisible() || highMode.hasVisibleViewModel()) {
       viewModelCamera.quaternion.copy(camera.quaternion);
       viewModelCamera.updateMatrixWorld();
       renderer.clearDepth();
       renderer.render(viewModelScene, viewModelCamera);
+    }
+    if (highCamRes.applied) {
+      highMode.restoreCamera(camera, viewModelCamera, highCamRes.appliedFov);
     }
     if (applyShake) {
       camera.position.copy(savedCamPos);
@@ -1944,6 +2009,16 @@ export function createWorldEngine(
       );
       return next;
     },
+    setGameMode: (mode: GameMode) => {
+      highMode.setMode(mode);
+      options.onGameModeChange?.(highMode.getMode());
+    },
+    getGameMode: () => highMode.getMode(),
+    toggleGameMode: () => {
+      const next = highMode.toggleMode();
+      options.onGameModeChange?.(next);
+      return next;
+    },
     dispose: () => {
       disposed = true;
       cancelScheduledDraw?.();
@@ -1961,6 +2036,8 @@ export function createWorldEngine(
       document.removeEventListener('visibilitychange', onTrapEscapeVisibility);
       heldTrapKeys.clear();
       isTrapMouseHeld = false;
+      highMode.dispose();
+      worldSmoke.dispose();
       trapManager.dispose();
       sprayFx.dispose();
       shotgunFx.dispose();

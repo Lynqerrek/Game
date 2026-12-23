@@ -6,6 +6,7 @@ import { ReticleOverlay } from './components/hud/ReticleOverlay';
 import {
   AiHudState,
   createWorldEngine,
+  GameMode,
   WorldEngineHandle,
 } from './engine/renderer/WorldRenderer';
 import { ControllerState } from './engine/types';
@@ -14,10 +15,20 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [engineEpoch, setEngineEpoch] = useState(0);
-  const [stunToast, setStunToast] = useState<{ id: number; text: string } | null>(null);
+  const [gameMode, setGameMode] = useState<GameMode>('normal');
+  const gameModeRef = useRef<GameMode>('normal');
+  const [stunToast, setStunToast] = useState<{ id: number; text: string; tone?: 'high' } | null>(null);
   const prevIsStunnedRef = useRef(false);
   const prevStunPeakRef = useRef(0);
   const stunToastIdRef = useRef(0);
+  const pickHighEventPrompt = () => {
+    const prompts = [
+      "don't even trip dawg",
+      'aint no way i just hit that shit',
+      'lol',
+    ] as const;
+    return prompts[Math.floor(Math.random() * prompts.length)];
+  };
   const [aiState, setAiState] = useState<AiHudState>({
     enabled: true,
     state: 'patrol',
@@ -71,7 +82,16 @@ export default function App() {
     if (!container) return;
 
     const engine = createWorldEngine(container, setState, {
+      gameMode: gameModeRef.current,
       onAiChange: setAiState,
+      onGameModeChange: (nextMode) => {
+        gameModeRef.current = nextMode;
+        setGameMode(nextMode);
+      },
+      onHighToast: (text) => {
+        stunToastIdRef.current += 1;
+        setStunToast({ id: stunToastIdRef.current, text, tone: 'high' });
+      },
     });
     engineRef.current = engine;
 
@@ -81,6 +101,8 @@ export default function App() {
         engine.toggleAi();
       } else if (e.code === 'KeyG') {
         engine.toggleGhostMode();
+      } else if (e.code === 'KeyH') {
+        engine.toggleGameMode();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -99,6 +121,12 @@ export default function App() {
   const handleToggleGhost = () => {
     engineRef.current?.toggleGhostMode();
   };
+
+  const handleToggleMode = () => {
+    engineRef.current?.toggleGameMode();
+  };
+
+  const isHighMode = gameMode === 'too_high';
 
   const handleRetry = useCallback(() => {
     setState((prev) => ({
@@ -252,10 +280,18 @@ export default function App() {
     if (isStunned && (!prevIsStunnedRef.current || stunCeil > prevStunPeakRef.current + 1)) {
       prevStunPeakRef.current = stunCeil;
       stunToastIdRef.current += 1;
-      setStunToast({
-        id: stunToastIdRef.current,
-        text: `Stunned for ${stunCeil} ${stunCeil === 1 ? 'second' : 'seconds'}`,
-      });
+      if (gameModeRef.current === 'too_high') {
+        setStunToast({
+          id: stunToastIdRef.current,
+          text: pickHighEventPrompt(),
+          tone: 'high',
+        });
+      } else {
+        setStunToast({
+          id: stunToastIdRef.current,
+          text: `Stunned for ${stunCeil} ${stunCeil === 1 ? 'second' : 'seconds'}`,
+        });
+      }
     } else if (!isStunned) {
       prevStunPeakRef.current = 0;
     }
@@ -265,10 +301,18 @@ export default function App() {
   useEffect(() => {
     if (!aiState.owlShotTrack || aiState.caught) return;
     stunToastIdRef.current += 1;
-    setStunToast({
-      id: stunToastIdRef.current,
-      text: 'You shot the owl — it knows where you are',
-    });
+    if (gameModeRef.current === 'too_high') {
+      setStunToast({
+        id: stunToastIdRef.current,
+        text: pickHighEventPrompt(),
+        tone: 'high',
+      });
+    } else {
+      setStunToast({
+        id: stunToastIdRef.current,
+        text: 'You shot the owl — it knows where you are',
+      });
+    }
   }, [aiState.owlShotTrack, aiState.caught]);
 
   useEffect(() => {
@@ -280,7 +324,11 @@ export default function App() {
   }, [stunToast]);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#181d26]">
+    <main
+      className={`relative h-screen w-screen overflow-hidden bg-[#181d26] ${
+        isHighMode ? 'high-mode-active' : ''
+      }`}
+    >
       <div ref={mountRef} className="h-full w-full" />
       {!aiState.caught && (
         <>
@@ -323,7 +371,9 @@ export default function App() {
             >
               <div
                 key={stunToast.id}
-                className="font-fell-sc readable-center-text stun-toast-fade whitespace-nowrap text-[min(3.4vh,2.7vw)] leading-none tracking-[0.06em]"
+                className={`font-fell-sc readable-center-text stun-toast-fade whitespace-nowrap text-[min(3.4vh,2.7vw)] leading-none tracking-[0.06em] ${
+                  stunToast.tone === 'high' ? '!text-[#dff2cf]' : ''
+                }`}
               >
                 {stunToast.text}
               </div>
@@ -353,6 +403,19 @@ export default function App() {
           }`}
         >
           {aiState.ghostMode ? 'Ghost: On [G]' : 'Ghost: Off [G]'}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleMode}
+          aria-pressed={isHighMode}
+          className={`font-fell-sc cursor-pointer rounded-[2px] border px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] focus:outline-none ${
+            isHighMode
+              ? 'border-[#8eb882]/75 bg-[#162216]/90 text-[#dff2cf] hover:bg-[#1f301f]/95'
+              : 'border-white/15 bg-[#0d1017]/88 text-slate-400 hover:bg-[#171c26]/95'
+          }`}
+        >
+          {isHighMode ? 'Too High to Die [H]' : 'Normal Mode [H]'}
         </button>
 
         {aiState.enabled && !aiState.ghostMode && !aiState.caught && aiState.isStunned && (

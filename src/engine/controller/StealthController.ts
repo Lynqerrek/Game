@@ -298,6 +298,18 @@ export class StealthController {
     return this.systems.pickup.hasActiveDrops();
   }
 
+  public isSpecificItemDropping(item: PickupItem): boolean {
+    return this.systems.pickup.isItemDropping(item);
+  }
+
+  public getDroppedItems(): readonly PickupItem[] {
+    return this.systems.pickup.getDroppedItems();
+  }
+
+  public markItemRelocated(item: PickupItem): void {
+    this.systems.pickup.markItemRelocated(item);
+  }
+
   public getItemRecoveryCount(): number {
     return this.systems.pickup.recoveryCount;
   }

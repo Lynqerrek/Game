@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createEnemyFovCone } from './enemyFovCone';
 import { createEnemyWeapon } from './enemyWeapon';
+import { createMlgJointModel } from './mlgJointModel';
+import type { WorldSmokeSystem } from './worldSmoke';
 
 export type EnemyVisualMood = 'idle' | 'patrol' | 'search' | 'chase';
 
@@ -48,6 +50,9 @@ export interface EnemyMeshHandle {
   setFovVisible: (visible: boolean) => void;
   setCulled?: (culled: boolean) => void;
   setViewPosition?: (camX: number, camZ: number) => void;
+  setJointVisible?: (visible: boolean) => void;
+  setSmokeSystem?: (smoke: WorldSmokeSystem | null) => void;
+  updateJoint?: (dt: number) => void;
   dispose: () => void;
 }
 
@@ -130,6 +135,32 @@ export function buildEnemyMesh(
   // Granny-style weathered wooden baseball bat held on her right side (+Z forward, -X right)
   const weapon = createEnemyWeapon();
   root.add(weapon.pivot);
+
+  // Iconic MLG joint hanging out of the AI's mouth (enabled only in Too High to Die mode)
+  const mouthJointPivot = new THREE.Group();
+  mouthJointPivot.name = 'EnemyMouthJoint';
+  mouthJointPivot.position.set(0.035, 1.24 - BEAN_CENTER_Y, 0.292);
+  mouthJointPivot.rotation.order = 'YXZ';
+  mouthJointPivot.rotation.set(-0.18, Math.PI + 0.34, -0.06);
+  mouthJointPivot.visible = false;
+  const aiJoint = createMlgJointModel({ length: 0.44, withLight: false });
+  aiJoint.group.position.z = -0.2;
+  mouthJointPivot.add(aiJoint.group);
+
+  let aiJointRequested = false;
+  let aiJointClock = 0;
+  let smokeSystem: WorldSmokeSystem | null = null;
+  let tipCurlTimer = 0;
+  let exhaleCooldown = 1.6 + Math.random() * 1.4;
+  let exhaleBurstRemaining = 0;
+  let exhaleBurstTimer = 0;
+  const aiTipScratch = new THREE.Vector3();
+  const aiBigTipScratch = new THREE.Vector3();
+  const aiVelScratch = new THREE.Vector3();
+  const aiMouthWorldScratch = new THREE.Vector3();
+  const aiForwardScratch = new THREE.Vector3();
+
+  bean.add(mouthJointPivot);
 
   // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
   // in the center (white normally, red when hunting) and no haze bleeding onto the black.
@@ -874,10 +905,12 @@ export function buildEnemyMesh(
         eyesGroup.position.set(0, 1.44, 0.242);
         eyesGroup.rotation.set(0, 0, 0);
         eyesGroup.updateMatrix();
+        mouthJointPivot.visible = aiJointRequested;
       }
       return;
     }
     proneActive = true;
+    mouthJointPivot.visible = false;
     weapon.setSwingingState(true, 'prone');
     const e = p * p * (3 - 2 * p);
     const headHalfLen = BEAN_LENGTH * 0.5;
@@ -956,6 +989,100 @@ export function buildEnemyMesh(
       const showEyes = eyesAllowed && !eyesBackfaced;
       if (eyesGroup.visible !== showEyes) eyesGroup.visible = showEyes;
     },
+    setJointVisible: (visible: boolean) => {
+      aiJointRequested = visible;
+      mouthJointPivot.visible = visible && !proneActive;
+      weapon.setUseJoint(visible);
+    },
+    setSmokeSystem: (smoke: WorldSmokeSystem | null) => {
+      smokeSystem = smoke;
+    },
+    updateJoint: (rawDt: number) => {
+      if (!aiJointRequested) return;
+      const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.05) : 0;
+      aiJointClock += dt;
+      const pulse = 0.84 + 0.16 * Math.sin(aiJointClock * 4.2);
+      aiJoint.emberMat.emissiveIntensity = 1.65 + pulse * 1.15;
+      aiJoint.cherryGlowMat.opacity = 0.44 + pulse * 0.28;
+      aiJoint.cherryGlow.scale.setScalar(0.12 + pulse * 0.025);
+      weapon.updateJointVisual(aiJointClock);
+
+      if (!smokeSystem || !root.visible || isCulled) return;
+      root.updateMatrixWorld(true);
+
+      // Periodic long breathed-out 3D exhale smoke plume from the AI (same as player!)
+      if (exhaleBurstRemaining > 0) {
+        exhaleBurstTimer -= dt;
+        if (exhaleBurstTimer <= 0) {
+          exhaleBurstTimer = 0.072;
+          exhaleBurstRemaining -= 1;
+
+          aiForwardScratch.set(0, 0, 1).applyQuaternion(root.quaternion).normalize();
+          aiMouthWorldScratch.set(0.03, 1.32, 0.34);
+          root.localToWorld(aiMouthWorldScratch);
+          aiMouthWorldScratch.x += (Math.random() - 0.5) * 0.08;
+          aiMouthWorldScratch.y += (Math.random() - 0.5) * 0.06;
+          aiMouthWorldScratch.z += (Math.random() - 0.5) * 0.08;
+
+          const speed = 1.65 + Math.random() * 0.45;
+          aiVelScratch.set(
+            aiForwardScratch.x * speed + (Math.random() - 0.5) * 0.2,
+            0.12 + Math.random() * 0.12,
+            aiForwardScratch.z * speed + (Math.random() - 0.5) * 0.2,
+          );
+          smokeSystem.spawn(aiMouthWorldScratch, aiVelScratch, {
+            life: 4.8 + Math.random() * 1.4,
+            startScale: 0.24,
+            maxScale: 1.55 + Math.random() * 0.5,
+            opacity: 0.38,
+            isExhale: true,
+          });
+        }
+      } else {
+        exhaleCooldown -= dt;
+        if (exhaleCooldown <= 0 && !proneActive) {
+          exhaleCooldown = 3.2 + Math.random() * 2.6;
+          exhaleBurstRemaining = 14;
+          exhaleBurstTimer = 0;
+        }
+      }
+
+      // Connected rising 3D smoke curls trailing off BOTH the mouth joint and the big hand joint
+      tipCurlTimer -= dt;
+      if (tipCurlTimer <= 0) {
+        tipCurlTimer = 0.14;
+        if (mouthJointPivot.visible) {
+          aiTipScratch.copy(aiJoint.tipOffset);
+          aiJoint.group.localToWorld(aiTipScratch);
+          aiVelScratch.set(
+            (Math.random() - 0.5) * 0.09,
+            0.34 + Math.random() * 0.14,
+            (Math.random() - 0.5) * 0.09,
+          );
+          smokeSystem.spawn(aiTipScratch, aiVelScratch, {
+            life: 2.1 + Math.random() * 0.6,
+            startScale: 0.1,
+            maxScale: 0.54 + Math.random() * 0.16,
+            opacity: 0.24,
+            isExhale: false,
+          });
+        }
+
+        weapon.getJointTipWorld(aiBigTipScratch);
+        aiVelScratch.set(
+          (Math.random() - 0.5) * 0.12,
+          0.38 + Math.random() * 0.16,
+          (Math.random() - 0.5) * 0.12,
+        );
+        smokeSystem.spawn(aiBigTipScratch, aiVelScratch, {
+          life: 2.4 + Math.random() * 0.7,
+          startScale: 0.18,
+          maxScale: 0.88 + Math.random() * 0.24,
+          opacity: 0.28,
+          isExhale: false,
+        });
+      }
+    },
     dispose: () => {
       scene.remove(root);
       geometry.dispose();
@@ -981,6 +1108,7 @@ export function buildEnemyMesh(
       lidSeamMat.dispose();
       fov.dispose();
       weapon.dispose();
+      aiJoint.dispose();
     },
   };
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createMlgJointModel } from './mlgJointModel';
 
 export type WeaponSwingVariant = 'sideswing' | 'overhead' | 'uppercut' | 'rush';
 
@@ -24,6 +25,9 @@ export interface EnemyWeaponHandle {
   ) => void;
   setPullReach: (progress: number) => void;
   setAttackSwing: (elapsedSec: number, side?: number, variant?: WeaponSwingVariant) => void;
+  setUseJoint: (useJoint: boolean) => void;
+  getJointTipWorld: (out: THREE.Vector3) => void;
+  updateJointVisual: (clockSec: number) => void;
   dispose: () => void;
 }
 
@@ -152,6 +156,16 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   stainMesh.updateMatrix();
   pivot.add(stainMesh);
 
+  // Giant MLG blunt wielded instead of the baseball bat in Too High to Die mode
+  const bigJoint = createMlgJointModel({ length: 1.12, withLight: false });
+  bigJoint.group.name = 'EnemyWeaponBigJoint';
+  // +PI/2 around X puts narrow mouthpiece (+Z) at bottom hand (-Y) and fat fiery tip (-Z) at barrel top (+Y)
+  bigJoint.group.rotation.x = Math.PI * 0.5;
+  bigJoint.group.position.set(0, 0.49, 0);
+  bigJoint.group.visible = false;
+  pivot.add(bigJoint.group);
+
+  let usingJoint = false;
   let isSwinging = false;
   let lastSwingVariant: string | null = null;
   const swingStartPos = { x: -0.37, y: 0.90, z: 0.14 };
@@ -386,6 +400,25 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
     updateIdlePosture,
     setPullReach,
     setAttackSwing,
+    setUseJoint: (useJoint) => {
+      if (usingJoint === useJoint) return;
+      usingJoint = useJoint;
+      batMesh.visible = !useJoint;
+      gripMesh.visible = !useJoint;
+      stainMesh.visible = !useJoint;
+      bigJoint.group.visible = useJoint;
+    },
+    getJointTipWorld: (out) => {
+      out.copy(bigJoint.tipOffset);
+      bigJoint.group.localToWorld(out);
+    },
+    updateJointVisual: (clockSec) => {
+      if (!usingJoint) return;
+      const pulse = 0.85 + 0.15 * Math.sin(clockSec * 5.2);
+      bigJoint.emberMat.emissiveIntensity = 1.7 + pulse * 1.25;
+      bigJoint.cherryGlowMat.opacity = 0.48 + pulse * 0.28;
+      bigJoint.cherryGlow.scale.setScalar(0.28 + pulse * 0.06);
+    },
     dispose: () => {
       batGeom.dispose();
       batMat.dispose();
@@ -393,6 +426,7 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       gripMat.dispose();
       stainGeom.dispose();
       stainMat.dispose();
+      bigJoint.dispose();
     },
   };
 }

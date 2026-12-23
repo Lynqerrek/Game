@@ -163,7 +163,6 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
   bigJoint.group.rotation.x = Math.PI * 0.5;
   bigJoint.group.position.set(0, 0.49, 0);
   bigJoint.group.visible = false;
-  pivot.add(bigJoint.group);
 
   let usingJoint = false;
   let isSwinging = false;
@@ -407,6 +406,11 @@ export function createEnemyWeapon(): EnemyWeaponHandle {
       gripMesh.visible = !useJoint;
       stainMesh.visible = !useJoint;
       bigJoint.group.visible = useJoint;
+      if (useJoint) {
+        pivot.add(bigJoint.group);
+      } else {
+        pivot.remove(bigJoint.group);
+      }
     },
     getJointTipWorld: (out) => {
       out.copy(bigJoint.tipOffset);

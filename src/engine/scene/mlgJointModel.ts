@@ -13,7 +13,21 @@ function createMlgPaperTexture(): THREE.CanvasTexture | null {
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
+  if (
+    !ctx ||
+    typeof ctx.createLinearGradient !== 'function' ||
+    typeof ctx.fillRect !== 'function' ||
+    typeof ctx.beginPath !== 'function' ||
+    typeof ctx.ellipse !== 'function' ||
+    typeof ctx.arc !== 'function' ||
+    typeof ctx.fill !== 'function' ||
+    typeof ctx.moveTo !== 'function' ||
+    typeof ctx.quadraticCurveTo !== 'function' ||
+    typeof ctx.stroke !== 'function'
+  ) {
+    return null;
+  }
+  {
     // V=0 (top of canvas = narrow mouthpiece at +Z), V=1 (bottom of canvas = fat charred ember end at -Z)
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0.0, '#787471');
@@ -99,7 +113,18 @@ function createEmberTexture(): THREE.CanvasTexture | null {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
+  if (
+    !ctx ||
+    typeof ctx.createRadialGradient !== 'function' ||
+    typeof ctx.fillRect !== 'function' ||
+    typeof ctx.beginPath !== 'function' ||
+    typeof ctx.ellipse !== 'function' ||
+    typeof ctx.arc !== 'function' ||
+    typeof ctx.fill !== 'function'
+  ) {
+    return null;
+  }
+  {
     // Deep magma/ember base
     const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
     grad.addColorStop(0.0, '#ffcb52');
@@ -149,7 +174,10 @@ function createHaloTexture(): THREE.CanvasTexture | null {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
+  if (!ctx || typeof ctx.createRadialGradient !== 'function' || typeof ctx.fillRect !== 'function') {
+    return null;
+  }
+  {
     const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     grad.addColorStop(0.0, 'rgba(255, 190, 88, 0.92)');
     grad.addColorStop(0.32, 'rgba(255, 98, 22, 0.52)');

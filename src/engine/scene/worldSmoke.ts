@@ -7,7 +7,17 @@ function createBillowySmokeTexture(): THREE.CanvasTexture | null {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
+  if (
+    !ctx ||
+    typeof ctx.clearRect !== 'function' ||
+    typeof ctx.createRadialGradient !== 'function' ||
+    typeof ctx.beginPath !== 'function' ||
+    typeof ctx.arc !== 'function' ||
+    typeof ctx.fill !== 'function'
+  ) {
+    return null;
+  }
+  {
     ctx.clearRect(0, 0, size, size);
     // Overlapping soft organic cloud lobes so adjacent puffs melt into one thick connected plume
     const lobes = [

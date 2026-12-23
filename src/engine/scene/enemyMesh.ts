@@ -161,8 +161,6 @@ export function buildEnemyMesh(
   const aiMouthWorldScratch = new THREE.Vector3();
   const aiForwardScratch = new THREE.Vector3();
 
-  bean.add(mouthJointPivot);
-
   // Inverted human-eye proportions: pure black sclera with a small, crisp colored circle
   // in the center (white normally, red when hunting) and no haze bleeding onto the black.
   const socketOuterGeom = new THREE.SphereGeometry(0.056, 10, 7);
@@ -993,6 +991,11 @@ export function buildEnemyMesh(
     setJointVisible: (visible: boolean) => {
       aiJointRequested = visible;
       mouthJointPivot.visible = visible && !proneActive;
+      if (visible) {
+        if (mouthJointPivot.parent !== bean) bean.add(mouthJointPivot);
+      } else {
+        bean.remove(mouthJointPivot);
+      }
       weapon.setUseJoint(visible);
     },
     setSmokeSystem: (smoke: WorldSmokeSystem | null) => {

@@ -22,11 +22,47 @@ function pickHighEventPrompt(): string {
   return HIGH_EVENT_PROMPTS[Math.floor(Math.random() * HIGH_EVENT_PROMPTS.length)];
 }
 
+const HIGH_CHEAT_SEQUENCE = 'w33d';
+const HIGH_DPAD_SEQUENCE = 'UDUDLR';
+const HIGH_CHEAT_TIMEOUT_MS = 3500;
+
+const DPAD_BUTTONS: ReadonlyArray<{ index: number; token: string }> = [
+  { index: 12, token: 'U' },
+  { index: 13, token: 'D' },
+  { index: 14, token: 'L' },
+  { index: 15, token: 'R' },
+];
+
+function readCheatKey(e: KeyboardEvent): string | null {
+  if (e.code === 'KeyW') return 'w';
+  if (e.code === 'KeyD') return 'd';
+  if (e.code === 'Digit3' || e.code === 'Numpad3') return '3';
+  const k = e.key.toLowerCase();
+  return k.length === 1 ? k : null;
+}
+
+function getActiveGamepad(): Gamepad | null {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+    return null;
+  }
+  const pads = navigator.getGamepads();
+  if (!pads) return null;
+  let fallback: Gamepad | null = null;
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i];
+    if (!pad || !pad.connected) continue;
+    if (pad.mapping === 'standard') return pad;
+    if (!fallback) fallback = pad;
+  }
+  return fallback;
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngineHandle | null>(null);
   const [engineEpoch, setEngineEpoch] = useState(0);
   const [gameMode, setGameMode] = useState<GameMode>('normal');
+  const [cheatsOpen, setCheatsOpen] = useState(false);
   const gameModeRef = useRef<GameMode>('normal');
   const [stunToast, setStunToast] = useState<{ id: number; text: string; tone?: 'high' } | null>(null);
   const prevIsStunnedRef = useRef(false);
@@ -99,20 +135,121 @@ export default function App() {
     });
     engineRef.current = engine;
 
+    let cheatBuffer = '';
+    let lastCheatKeyAt = 0;
+    let dpadBuffer = '';
+    let lastDpadAt = 0;
+    let dpadPadIndex = -1;
+    let dpadInitialized = false;
+    const prevDpad = new Uint8Array(4);
+    let cheatRafId = 0;
+
+    const triggerHighModeCheat = () => {
+      const nextMode = engine.toggleGameMode();
+      stunToastIdRef.current += 1;
+      setStunToast({
+        id: stunToastIdRef.current,
+        text: nextMode === 'too_high' ? 'Cheat activated' : 'Cheat deactivated',
+        tone: nextMode === 'too_high' ? 'high' : undefined,
+      });
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'Escape') {
+        setCheatsOpen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+
       if (e.code === 'KeyK') {
+        cheatBuffer = '';
         engine.toggleAi();
-      } else if (e.code === 'KeyG') {
+        return;
+      }
+      if (e.code === 'KeyG') {
+        cheatBuffer = '';
         engine.toggleGhostMode();
-      } else if (e.code === 'KeyH') {
-        engine.toggleGameMode();
+        return;
+      }
+
+      const ch = readCheatKey(e);
+      if (ch === null) return;
+      const now = performance.now();
+      if (now - lastCheatKeyAt > HIGH_CHEAT_TIMEOUT_MS) {
+        cheatBuffer = '';
+      }
+      lastCheatKeyAt = now;
+      cheatBuffer = (cheatBuffer + ch).slice(-HIGH_CHEAT_SEQUENCE.length);
+      if (cheatBuffer === HIGH_CHEAT_SEQUENCE) {
+        cheatBuffer = '';
+        triggerHighModeCheat();
       }
     };
+
+    const pollDpadCheat = () => {
+      const pad = getActiveGamepad();
+      if (!pad) {
+        if (dpadPadIndex !== -1) {
+          dpadPadIndex = -1;
+          dpadInitialized = false;
+          dpadBuffer = '';
+          prevDpad.fill(0);
+        }
+      } else {
+        if (pad.index !== dpadPadIndex) {
+          dpadPadIndex = pad.index;
+          dpadInitialized = false;
+          dpadBuffer = '';
+          prevDpad.fill(0);
+        }
+        if (!dpadInitialized) {
+          for (let i = 0; i < DPAD_BUTTONS.length; i++) {
+            const btn = pad.buttons[DPAD_BUTTONS[i].index];
+            prevDpad[i] = btn && (btn.pressed || btn.value >= 0.5) ? 1 : 0;
+          }
+          dpadInitialized = true;
+        } else {
+          for (let i = 0; i < DPAD_BUTTONS.length; i++) {
+            const btn = pad.buttons[DPAD_BUTTONS[i].index];
+            const down = Boolean(btn && (btn.pressed || btn.value >= 0.5));
+            if (down && prevDpad[i] === 0) {
+              const now = performance.now();
+              if (now - lastDpadAt > HIGH_CHEAT_TIMEOUT_MS) {
+                dpadBuffer = '';
+              }
+              lastDpadAt = now;
+              dpadBuffer = (dpadBuffer + DPAD_BUTTONS[i].token).slice(-HIGH_DPAD_SEQUENCE.length);
+              if (dpadBuffer === HIGH_DPAD_SEQUENCE) {
+                dpadBuffer = '';
+                triggerHighModeCheat();
+              }
+            }
+            prevDpad[i] = down ? 1 : 0;
+          }
+        }
+      }
+      cheatRafId = requestAnimationFrame(pollDpadCheat);
+    };
+    cheatRafId = requestAnimationFrame(pollDpadCheat);
+
+    const onWindowBlur = () => {
+      cheatBuffer = '';
+      dpadBuffer = '';
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', onWindowBlur);
 
     return () => {
+      cancelAnimationFrame(cheatRafId);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('blur', onWindowBlur);
       engineRef.current = null;
       engine.dispose();
     };
@@ -126,8 +263,8 @@ export default function App() {
     engineRef.current?.toggleGhostMode();
   }, []);
 
-  const handleToggleMode = useCallback(() => {
-    engineRef.current?.toggleGameMode();
+  const handleToggleCheats = useCallback(() => {
+    setCheatsOpen((open) => !open);
   }, []);
 
   const isHighMode = gameMode === 'too_high';
@@ -412,15 +549,15 @@ export default function App() {
 
         <button
           type="button"
-          onClick={handleToggleMode}
-          aria-pressed={isHighMode}
-          className={`font-fell-sc cursor-pointer rounded-[2px] border px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] focus:outline-none ${
-            isHighMode
-              ? 'border-[#8eb882]/75 bg-[#162216]/90 text-[#dff2cf] hover:bg-[#1f301f]/95'
-              : 'border-white/15 bg-[#0d1017]/88 text-slate-400 hover:bg-[#171c26]/95'
+          onClick={handleToggleCheats}
+          aria-expanded={cheatsOpen}
+          className={`font-fell-sc cursor-pointer rounded-[2px] border px-[min(1.2vh,0.98vw)] py-[min(0.48vh,0.39vw)] text-[min(1.55vh,1.25vw)] leading-none tracking-wider transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#171c26]/95 active:scale-[0.97] focus:outline-none ${
+            cheatsOpen || isHighMode
+              ? 'border-[#8eb882]/65 bg-[#121a14]/92 text-[#dff2cf]'
+              : 'border-white/15 bg-[#0d1017]/88 text-slate-300'
           }`}
         >
-          {isHighMode ? 'Too High to Die [H]' : 'Normal Mode [H]'}
+          Cheats
         </button>
 
         {aiState.enabled && !aiState.ghostMode && !aiState.caught && aiState.isStunned && (
@@ -461,6 +598,56 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {cheatsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Current cheats"
+          onClick={handleToggleCheats}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="font-fell-sc hud-prompt-in w-full max-w-[min(46vh,380px)] rounded-[2px] border border-white/25 bg-[#0d1017]/95 p-[min(2.6vh,22px)] text-slate-100 shadow-2xl"
+          >
+            <div className="mb-[min(1.8vh,14px)] flex items-center justify-between border-b border-white/15 pb-[min(1vh,8px)]">
+              <span className="text-[min(2.8vh,22px)] leading-none tracking-[0.12em] text-slate-100">
+                Cheats
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleCheats}
+                className="cursor-pointer rounded-[2px] border border-white/20 px-[min(1.2vh,10px)] py-[min(0.45vh,4px)] text-[min(1.4vh,12px)] leading-none tracking-wider text-slate-300 transition-colors hover:border-white/40 hover:text-white focus:outline-none"
+              >
+                Close [Esc]
+              </button>
+            </div>
+            <div className="flex flex-col gap-[min(1vh,8px)]">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-[min(2.1vh,17px)] leading-tight text-slate-100">
+                  Too High to Die
+                </span>
+                <span
+                  className={`text-[min(1.5vh,12px)] tracking-[0.16em] ${
+                    isHighMode ? 'text-[#a8dc9c]' : 'text-slate-500'
+                  }`}
+                >
+                  {isHighMode ? 'ACTIVE' : 'OFF'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4 text-[min(1.75vh,14px)] text-slate-400">
+                <span>Keyboard</span>
+                <span className="tracking-[0.16em] text-slate-200">W · 3 · 3 · D</span>
+              </div>
+              <div className="flex items-center justify-between gap-4 text-[min(1.75vh,14px)] text-slate-400">
+                <span>D-Pad</span>
+                <span className="tracking-[0.16em] text-slate-200">↑ ↓ ↑ ↓ ← →</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {aiState.caught && (
         <>
